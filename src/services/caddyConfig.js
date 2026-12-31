@@ -1126,6 +1126,13 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     if (gcHost && !caddyRoutes[gcHost]) {
       caddyRoutes[gcHost] = {
         listen: [':443', ':80'],
+        // the way in for Claude Code exists only in the VPN (routes/mcp.js checks it again); a route of its own before this one
+        _first: {
+          '@id': 'gc_mcp_vpn_only',
+          match: [{ host: [gcHost], path: ['/mcp', '/mcp/*'], not: [{ remote_ip: { ranges: INTERNAL_ONLY_RANGES } }] }],
+          handle: [{ handler: 'static_response', status_code: 404 }],
+          terminal: true,
+        },
         routes: [{
           handle: [...tlsGroupHandlers(), {
             handler: 'reverse_proxy',
@@ -1283,6 +1290,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   // Group routes into a single server
   const serverRoutes = [...(redirectRoute ? [redirectRoute] : []), ...serverRoutes_pending];
   for (const [domain, srvConfig] of Object.entries(caddyRoutes)) {
+    if (srvConfig._first) serverRoutes.push(srvConfig._first);
     // Host aliases (§A). Mode `serve`: the alias FQDNs join the host matcher
     // of every route of this host (content, subroute wrapper, external-block
     // fallback) so auth, ACL, gate and headers apply identically. Mode

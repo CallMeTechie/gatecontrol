@@ -267,6 +267,7 @@ function tidy(now = Date.now()) {
 
 /** Nothing undecided and nothing not yet begun goes on; a step at work is finished. accessId null: all of them. */
 function cancel(code, accessId = null) {
+  require('./parts').drop(accessId);
   let n = 0;
   for (const r of store.inState('open', 'approved')) {
     if (accessId !== null && r.access_id !== accessId) continue;

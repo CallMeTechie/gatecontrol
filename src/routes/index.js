@@ -748,6 +748,31 @@ router.get('/users/:id/devices/:peerId', apiLimiter, requireAuth, (req, res) => 
   });
 });
 
+// Access for Claude Code on one computer (docs/feature-mcp.md „Oberfläche“). It leads to confirmations, so no page may
+// show it inside itself. /claude-code is the way there from the menu: straight on with one computer, else a choice.
+const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.'];
+function claudePage(req, res, peer) {
+  const csp = res.getHeader('Content-Security-Policy');
+  if (typeof csp === 'string') res.setHeader('Content-Security-Policy', csp.replace(/frame-ancestors [^;]*/, "frame-ancestors 'none'"));
+  res.setHeader('X-Frame-Options', 'DENY');
+  return res.render(`${res.locals.theme}/pages/claude-code.njk`, {
+    title: 'Claude Code', activeNav: 'claude', claudePeer: peer,
+    claudeComputers: peer ? [] : require('../services/mcp').computers(),
+    claudeI18n: JSON.stringify(stringsWithPrefix(req.language || res.locals.language, CLAUDE_I18N_PREFIXES)).replace(/</g, '\\u003c'),
+  });
+}
+router.get('/peers/:id/claude', apiLimiter, requireAuth, (req, res) => {
+  if (!adminOrRedirect(req, res)) return undefined;
+  const id = positiveId(req.params.id);
+  const peer = id && require('../services/mcp/accesses').peer(id);
+  return peer ? claudePage(req, res, { id: peer.id, name: peer.name }) : res.redirect('/peers');
+});
+router.get('/claude-code', apiLimiter, requireAuth, (req, res) => {
+  if (!adminOrRedirect(req, res)) return undefined;
+  const all = require('../services/mcp').computers();
+  return all.length === 1 ? res.redirect(`/peers/${all[0].id}/claude`) : claudePage(req, res, null);
+});
+
 // The browser session page of an old Remote Desktops route: the plugin „Fernzugriff“ opens its sessions
 // at /remote/session/<ref> (routes/remoteSession.js); an old bookmark leads where /rdp leads.
 router.get('/rdp/:id/session', apiLimiter, requireAuth, (req, res) => {

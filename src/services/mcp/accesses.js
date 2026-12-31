@@ -26,7 +26,7 @@ function admin(userId) {
   const u = getDb().prepare("SELECT id, username, display_name FROM users WHERE id = ? AND enabled = 1 AND role = 'admin'").get(userId);
   return u ? { id: u.id, username: u.username, name: u.display_name || u.username } : null;
 }
-const peer = (id) => (Number.isSafeInteger(id) ? getDb().prepare('SELECT id, name, enabled, user_id, allowed_ips, public_key FROM peers WHERE id = ?').get(id) || null : null);
+const peer = (id) => (Number.isSafeInteger(id) ? getDb().prepare('SELECT id, name, enabled, user_id, allowed_ips, public_key, expires_at FROM peers WHERE id = ?').get(id) || null : null);
 /** The addresses of a computer in the VPN. */
 const addresses = (p) => String((p && p.allowed_ips) || '').split(',').map((a) => a.trim().split('/')[0]).filter(Boolean);
 const hasDevice = (peerId) => !!getDb().prepare("SELECT 1 FROM api_tokens WHERE peer_id = ? AND COALESCE(device_role, 'personal') <> 'household' LIMIT 1").get(peerId);
@@ -63,9 +63,14 @@ function tooNew(userId, since, now = Date.now()) {
   return first === since && !(lost && now - lost < FACTOR_AGE_MS) ? null : from;
 }
 
+/** Linux computers whose agent has a token of its own and spoke to this server. */
+const computers = () => getDb().prepare("SELECT id, name FROM peers WHERE client_platform = 'linux' AND enabled = 1 AND COALESCE(peer_type, 'client') <> 'gateway' ORDER BY name COLLATE NOCASE, id").all().filter((p) => hasDevice(p.id));
+
 /** Why a computer cannot be managed by this person, null when it can. */
 function peerProblem(p, ownerId) {
   if (!p || p.enabled !== 1) return 'computer';
+  // the device is switched off by a timer, up to a minute later
+  if (p.expires_at && String(p.expires_at) < new Date().toISOString()) return 'computer';
   if (p.user_id != null && p.user_id !== ownerId) return 'computer';
   return hasDevice(p.id) ? null : 'computer';
 }
@@ -140,4 +145,4 @@ function view(a, userId) {
   };
 }
 
-module.exports = { stopped, setStopped, licensed, admin, peer, problemOf, tooNew, areasOf, sameComputer, plan, purposeOf, save, view };
+module.exports = { stopped, setStopped, licensed, admin, peer, computers, problemOf, tooNew, areasOf, sameComputer, plan, purposeOf, save, view };

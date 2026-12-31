@@ -46,6 +46,9 @@ function setAccess(id, { enabled, areas }) {
 const setBasis = (id, person, computer) => db().prepare('UPDATE mcp_accesses SET person_basis = ?, computer_basis = ? WHERE id = ?').run(person, computer, id);
 const revoke = (id, now) => db().prepare('UPDATE mcp_accesses SET enabled = 0, revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now, id).changes === 1;
 
+/** For „Zuletzt benutzt“; a minute is exact enough. */
+const used = (id, now = Date.now()) => db().prepare('UPDATE mcp_accesses SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)').run(now, id, now - 60000);
+
 // ─── Requests ───
 
 /**
@@ -120,4 +123,4 @@ function prune(now) {
   return db().prepare("DELETE FROM mcp_requests WHERE state NOT IN ('open', 'approved', 'running') AND created_at < ?").run(now - KEEP_MS).changes;
 }
 
-module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, setAccess, setBasis, revoke, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, inState, liveOf, byKey, rejections, rejectedAt, list, prune };
+module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, setAccess, setBasis, revoke, used, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, inState, liveOf, byKey, rejections, rejectedAt, list, prune };

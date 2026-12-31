@@ -383,6 +383,9 @@ selbst (`page.route`): Kein Test schickt eine Löschanfrage für einen echten Sy
 `54-ssh-files-admin.js` (`sshfilesadmin`) nimmt dieselbe App mit einem Skript, das sudo spielt. Es gibt keine anderen Rechte.
 `61-ssh-files-copy.js` (`sshfilescopy`) prüft mit derselben App Kopieren und Verschieben.
 
+`56-claude-code.js` (`claudecode`) mit eigener App: der Zugang für Claude Code an einem Rechner, von der Einrichtung des Passkeys
+über das Verbinden bis zum Protokoll. Den Agenten und Claude Code spielt der Test mit echten Aufrufen an `/mcp`.
+
 ## Was hier absichtlich nicht geprüft wird
 
 * **Beschriftungen.** Texte ändern sich (Strang W1 der Welle 2 arbeitet
