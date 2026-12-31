@@ -31,6 +31,9 @@ const logger = require('../utils/logger');
 
 const {
   CADDY_PLACEHOLDER_RE,
+  hasBraces,
+  literal,
+  fixedUrl,
   BOT_BLOCKER_RANGES,
   buildDefenderConfig,
   sanitizeStickyCookieName,
@@ -251,7 +254,7 @@ function buildPoolOutageBlock(route) {
       if (translated) defaultBody = translated;
     }
   } catch { /* i18n not available — fall back to literal */ }
-  const body = pool?.outage_message || defaultBody;
+  const body = pool?.outage_message ? literal(pool.outage_message) : defaultBody;
   return {
     match: [{ host: [route.domain] }],
     handle: [{
@@ -299,6 +302,8 @@ function buildExternalBlockHandler(route) {
     if (!url || !String(url).trim()) url = settings.get('route_external_block_redirect_url', '');
     url = url ? String(url).trim() : '';
     if (!url) return null; // misconfigured → behave like today (no fallback)
+    // stored before only fixed addresses were taken, or out of a backup: closed as usual, sent nowhere
+    if (!fixedUrl(url)) return [{ handler: 'static_response', status_code: 404 }];
     return [{ handler: 'static_response', status_code: 302, headers: { Location: [url] } }];
   }
 
@@ -306,7 +311,7 @@ function buildExternalBlockHandler(route) {
     let body = route.external_block_body;
     if (!body) body = settings.get('route_external_block_body', '');
     if (!body) return [{ handler: 'static_response', status_code: 404 }]; // empty custom → bare 404
-    return [{ handler: 'static_response', status_code: 404, headers: { 'Content-Type': ['text/html; charset=utf-8'] }, body: String(body) }];
+    return [{ handler: 'static_response', status_code: 404, headers: { 'Content-Type': ['text/html; charset=utf-8'] }, body: literal(body) }];
   }
 
   // not_found (default) — honest empty-body 404
@@ -322,7 +327,7 @@ function effectiveAcmeEmail() {
   // requiren, genau wie in buildExternalBlockHandler (:167).
   const settings = require('./settings');
   const fromDb = String(settings.get('caddy.acme_email', '') || '').trim();
-  if (fromDb) return fromDb;
+  if (fromDb && !hasBraces(fromDb)) return fromDb;
   return String((config.caddy && config.caddy.email) || '').trim();
 }
 
@@ -499,7 +504,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     // forward_auth, no basic_auth). Gated on rulesExist so the no-rules case is
     // a true no-op.
     if (rulesExist && require('./accessRules').isDenied('route', route.id, now)) {
-      const html = renderAccessWindowPage({ schedule: humanScheduleForRoute(route.id) });
+      const html = literal(renderAccessWindowPage({ schedule: humanScheduleForRoute(route.id) }));
       caddyRoutes[route.domain] = {
         listen: route.https_enabled ? [':443'] : [':80'],
         routes: [{
@@ -622,7 +627,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
             if (!t.peer_id) return null;
             const mirrorPeer = db.prepare('SELECT allowed_ips, enabled FROM peers WHERE id = ?').get(t.peer_id);
             if (!mirrorPeer || !mirrorPeer.enabled) return null;
-            return { ip: mirrorPeer.allowed_ips.split('/')[0], port: t.port };
+            return Number.isInteger(Number(t.port)) ? { ip: mirrorPeer.allowed_ips.split('/')[0], port: t.port } : null;
           }).filter(Boolean);
           if (rawMirrorTargets.length > MIRROR_MAX) {
             logger.warn({ routeId: route.id, got: rawMirrorTargets.length, cap: MIRROR_MAX }, 'Mirror targets exceed cap, truncating');
@@ -638,10 +643,10 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     const gatewayAway = !!route.gateway_offline
       || (!route.target_pool_id && route.target_peer_id != null && offlineGateways.has(route.target_peer_id));
     if (route.target_kind === 'gateway' && (gatewayAway || loopbackOutage || gatewayNoAddress)) {
-      const html = renderMaintenancePage({
+      const html = literal(renderMaintenancePage({
         gateway_name: route.gateway_name || route.target_peer_name || '',
         gateway_last_seen: route.gateway_last_seen || lastSeenText(route.target_peer_last_seen),
-      });
+      }));
       reverseProxy = {
         handler: 'static_response',
         status_code: 502,
@@ -681,7 +686,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
       // legacy row that predates the write-time validator or from a
       // heartbeat-reported home_lan_ip — would leak server state to the
       // gateway companion. Fail closed: skip the target header entirely.
-      if (CADDY_PLACEHOLDER_RE.test(String(effectiveLanHost))) {
+      if (CADDY_PLACEHOLDER_RE.test(`${effectiveLanHost}:${route.target_lan_port}`)) {
         logger.error({ routeId: route.id, domain: route.domain },
           'LAN target contains a Caddy placeholder — refusing to set X-Gateway-Target');
       } else {
@@ -803,7 +808,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
       const verify = !!route.backend_tls_verify;
       if (verify) {
         const tls = {};
-        if (route.backend_tls_server_name) tls.server_name = String(route.backend_tls_server_name);
+        if (route.backend_tls_server_name && !hasBraces(route.backend_tls_server_name)) tls.server_name = String(route.backend_tls_server_name);
         if (route.backend_tls_ca_pem) tls.root_ca_pem_files = [backendCaPath(route.id)];
         reverseProxy.transport = { protocol: 'http', tls };
       } else {
