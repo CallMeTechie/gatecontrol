@@ -39,6 +39,7 @@ module.exports = (ctx) => {
       await page.context().clearCookies();
       await ctx.login(page);
       const S = seed();
+      const LOST = 'fotos.e2e-sam.example.com';
 
       // ── Accesses without a device, and a device that is on while its account is disabled ──
       withDb((db) => db.prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(S.person));
@@ -139,7 +140,6 @@ module.exports = (ctx) => {
       await page.keyboard.press('Escape');
 
       // ── To another person: without what it may reach ──
-      const LOST = 'fotos.e2e-sam.example.com';
       const list = withDb((db) => { const r = Number(db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, acl_enabled) VALUES (?, '10.8.0.203', 8010, 1, 'http', 1)").run(LOST).lastInsertRowid); db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(r, S.phone); return r; });
       const listed = () => withDb((db) => db.prepare('SELECT COUNT(*) AS n FROM route_peer_acl WHERE route_id = ?').get(list).n);
       await page.goto(BASE + '/peers');
@@ -154,7 +154,7 @@ module.exports = (ctx) => {
       await shot(page, 'device-access-owner');
       await yes(page);
       step('… and then it is out of the list', await soon(() => listed() === 0));
-      withDb((db) => db.prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(S.person, S.phone));
+      withDb((db) => { db.prepare('UPDATE peers SET user_id = ?, last_user_id = ? WHERE id = ?').run(S.person, S.person, S.phone); db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(list, S.phone); });
 
       // ── Person deleted ──
       withDb((db) => db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(S.nas));
@@ -163,6 +163,7 @@ module.exports = (ctx) => {
       await page.click('#up-more');
       await page.click('#up-act-delete');
       step('the dialog names devices, web addresses and the gateway', await until(page, () => { const x = document.getElementById('us-del-effects').textContent; return ['sam-handy', 'sam-laptop', 'sam-nas', 'sam-zuhause'].every((n) => x.includes(n)) && document.querySelectorAll('#us-del-effects li').length >= 4; }));
+      step('… what the devices may reach, and what nobody reaches any more', await until(page, (x) => [...document.querySelectorAll('#us-del-effects li')].filter((li) => li.textContent.split(/[\s„“,]+/).some((w) => w === x || w === `${x}.`)).length === 2, LOST));
       await shot(page, 'device-access-delete');
       await page.fill('#us-del-confirm', 'e2e-sam');
       await page.click('#us-del-ok');

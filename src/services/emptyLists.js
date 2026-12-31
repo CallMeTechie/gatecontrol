@@ -29,7 +29,9 @@ function without(peerIds) {
   const gone = new Set(peerIds.map(Number));
   const rows = lists().filter((r) => { const now = access().aclPeers(r); return now.length > 0 && now.every((p) => gone.has(p.peerId)); });
   const own = rows.filter((r) => access().isManagement(r));
-  return { closes: rows.filter((r) => !own.includes(r)).map(nameOf), opens: own.map(nameOf) };
+  // … and of an IP filter that let in nothing else (deviceGrants.js)
+  const closes = [...new Set([...rows.filter((r) => !own.includes(r)).map(nameOf), ...require('./deviceGrants').shutBy(peerIds.map(Number))])].sort();
+  return { closes, opens: own.map(nameOf) };
 }
 /** „Ist so gewollt“ → false: it is none of them */
 function meant(routeId) {

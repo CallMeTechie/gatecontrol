@@ -587,6 +587,12 @@ function parseIdList(json) {
   } catch { return null; }
 }
 
+/** The devices that go off with the person, and the web addresses nobody reaches any more without them (emptyLists.js). */
+function whatEnds(id) {
+  const devices = require('./deviceAccess').whenDeleted(id);
+  return { devices, ...require('./emptyLists').without(devices.off.map((p) => p.id)) };
+}
+
 /**
  * Everything a delete changes, computed from the data (the delete dialog
  * lists it): the user's tokens (revoked), owned peers (kept without an
@@ -614,7 +620,7 @@ function deleteImpact(id) {
     tokens: tokens.map((t) => ({ id: t.id, name: t.name, peer_id: t.peer_id, device: t.peer_id != null || t.enrolled === 1 })),
     peers,
     // switched off, on because somebody else uses them, and gateways (services/deviceAccess.js)
-    devices: require('./deviceAccess').whenDeleted(id),
+    ...whatEnds(id),
     routes,
     rdp,
     activity: activityCount,

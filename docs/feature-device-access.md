@@ -56,7 +56,8 @@ VPN-Adresse erlauben, galten der Person, die es benutzt hat.
 | Person gelöscht, Gerät gelöscht | fallen sofort weg, auch für das nächste Gerät mit dieser Adresse |
 | Gerät ohne Person bekommt seine erste Person; Gateways immer | bleiben |
 
-Zeitregeln am Gerät, sperrende IP-Filter und Filter für ganze Netze bleiben. Rechte auf Dienste hängen am App-Zugang oder an der Person,
+Zeitregeln am Gerät, sperrende IP-Filter und Filter für ganze Netze bleiben. Wird eine Erlaubnisliste dabei leer, bleibt der Filter
+an und lässt niemanden hinein; Sperrlisten werden nie angefasst. Rechte auf Dienste hängen am App-Zugang oder an der Person,
 Zuweisungen an Plugins führen zum Gerät hin. Eine leere Liste lässt niemanden hinein (`docs/groups.md`). Die Dialoge nennen die Adressen
 vorher (`POST /peers/owner-impact`), das Protokoll nachher (`peer_grants_removed`). Übernimmt der Webserver es nicht, sagt die
 Antwort `web_pending`, und GateControl versucht es weiter. `peers.last_user_id` ist die letzte Person; beim Update nur die heutige.
