@@ -69,6 +69,7 @@ async function run(h) {
     /** A button of the plugin → the session page it opens (a tab of its own). */
     const opened = async (p, click) => { const [n] = await Promise.all([p.context().waitForEvent('page'), click()]); n.setDefaultTimeout(15000); await n.waitForLoadState('domcontentloaded'); return n; };
     const row = (p, name) => p.locator('.rf-row', { has: p.locator('.rf-nm b').and(p.getByText(name, { exact: true })) });
+    const fetchFile = async (q, name) => { await row(q, name).getByRole('button', { name: /Mehr/ }).click(); await q.getByRole('menuitem', { name: 'Herunterladen' }).click(); };
     const dlg = (p) => p.locator('dialog.rf-dlg');
     const menu = async (p, name, item) => { await row(p, name).getByRole('button', { name: 'Mehr zu' }).click(); await p.getByRole('menuitem', { name: item, exact: true }).click(); };
     /** The sftp-server programs that run on the device, of everybody or of one account (sudo itself not counted). */
@@ -107,7 +108,7 @@ async function run(h) {
     await row(t, 'notiz.txt').waitFor();
     await shot(t, '03-neben-dem-terminal');
     step('beside the terminal, „Nur lesen“: the list, no „Hochladen“', !(await t.getByRole('button', { name: 'Hochladen' }).count()) && await t.locator('.rf').getByText('Angemeldet als').count() === 1);
-    const [d] = await Promise.all([t.waitForEvent('download'), row(t, 'notiz.txt').locator('.rf-open').click()]);
+    const [d] = await Promise.all([t.waitForEvent('download'), fetchFile(t, 'notiz.txt')]);
     step('download: the bytes of the device', fs.readFileSync(await d.path(), 'utf8') === 'hallo');
 
     // less or more right: an open area ends, the terminal stays
@@ -153,7 +154,7 @@ async function run(h) {
     await row(s, 'etc').locator('.rf-open').click();
     await row(s, 'gc-live.conf').waitFor();
     await shot(s, '04-administrator');
-    const [e] = await Promise.all([s.waitForEvent('download'), row(s, 'gc-live.conf').locator('.rf-open').click()]);
+    const [e] = await Promise.all([s.waitForEvent('download'), fetchFile(s, 'gc-live.conf')]);
     const secret = fs.readFileSync(await e.path(), 'utf8');
     await menu(s, 'gc-live.conf', 'Löschen');
     await dlg(s).getByRole('button', { name: 'Löschen' }).click();

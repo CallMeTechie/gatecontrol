@@ -15,10 +15,11 @@ const bridge = require('../helpers/sshBridge');
 const { SUDO } = require('../helpers/fakeSudo');
 const openers = require('../../src/services/remote/files/open');
 const real = require('../helpers/sftpServer');
-const { Workspace } = require('../../src/services/remote/files/workspace');
+const { Workspace, _RootArea: RootArea } = require('../../src/services/remote/files/workspace');
 const { handlers } = require('../../src/routes/remoteFiles');
 const { remoteFilesLimiter } = require('../../src/middleware/rateLimit');
 
+const { announce } = RootArea.prototype;
 const ROOT = path.join(__dirname, '..', '..');
 const CSRF = 'e2e-csrf';
 const NONCE = 'e2enonce';
@@ -39,6 +40,8 @@ async function start({ admin = null } = {}) {
     deviceEnv = { ...process.env, PATH: `${path.join(top, 'bin')}:${process.env.PATH}`, MODE: 'ask', RIGHT: admin.password, SEEN: path.join(top, 'bin', 'seen') };
     Object.assign(more, { sudo: true, rootHome: path.join(top, 'root') });
     openers._paths = [real.bin];
+    // the sudo of the script gives no other rights: what „root“ makes here belongs to whoever runs this, its bin as well
+    if (process.getuid() !== 0) RootArea.prototype.announce = function announce2() { this.trash._uid = async () => process.getuid(); return announce.call(this); };
   }
   const device = await bridge.start({ cwd: home, env: deviceEnv });
   const log = [];
@@ -93,6 +96,7 @@ async function start({ admin = null } = {}) {
       await new Promise((r) => { server.close(r); });
       device.stop();
       openers._paths = null;
+      RootArea.prototype.announce = announce;
       fs.rmSync(top, { recursive: true, force: true });
     },
   };

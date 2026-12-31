@@ -206,7 +206,10 @@ describe('text files', { skip: real.skip }, () => {
     const { lstat } = s;
     // as if it belonged to somebody else (an account that is not root cannot give it back)
     s.lstat = async (q) => { const a = await lstat.call(s, q); return String(q) === p('a') ? { ...a, uid: a.uid + 1 } : a; };
-    const { fsetstat } = s;
+    const { fsetstat, fstat, openFile } = s;
+    let of = null;
+    s.openFile = async (q, how, m) => { const h = await openFile.call(s, q, how, m); if (how === 'read') of = String(q) === p('a') ? h : null; return h; };
+    s.fstat = async (h) => { const a = await fstat.call(s, h); return h === of ? { ...a, uid: a.uid + 1 } : a; };
     s.fsetstat = async (h, a) => { if (a.uid != null) throw new SftpError('denied'); return fsetstat.call(s, h, a); };
     assert.equal((await act({ op: 'upload_finish', upload }, 409)).error, 'keeps_owner');
     assert.equal(fs.readFileSync(p('a'), 'utf8'), 'alt');
