@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.381.3] — 2026-12-31
+
+### Fixes
+- „DNS-Server für Peers“ gilt für alle Geräte ohne eigene DNS-Server (#746)
+
+---
+
 ## [1.381.2] — 2026-12-31
 
 ### Fixes
