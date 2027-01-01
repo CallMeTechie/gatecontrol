@@ -632,6 +632,23 @@ gewechselt.
 
 Für die Zeilen 2 bis 5 gelten alle Regeln und Grenzen aus „Fallen anderer Konten“. Verschieben und Kopieren bestimmen den Weg für Quelle und Ziel getrennt.
 
+### Wann root weiter selbst über Pfade ändert
+
+Immer mit den Regeln aus „Fallen anderer Konten“ (`move()`, `give`, Papierkorb von root), außer im ersten Fall, in dem niemand sonst etwas tauschen kann:
+
+1. **Ordner, die nur root ändern kann** (Zeile 1).
+2. **Gemeinsame Ordner, die root gehören,** wie `/tmp` oder Gruppenordner (Zeile 2).
+3. **Ordner von Diensten und Kennungen ohne Anmeldekonto,** wie `www-data` oder aus Containern (Zeile 3).
+4. **Ordner eines Kontos, in die es selbst nicht kommt** (Zeile 4).
+5. **Kein Kanal möglich:** Das Gerät sagt ausdrücklich nein, oder beide Kanäle gehören schon anderen Konten (Zeile 5). Ein verlorener Kanal oder eine unklare Antwort gehört
+   nicht dazu, dann wird abgelehnt.
+6. **Im Ordner eines Kontos (Zeile 6) nur für Dinge, die nicht ihm gehören:**
+   - einen Ordner von root oder einem Dritten löschen, umbenennen, verschieben oder seine Rechte ändern,
+   - eine Datei ersetzen, die root oder einem Dritten gehört,
+   - Neues anlegen, das root oder einem Dritten gehören soll,
+   - einen Text speichern, der beim Öffnen nicht (oder nicht sicher) dem Konto gehörte,
+   - eine Kopie, bei der jemand etwas untergeschoben haben könnte (`_mayOwn`).
+
 ### Der Kanal (`open.js`, `openAs`)
 
 1. **Zahlen.** uid, gid und **jede einzelne Gruppe** sind ganze Zahlen von 1 bis 4294967294, ohne 65534, ohne führende Null. Geprüft wird in GateControl **und** noch einmal im
@@ -733,14 +750,21 @@ das erste Mal gebraucht wird.
   verschiedene, laufen die Inhalte durch GateControl. Umbenannt wird beim Verschieben nur, wenn beide Seiten dasselbe Konto oder beide root sind.
 - **Wem die Kopie gehört:** In Zeile 6 dem Konto am Ziel. Die Seite sagt es bei der Auswahl des Ordners und nennt danach, wie viele den Besitzer gewechselt haben.
   Gibt es am Ziel kein solches Konto, bleibt der Besitzer wie bisher.
-- **Nur was niemand untergeschoben haben kann** (`_mayOwn`): Dem Konto am Ziel gehört eine Kopie nur, wenn alles darin schon ihm gehört, dem Konto des Ursprungsordners
-  gehört (das liest es dann selbst) oder aus Ordnern kommt, die nur root ändern kann. Alles andere legt root an, und jeder Besitzer bleibt. Sonst käme ein Konto
-  über eine Kopie an Inhalte, die es nicht lesen darf.
-- **Original beim Verschieben:** in den Papierkorb seiner Seite. Gibt es dort keinen, bleibt es stehen, und die Seite sagt es.
+- **Nur was niemand untergeschoben haben kann** (`_mayOwn`): Dem Konto am Ziel gehört eine Kopie nur, wenn alles darin schon ihm gehört, oder wenn sicher ist, von wem es
+  kommt. Dafür darf den Ursprungsordner, jeden kopierten Ordner darin und den Weg dorthin niemand ändern können außer root und dem Konto des Ursprungsordners (eine
+  Gruppe, in der nur dieses Konto ist, zählt nicht als andere), und alles muss einem der beiden Konten gehören oder aus Ordnern kommen, die nur root ändert. Sonst
+  könnte jemand in einen offenen Ordner eine fremde verschlossene Datei schieben oder einen Link legen und bekäme mit der Kopie ihren Inhalt. Alles andere legt
+  root an, und jeder Besitzer bleibt.
+- **Warum Herunterladen und ZIP das nicht brauchen:** Ihr Inhalt geht nur an die Person, auf dem Gerät entsteht keine Datei, die ein Konto lesen könnte.
+- **Ersetzen, und der Kanal am Ziel endet:** Liegt die alte Datei dann im Papierkorb des Kontos, nennt das Protokoll ihren Platz (`replace_broken`), und das nächste „Als
+  Administrator“ holt sie zurück, wie beim Hochladen.
+- **Original beim Verschieben:** in den Papierkorb seiner Seite. Gibt es dort keinen, bleibt es stehen, und die Seite sagt es. Endet der Kanal
+  des Ursprungs dabei, sieht root nach, ob das Original noch da ist, und die Seite meldet das. Ist es weg, steht `unclear` im Protokoll.
 - **Herunterladen, Ansehen, ZIP:** Eine Datei des Kontos in seinem Ordner liest sein Kanal. Hängt sie (Pipe, Leihsperre), endet nur dieser. Im ZIP steht sie dann in
   der Liste der fehlenden Dateien.
 - **Rest:** Ist der Kanal des Kontos schon verloren, liest root mit der Vorsicht von `openSame`. Tauscht das Konto in genau diesem Augenblick die Datei gegen eine Pipe,
-  hängt der root-Kanal bis zur Zeitgrenze und „Als Administrator“ endet. Gelesen oder geändert wird dabei nichts.
+  hängt der root-Kanal bis zur Zeitgrenze und „Als Administrator“ endet. Gelesen oder geändert wird dabei nichts. Dasselbe gilt für eine Datei, die im Ordner eines
+  Kontos liegt und jemand anderem gehört: Die liest immer root.
 - **Protokoll:** `by` nennt das Konto am Ziel, `from_by` das am Ursprung, wenn es ein anderes ist.
 
 ### Einzelfälle

@@ -24,6 +24,7 @@ const mounts = require('./mounts');
 const { Staged, narrowed } = require('./staged');
 const { openSame } = require('./same');
 const { here } = require('./move');
+const owners = require('./owners');
 const { SftpError } = require('./sftp');
 
 const RESERVE = 16 * 1024 * 1024; // stays free on the device
@@ -236,7 +237,7 @@ class Job {
     let all = null;
     if (!near && dst.who) {
       all = await this._look(s, from, a);
-      if (!(await this._mayOwn(all, src, dst))) dst = { s, trash: area.trash };
+      if (!(await this._mayOwn(s, all, src, dst))) dst = { s, trash: area.trash };
     }
     const how = await area._by(dst, this.move ? 'move' : 'copy', what, async (d) => {
       if (near) {
@@ -250,7 +251,13 @@ class Job {
       Object.assign(d, made);
       if (!this.move) return 'copied';
       // all of it is there: the original goes where it can be brought back from
-      try { await src.trash.put(from, { system: this.confirm != null }); return 'moved'; } catch (e) { if (s.closed || e.place) throw e; d.kept = true; return 'kept'; }
+      try { await src.trash.put(from, { system: this.confirm != null }); return 'moved'; } catch (e) {
+        if (s.closed || e.place) throw e;
+        // its channel ended on the way: root looks whether the original is still there
+        if (src.who && src.s.closed && !(await s.lstat(from).catch(orNull))) { d.unclear = true; return 'moved'; }
+        d.kept = true;
+        return 'kept';
+      }
     });
     // only now: does it fail, the old one still has to come back
     area._forget(target);
@@ -271,6 +278,9 @@ class Job {
     } catch (e) {
       // can it not go now (the connection is gone), the next connection or the end of the area does it (workspace.js)
       item.orphan = true;
+      // the channel of the account ended, that of root is there: nobody goes on for it. What lies in its bin is said, and comes back
+      // with the next „Als Administrator“, over a new channel of it
+      if (who && s.closed && !this.line.s.closed && !area.ended && !area.closing) { area._left(item); area.uploads.delete(item.id); throw e; }
       if (!item.done && !area.ended && !area.closing && item.part) { await item.cancel().catch(() => {}); await area._giveBack(item, this.line.s).catch(() => {}); }
       throw e;
     } finally {
@@ -377,14 +387,23 @@ class Job {
   }
 
   /**
-   * May the account of the folder own a copy of all that, and read it then? Yes for what is its own, and for what the account of the
-   * folder it comes from owns (that one reads it itself). Anything of others only from folders nobody but root can change: else
-   * somebody could have put it there, or a link to it, to get a copy that is readable.
+   * May the account of the folder own a copy of all that, and read it then? Yes when all of it is its own already. Otherwise only when
+   * nobody can have put anything there but the account of the folder it comes from (src.who, or root): in every folder that is copied,
+   * and up to the top. In a folder others may write in, one of them could have moved in a file it may not read, or put a link there.
    */
-  async _mayOwn(all, src, dst) {
-    const its = [dst.who.uid, ...(src.who ? [src.who.uid] : [])];
-    if (all.every((e) => its.includes(e.uid))) return true;
-    return !src.who && all.every((e) => !e.tight && (e.type !== 'dir' || (e.uid === 0 && !(e.mode & 0o022)))) && await this.area.trash.isPrivate(this.from);
+  async _mayOwn(s, all, src, dst) {
+    if (all.every((e) => e.uid === dst.who.uid)) return true;
+    const from = src.who ? src.who.uid : 0;
+    // of others, or only looking as if: that is no doubt about what lies in folders of root, and always one about those of an account
+    if (src.who ? !all.every((e) => e.uid === from || e.uid === dst.who.uid) : all.some((e) => e.tight)) return false;
+    const groups = new Map();
+    const alone = (gid) => { if (!groups.has(gid)) groups.set(gid, owners.alone(s, gid, from)); return groups.get(gid); };
+    const closed = async (x, sticky = false) => x.type === 'dir' && (x.uid === 0 || x.uid === from)
+      && (!(x.mode & 0o022) || (sticky && !!(x.mode & 0o1000)) || (!!from && !(x.mode & 0o002) && await alone(x.gid)));
+    if (!(await closed(await s.lstat(this.from)))) return false;
+    for (let at = paths.split(this.from); at; at = paths.split(at.dir)) if (!(await closed(await s.lstat(at.dir), true))) return false;
+    for (const e of all) if (e.type === 'dir' && !(await closed(e))) return false;
+    return true;
   }
 
   /**
