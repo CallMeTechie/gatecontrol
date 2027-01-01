@@ -771,6 +771,7 @@ function sizeThere(r) { return r.remote_size != null ? r.remote_size : (r.stored
 
 // "a-b plugin/area" → { at, same | error, of }: asked again after a while, and when one of the targets was changed
 const places = new Map();
+let blind = false; // tests: the look says „two places“ whatever there is
 const PLACE_KEEP_MS = 60 * 1000;
 /**
  * Is the folder of an area the same one at two targets, whatever they are called and however they are reached? A small file put there by one of
@@ -779,6 +780,7 @@ const PLACE_KEEP_MS = 60 * 1000;
  */
 async function samePlace(a, b, { plugin, area }, since = Date.now() - PLACE_KEEP_MS, beside = `${rootOf(plugin, area)}/${HIDDEN}`) {
   if (a === b) return true;
+  if (blind) return false;
   const k = `${Math.min(a, b)}-${Math.max(a, b)} ${rootOf(plugin, area)}`;
   const was = places.get(k);
   const of = JSON.stringify([a, b].sort((x, y) => x - y).map((id) => { const t = targets().rowOf(id); return t && [t.kind, t.config_json, t.secret_enc, t.updated_at]; }));
@@ -940,6 +942,8 @@ async function removeOld(g, seen) {
     await d.remove(g.remote_key);
     return true;
   }
+  // a first look once in each run; what it says is never enough to delete something
+  for (const r of moved) if (await samePlace(g.target_id, r.target_id, r, seen.since)) { proven.add(provenKey(g, r)); return true; }
   if (!(await all())) return false;
   if (!(await d.head(g.remote_key))) return true; // it is not there any more
   const [plugin, area] = g.remote_key.split('/');
@@ -970,29 +974,44 @@ function keepParked(id) {
   for (const g of db().prepare('SELECT * FROM plugin_media_gone WHERE target_id = ? AND parked IS NOT NULL').all(id)) { const r = movedTo(g)[0]; if (r) to.run(r.target_id, g.id); }
 }
 
-/** A run ended between: what was renamed gets its name back first, by its target or by one it was moved to (they may be one place). */
+const UNPARK_WAIT_MS = 5 * 60 * 1000;
+const UNPARK_KEEP_MS = 30 * 86400000;
+/**
+ * A run ended between: what was renamed gets its name back first, by its target or by one it was moved to (they may be one place). Found
+ * nowhere, it is only forgotten when the file is surely at its new place: the disk may not be mounted yet. → is it settled?
+ */
 async function unpark(g) {
-  const note = db().prepare('UPDATE plugin_media_gone SET parked = NULL WHERE id = ?');
-  for (const id of [g.target_id, ...movedTo(g).map((r) => r.target_id)]) {
+  const forget = () => { db().prepare('UPDATE plugin_media_gone SET parked = NULL WHERE id = ?').run(g.id); return true; };
+  const moved = movedTo(g);
+  for (const id of [g.target_id, ...moved.map((r) => r.target_id)]) {
     if (!usable(id)) continue;
     const d = await driverFor(id);
     if (typeof d.move !== 'function' || !(await d.head(g.parked))) continue;
-    // both are there: nothing is missing, it is an old copy
-    if (!(await d.head(g.remote_key))) await d.move(g.parked, g.remote_key);
-    else await d.remove(g.parked);
-    note.run(g.id);
-    return;
+    const h = await d.head(g.remote_key);
+    if (!h) await d.move(g.parked, g.remote_key);
+    // both are there: an old copy, unless somebody has put something else under the name meanwhile
+    else if (moved.every((r) => h.size === sizeThere(r))) await d.remove(g.parked);
+    else return false;
+    return forget();
   }
-  if (usable(g.target_id)) note.run(g.id); // deleted already
+  if (moved.length) {
+    for (const r of moved) if (!usable(r.target_id) || !(await surelyThere(r))) return false;
+    return forget(); // deleted already
+  }
+  // somebody has deleted the file: its old copy must not stay there under the other name
+  return g.attempts >= 20 && Date.now() - Date.parse(`${g.created_at.replace(' ', 'T')}Z`) > UNPARK_KEEP_MS ? forget() : false;
 }
 const retryMs = (attempts) => Math.min(6 * 3600, 60 * 2 ** Math.min(attempts, 9)) * 1000;
 
 async function processGone(deadline) {
   const later = db().prepare('UPDATE plugin_media_gone SET attempts = ?, next_at = ? WHERE id = ?');
-  for (const g of db().prepare('SELECT * FROM plugin_media_gone WHERE parked IS NOT NULL LIMIT 1000').all()) {
-    try { await unpark(g); } catch (e) { logger.warn({ err: e.message, target: g.target_id }, 'plugin media areas: a renamed file has not got its name back yet'); }
+  for (const g of db().prepare('SELECT * FROM plugin_media_gone WHERE parked IS NOT NULL AND next_at <= ? LIMIT 1000').all(nowIso())) {
+    let ok = false;
+    try { ok = await unpark(g); } catch (e) { logger.warn({ err: e.message, target: g.target_id }, 'plugin media areas: a renamed file has not got its name back yet'); }
+    if (!ok) later.run(g.attempts + 1, new Date(Date.now() + Math.min(UNPARK_WAIT_MS, retryMs(g.attempts + 1))).toISOString(), g.id);
   }
   const seen = new Map();
+  seen.since = Date.now();
   const due = db().prepare(`SELECT * FROM plugin_media_gone WHERE parked IS NULL AND next_at <= ? AND target_id NOT IN ${RETIRED_SQL} ORDER BY id LIMIT 50`).all(nowIso());
   for (const g of due) {
     if (Date.now() > deadline) return;
@@ -1201,7 +1220,11 @@ async function processTransfers(deadline, here = false) {
     // a readable copy on a target (form 'files') only of a file the virus scan let through
     if (want != null && r.want_form === 'files' && (r.scan_blocked || r.scan_state === 'pending')) continue;
     if (r.local === 0 && r.target_id != null && !healthy(r.target_id)) continue;
-    if (r.local === 0 && want != null && !(await roomFor(r))) { wait = true; continue; }
+    if (r.local === 0 && want != null && !(await roomFor(r))) {
+      wait = true;
+      if (r.push_error !== 'no_room') db().prepare("UPDATE plugin_media SET push_error = 'no_room' WHERE id = ?").run(r.id);
+      continue;
+    }
     try {
       await transfer(r, want, want == null ? 'blocks' : r.want_form);
     } catch (e) {
@@ -2194,7 +2217,7 @@ module.exports = {
   removeAllOf, usageProvider, exportAreas, importAreas, healthy, noteFailure, noteSuccess,
   _setDriverForTest: (fn) => { driverOverride = fn; drivers.clear(); },
   retire, reactivate, removeForGood, runRemovals, lostFiles, retiredAt, atRisk, targetUsage, unavailable, restore,
-  samePlace, _resetHealthForTest: () => {
+  samePlace, _blindForTest: (v) => { blind = v; }, _resetHealthForTest: () => {
     places.clear(); proven.clear();
     health.clear();
     healthLoaded = true;

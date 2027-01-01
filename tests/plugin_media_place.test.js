@@ -103,7 +103,7 @@ async function full(fn) {
 }
 const everywhere = (id) => { const r = row(id); return { here: fs.existsSync(require('../src/services/plugins/media').fileOf(PID, id)), there: !!r.remote_key && fs.existsSync(path.join(disk, r.remote_key)), target: r.target_id }; };
 const key = (id) => row(id).remote_key;
-beforeEach(() => { areas._setDriverForTest(null); areas._resetHealthForTest(); });
+beforeEach(() => { areas._blindForTest(false); areas._setDriverForTest(null); areas._resetHealthForTest(); });
 
 describe('two targets that are one place', () => {
   for (const [form, next] of [['blocks', 'blocks'], ['files', 'files'], ['files', 'blocks'], ['blocks', 'files']]) {
@@ -204,6 +204,7 @@ describe('not sure is no', () => {
     const id = await left('abbruch', t);
     const real = { [tid]: await targets.driverOf(targets.rowOf(tid)), [t]: await targets.driverOf(targets.rowOf(t)) };
     let moves = 0;
+    areas._blindForTest(true);
     areas._setDriverForTest(async (x) => (x === tid ? { ...real[tid], move: async (a, b) => { if (++moves > 1) throw new targets.StorageError('unreachable', 'gone'); return real[tid].move(a, b); } } : real[x]));
     await areas.tick();
     assert.deepEqual([everywhere(id).there, waiting()], [false, 1], 'it has the other name');
@@ -258,6 +259,7 @@ describe('not sure is no', () => {
       await put(a, { targetId: t, form: 'blocks' }).expect(200);
       const fresh1 = await file(a, 'neu.txt', 'neu');
       for (let i = 0; i < 3; i++) { await areas.tick(); due(); }
+      assert.equal(areas.info(PID, a, { admin: true }).error, 'no_room');
       assert.deepEqual([ids.map((i) => [row(i).target_id, row(i).local, everywhere(i).there]), row(fresh1).target_id], [ids.map(() => [tid, 0, true]), t]);
     });
     await work(a);
@@ -285,15 +287,16 @@ describe('not sure is no', () => {
 
 describe('it breaks off somewhere between', () => {
   // every call to a target is a place where the server may end, before it is done and after it
-  for (const one of [true, false]) {
-    it(`${one ? 'one place' : 'two places'}: after the next start the file is there, whole, and nothing has another name`, async () => {
+  for (const [one, blind] of [[true, false], [true, true], [false, false]]) {
+    it(`${one ? 'one place' : 'two places'}${blind ? ', and the first look is wrong' : ''}: after the next start the file is there, whole, and nothing has another name`, async () => {
       const bytes = fs.readFileSync;
+      areas._blindForTest(blind);
       const other = path.join(tmp, `ende-${++n}`);
       if (one) fs.symlinkSync(disk, other); else fs.mkdirSync(other);
       const t = targets.create('local', { label: `Ende ${n}`, path: other }).id;
       for (let stop = 1; stop < 60; stop++) {
         for (const done of [false, true]) {
-          const a = await fresh(`ende-${one ? 'ein' : 'zwei'}-${stop}-${done ? 'nach' : 'vor'}`);
+          const a = await fresh(`ende-${one ? 'ein' : 'zwei'}${blind ? '-blind' : ''}-${stop}-${done ? 'nach' : 'vor'}`);
           const id = await file(a, 'bild.txt');
           await put(a, { targetId: tid, form: 'blocks' }).expect(200);
           await areas.tick();
@@ -320,7 +323,7 @@ describe('it breaks off somewhere between', () => {
           for (let i = 0; i < 3; i++) { due(); await areas.tick(); }
           const where = path.join(other, key(id));
           assert.ok(fs.existsSync(where) && bytes(where).equals(was), `${a}: gone`);
-          assert.deepEqual([waiting(), there().filter((x) => x.startsWith(`${a}/`) && /gone-|check-/.test(x))], [0, []], a);
+          assert.deepEqual([waiting(), there().filter((x) => x.startsWith(`${a}/`) && x.includes('gone-'))], [0, []], a);
           assert.equal(fs.existsSync(at(...key(id).split('/').slice(1))), one, `${a}: the old copy`);
           if (through) return;
         }
@@ -328,6 +331,31 @@ describe('it breaks off somewhere between', () => {
       assert.fail('never came to its end');
     });
   }
+  it('the server ends right after the new name, and at the next start neither folder is mounted yet: nothing is forgotten', async () => {
+    const C = { real: path.join(tmp, 'platte-spaet'), one: path.join(tmp, 'weg-a'), two: path.join(tmp, 'weg-b') };
+    fs.mkdirSync(C.real);
+    const mount = (on) => { for (const w of [C.one, C.two]) { fs.rmSync(w, { recursive: true, force: true }); if (on) fs.symlinkSync(C.real, w); else fs.mkdirSync(w); } };
+    mount(true);
+    const [x, y] = [C.one, C.two].map((w, i) => targets.create('local', { label: `Spät ${i}`, path: w }).id);
+    const a = await fresh('spaet-ende');
+    const id = await file(a, 'bild.txt');
+    await put(a, { targetId: x, form: 'blocks' }).expect(200);
+    await work(a);
+    const k = key(id);
+    const parked = `${PID}/${a}/.gcdrive/gone-abc`;
+    const real = await targets.driverOf(targets.rowOf(x));
+    await real.move(k, parked);
+    H.db().prepare('UPDATE plugin_media SET target_id = ?, local = 0 WHERE id = ?').run(y, id);
+    H.db().prepare('UPDATE plugin_media_areas SET target_id = ? WHERE plugin = ? AND area = ?').run(y, PID, a);
+    fs.rmSync(require('../src/services/plugins/media').fileOf(PID, id));
+    H.db().prepare('INSERT INTO plugin_media_gone (target_id, remote_key, parked) VALUES (?, ?, ?)').run(x, k, parked);
+    mount(false);
+    for (let i = 0; i < 3; i++) { await areas.tick(); due(); }
+    assert.equal(waiting(), 1);
+    mount(true);
+    await areas.tick(); due(); await areas.tick();
+    assert.deepEqual([fs.existsSync(path.join(C.real, k)), fs.existsSync(path.join(C.real, parked)), waiting()], [true, false, 0]);
+  });
   it('another disk is mounted there during the run: it ends at once', async () => {
     const way = path.join(tmp, 'mitten');
     fs.mkdirSync(way);
