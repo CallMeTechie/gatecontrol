@@ -40,7 +40,8 @@ const PRIVILEGES = '--no-new-privs --inh-caps=-all --ambient-caps=-all --boundin
 /**
  * What runs as root until it is somebody else: fixed text, nothing of a person or a device is in it. Nothing of root goes
  * along: open files, folder, environment, umask, limits. Whether this setpriv knows all of it is tried before it says that it is
- * ready (`start`, then its number). `none` only when something is missing or setpriv itself says no (1): one that could not even
+ * ready (`start`, then its number). `none` only when something is missing, root lacks the right to change who it is or to give
+ * rights up (CAP_SETGID 6, CAP_SETUID 7, CAP_SETPCAP 8 in CapBnd, some containers), or setpriv itself says no (1): one that could not even
  * be started, for want of memory or processes, ends without a mark. Then one line: uid gid group[,group].
  */
 function script(start, none) {
@@ -50,6 +51,8 @@ function script(start, none) {
     'for i in 3 4 5 6 7 8 9; do eval "exec $i>&-"; done',
     `S=; for p in ${paths.join(' ')}; do if [ -x "$p" ]; then S=$p; break; fi; done`,
     `P=/usr/bin/setpriv; E=/usr/bin/env; [ -n "$S" ] && [ -x $P ] && [ -x $E ] || { echo ${none}; exit 0; }`,
+    'B=; while read -r k v; do [ "$k" = CapBnd: ] && B=$v; done 2>/dev/null </proc/self/status',
+    `case "$B" in *[!0-9a-f]*|""|?|??) ;; *[13579bdf][cdef]?) ;; *) echo ${none}; exit 0;; esac`,
     `$E -i $P --reuid=1 --regid=1 --groups=1 ${PRIVILEGES} /bin/true 2>/dev/null; r=$?; [ $r != 1 ] || { echo ${none}; exit 0; }; [ $r = 0 ] || exit 4`,
     `echo ${start}; echo $$`,
     'IFS= read -r x || exit 0',
