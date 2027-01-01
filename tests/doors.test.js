@@ -56,7 +56,7 @@ before(async () => {
   const mini = express();
   mini.set('trust proxy', 'loopback');
   mini.use(require('../src/middleware/portalIdentity'));
-  mini.use((req, res) => res.json({ ip: req.ip, proto: req.protocol, host: req.hostname, sender: doors.sender(req), place: doors.place(req), peer: req.portalPeerName, here: doors.fromHere(req), route: req.headers['x-route-domain'] || null, session: req.headers['x-gc-session'] || null }));
+  mini.use((req, res) => res.json({ ip: req.ip, proto: req.protocol, host: req.hostname, sender: doors.sender(req), place: doors.place(req), peer: req.portalPeerName, here: doors.fromHere(req), route: req.headers['x-route-domain'] || null, session: req.headers['x-gc-session'] || null, cloud: req.headers['x-gc-cloud'] || null }));
   small = http.createServer(mini);
 });
 after(() => { full.close(); full.closeAllConnections(); teardown(); fs.rmSync(RUN, { recursive: true, force: true }); });
@@ -89,6 +89,11 @@ describe('who is asking', () => {
     const r = await see('port', { ...caddy('10.8.0.9', {}, { 'x-gc-portal-peer-ip': '10.8.0.9', 'x-route-domain': 'x.example.com', 'x-gc-session': 's' }), host: 'gate.example.com', 'x-forwarded-host': PORTAL });
     assert.deepEqual([r.sender, r.place, r.peer, r.host, r.route, r.session, r.proto], [null, null, null, 'gate.example.com', null, 's', 'https']);
     assert.equal(r.ip, '10.8.0.9', 'for logs and limits only');
+    assert.equal((await see('port', { host: 'gate.example.com', 'x-gc-cloud': '1' })).cloud, null);
+    // … and of a WebSocket as well, which express does not see
+    const ws = { socket: { gcDoor: 'port' }, headers: { 'x-gc-cloud': '1', 'x-gc-sender': '160.79.104.10', host: 'gate.example.com' } };
+    doors._strip(ws);
+    assert.deepEqual(ws.headers, { host: 'gate.example.com' });
     assert.equal((await see('port', {})).here, true);
     assert.equal((await see('port', { 'x-forwarded-for': '93.184.216.34' })).here, false);
   });
@@ -143,6 +148,7 @@ describe('what an address gives', () => {
       assert.deepEqual(await all(...way.port), [404, 404, 404, 404, 404], 'over the port nobody can say who is connected');
       for (const from of ['203.0.113.9', '10.8.0.5', '127.0.0.1']) assert.deepEqual(await all(SOCK, caddy(from, { host: NAME, 'x-forwarded-for': CLAUDE }, { 'x-gc-cloud': '1' })), [404, 404, 404, 404, 404], from);
       assert.equal((await ask(SOCK, '/login', { headers: caddy(CLAUDE, { host: NAME }) })).status, 404);
+      assert.deepEqual(await all(SOCK, caddy(CLAUDE, { host: NAME })), [404, 404, 404, 404, 404], 'the web server did not say that it came in there');
       assert.ok((await all(SOCK, caddy(CLAUDE))).every((s) => s !== 200), 'not under the name of GateControl');
     } finally { db.prepare('DELETE FROM mcp_cloud').run(); db.prepare('DELETE FROM mcp_cloud_links').run(); }
   });
