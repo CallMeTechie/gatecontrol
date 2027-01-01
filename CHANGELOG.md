@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.405.2] — 2027-01-01
+
+### Fixes
+- Ein Verbindungsfehler beendet nicht mehr das ganze Plugin (#794)
+
+---
+
 ## [1.405.1] — 2027-01-01
 
 ### Fixes
