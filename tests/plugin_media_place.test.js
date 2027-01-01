@@ -245,6 +245,24 @@ describe('not sure is no', () => {
     for (let i = 0; i < 3; i++) { due(); await areas.tick(); }
     assert.deepEqual([waiting(), ids.filter((i) => fs.existsSync(path.join(other, key(i)))).length, ids.filter((i) => fs.existsSync(path.join(disk, key(i)))).length], [0, 60, 0]);
   });
+  it('no room: the move waits, loses nothing, and does not hold up new files', async () => {
+    const other = path.join(tmp, 'kein-platz');
+    fs.mkdirSync(other);
+    const t = targets.create('local', { label: 'Kein Platz', path: other }).id;
+    const a = await fresh('wartet');
+    const ids = [];
+    for (let i = 0; i < 3; i++) ids.push(await file(a, `f${i}.txt`, 'x'.repeat(ROOM + 1)));
+    await put(a, { targetId: tid, form: 'blocks' }).expect(200);
+    await work(a);
+    await full(async () => {
+      await put(a, { targetId: t, form: 'blocks' }).expect(200);
+      const fresh1 = await file(a, 'neu.txt', 'neu');
+      for (let i = 0; i < 3; i++) { await areas.tick(); due(); }
+      assert.deepEqual([ids.map((i) => [row(i).target_id, row(i).local, everywhere(i).there]), row(fresh1).target_id], [ids.map(() => [tid, 0, true]), t]);
+    });
+    await work(a);
+    assert.deepEqual(ids.map((i) => row(i).target_id), [t, t, t], 'there is room again');
+  });
   it('a driver that cannot tell a size, or whether the file is there, deletes nothing', async () => {
     const t = second();
     const id = await left('unklar', t);

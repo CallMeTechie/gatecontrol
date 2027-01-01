@@ -1150,7 +1150,7 @@ function maxRowid() { return db().prepare('SELECT COALESCE(MAX(rowid), 0) AS m F
  * move now (their place fails or is retired, or the only copy lies there) are
  * left out: they would fill the list and hold up the ones that can.
  */
-async function pendingTransfers(max = TRANSFERS_MAX) {
+async function pendingTransfers(max = TRANSFERS_MAX, here = false) {
   const q = db().prepare(`SELECT pm.*, ${WANT_SQL} AS want, a.form AS want_form FROM ${JOIN_SQL}
     WHERE pm.rowid > ? AND pm.rowid <= ? AND pm.ref_count > 0 AND NOT ${IN_PLACE_SQL} ORDER BY pm.rowid`);
   // per candidate only (SQLite would look these up for every file of the range)
@@ -1162,6 +1162,7 @@ async function pendingTransfers(max = TRANSFERS_MAX) {
   await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => q.all(lo, hi), (list) => {
     for (const r of list) {
       if (r.want != null && !ok(r.want)) continue;
+      if (here && r.local === 0 && r.want != null) continue; // no room to fetch it
       if (r.local === 0 && r.target_id != null && !ok(r.target_id)) continue;
       if (r.want_key != null && (taken.get(r.want, r.want_key, r.id) || dying.get(r.want, r.want_key))) continue;
       out.push(r);
@@ -1184,8 +1185,9 @@ async function roomFor(r) {
   try { const st = await fs.promises.statfs(media().mediaRoot().replace(/\/plugin-media$/, '') || '/'); return st.bavail * st.bsize >= r.bytes + FREE_MARGIN; } catch { return true; }
 }
 
-async function processTransfers(deadline) {
-  const todo = await pendingTransfers();
+async function processTransfers(deadline, here = false) {
+  const todo = await pendingTransfers(TRANSFERS_MAX, here);
+  let wait = false;
   const s = slicer();
   let n = 0;
   for (const r of todo) {
@@ -1199,7 +1201,7 @@ async function processTransfers(deadline) {
     // a readable copy on a target (form 'files') only of a file the virus scan let through
     if (want != null && r.want_form === 'files' && (r.scan_blocked || r.scan_state === 'pending')) continue;
     if (r.local === 0 && r.target_id != null && !healthy(r.target_id)) continue;
-    if (r.local === 0 && want != null && !(await roomFor(r))) continue;
+    if (r.local === 0 && want != null && !(await roomFor(r))) { wait = true; continue; }
     try {
       await transfer(r, want, want == null ? 'blocks' : r.want_form);
     } catch (e) {
@@ -1211,6 +1213,8 @@ async function processTransfers(deadline) {
       if (e && e.code === 'exists') requestScan(r.plugin, r.area);
     }
   }
+  // those that wait for room do not hold up what is here
+  if (wait && !here) await processTransfers(deadline, true);
 }
 
 function finishMoves() {
