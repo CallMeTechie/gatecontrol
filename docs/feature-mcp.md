@@ -342,6 +342,7 @@ Alles fragt immer, auch im Vollzugriff.
 |---|---|
 | `home.dns_switch`, `home.backup_line` (beide auf Probe, `docs/feature-net-trial.md`) | alte Werte |
 | `home.dns_exceptions`, `home.dns_standard` | alte Werte |
+| `home.dns_page` (eine Seite eine Stunde, nur im VPN) | `home.dns_page_end`, solange die Stunde läuft |
 | `home.dns_settings` (Quad9 oder Cloudflare, Rückfall, Aufzeichnen, VPN-Namen) | alte Werte; keiner, wenn vorher ein eigener DNS-Server eingetragen war |
 | `home.profile_add`, `home.profile_change` | löschen, alte Werte |
 | `home.profile_delete` | keiner |
@@ -350,6 +351,7 @@ Alles fragt immer, auch im Vollzugriff.
 
 - **Lockern wird ausgeschrieben.** Die Seite vergleicht alte und neue Regeln Minute für Minute (`times.js`) und nennt, was danach frei ist. Wechselt ein Gerät dabei das Profil, wird für jedes Gerät verglichen, was vorher galt und was danach gilt, nach derselben Regel wie am Gateway (`homeDns.assignment`): Gerät vor Person, das erste Profil zählt. Das gilt auch beim Löschen eines Profils.
 - **Zeiten** schreibt Claude als Text (`mon-fri 20:00-07:00 all`), die Person liest sie in ihrer Sprache. Eine Zeit mit eigenen Ausnahmen behält sie, solange sie gleich bleibt; fällt sie weg, gibt es keinen Rückweg. Werden ihre Ausnahmen frei, weil eine andere Zeit wegfällt, stehen sie mit Uhrzeit da.
+- **Eine Seite eine Stunde** (`home.dns_page`, `docs/feature-vpn-dns-filter.md`) geht nur für ein VPN-Gerät der Person selbst. Fremde Geräte, Geräte eines Kindes und unbekannte Nummern bekommen dieselbe Antwort. Gefährliche Seiten und Seiten auf „Immer gesperrt“ werden gar nicht erst vorgelegt, der Endpunkt lehnt sie noch einmal ab; gefragt wird immer. Die Seite nennt die Dauer, nie eine Uhrzeit. Was zuletzt gesperrt wurde und die Fragen von Kindern gehören dem Plugin und der Person: Claude sieht und beantwortet sie nicht.
 - **Ausnahmen** gelten im Filter vor Pausen und Zeiten. Das steht dabei.
 - **Ein Heimnetz ist eine Stelle**, egal welches Gateway genannt wird. Sind seine Gateways in irgendetwas verschieden eingestellt, wird jede Änderung abgelehnt (`home_differs`), auch wenn es erst nach der Frage dazu kommt: Speichern schreibt immer die ganze Einstellung auf alle. Waren sie schon einmal gleich, gleichen sie sich innerhalb weniger Minuten selbst an. Sonst muss die Person erst wählen, welcher Filter gilt (`home_choice`, `docs/feature-home-choice.md`); das kann Claude nicht. Ist eines der Gateways offline, sagt es die Seite. Folgen VPN-Geräte dem Profil, auch das, ebenso beim Standardprofil.
 - **Ausschalten** nennt Profile und laufende Internetpausen, die nicht mehr wirken, und dass ein Router, der noch auf das Gateway zeigt, danach keine Namen mehr auflöst. Zu GateControl selbst sperrt der Filter den Weg nie (`alwaysAllow`).

@@ -55,6 +55,37 @@ router.post('/dns/protection/resume', (req, res) => {
   }
 });
 
+/** 400 … 503 for what services/vpnDnsPages.js refuses; only its code goes out. */
+function pageError(res, err) {
+  const code = err && typeof err.code === 'string' && err.code.startsWith('ERR_') ? err.code : null;
+  const status = { ERR_NOT_FOUND: 404, ERR_FORBIDDEN: 403, ERR_UNAVAILABLE: 503, ERR_INVALID: 400, ERR_PAGE_SUFFIX: 400 }[code] || (code ? 409 : 500);
+  return res.status(status).json({ ok: false, code: code || 'ERR_FAILED', error: 'DNS page not changed' });
+}
+
+/**
+ * POST /api/system/dns/pages { peerId, domain }
+ * "Diese Seite eine Stunde erlauben" for a device of the calling administrator: one hour, never a dangerous page, never
+ * one on "Immer gesperrt" (services/vpnDnsPages.js grantOwn).
+ */
+router.post('/dns/pages', async (req, res) => {
+  const userId = require('../../utils/principal').actorId(req);
+  if (!userId) return res.status(403).json({ ok: false, error: 'login_required' });
+  try {
+    const { peerId, domain } = req.body || {};
+    const page = await require('../../services/vpnDnsPages').grantOwn(userId, { peerId, domain });
+    return res.json({ ok: true, page: { id: page.id, until: page.until, stronger: page.stronger } });
+  } catch (err) { return pageError(res, err); }
+});
+
+/** DELETE /api/system/dns/pages/:id — ends it before its hour is over; only on a device of the calling administrator. */
+router.delete('/dns/pages/:id', (req, res) => {
+  const userId = require('../../utils/principal').actorId(req);
+  if (!userId) return res.status(403).json({ ok: false, error: 'login_required' });
+  try {
+    return res.json({ ok: true, ended: require('../../services/vpnDnsPages').endOwn(userId, Number(req.params.id)) });
+  } catch (err) { return pageError(res, err); }
+});
+
 /**
  * GET /api/system/dns/status
  * Returns internal DNS status: zones, peer counts by hostname source, hosts

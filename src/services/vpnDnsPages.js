@@ -149,6 +149,7 @@ async function grant(args, given = {}) {
   const ctx = actorNow(given);
   const d = device(t.peerId);
   needMay(d, ctx);
+  if (ctx.own) ownDevice(ctx.actor.id, d.peerId);
   if (d.state !== 'filtered') throw fail('ERR_NOT_FILTERING', 'this device is not filtered');
   const at = Date.now();
   const until = untilOf(t, at);
@@ -158,7 +159,7 @@ async function grant(args, given = {}) {
     if (!admin || !d.user || d.user.id !== ctx.actor.id || t.danger !== true) throw fail('ERR_PAGE_DANGER', 'reported as dangerous');
     if (until - at > LIMITS.dangerMinutes * MINUTE) throw fail('ERR_INVALID', `a dangerous page: at most ${LIMITS.dangerMinutes} minutes`);
   }
-  if (q.denied && !admin) throw fail('ERR_PAGE_DENIED', 'always blocked by an administrator');
+  if (q.denied && (!admin || ctx.own)) throw fail('ERR_PAGE_DENIED', 'always blocked by an administrator');
   const userId = d.user ? d.user.id : null;
   sweep(at);
   const r = db().transaction(() => {
@@ -174,6 +175,36 @@ async function grant(args, given = {}) {
   // opened, and still blocked for now: a pause or a time is stronger
   return { ...view(r), stronger: q.action === 'block' && STRONGER.includes(q.reason) ? q.reason : null };
 }
+
+// ─── For the administration (routes/api/system.js), Claude Code included ───
+// Less than a plugin may: only a device of that administrator, never of somebody who is a child in a family, one hour,
+// and nothing dangerous or always blocked — that is decided where the page itself asks for it.
+const HOUR_MINUTES = 60;
+
+/** The device when it is one of this person and no child's, else the same error whatever the reason is. */
+function ownDevice(userId, peerId) {
+  const d = Number.isSafeInteger(peerId) ? vpn().resolve().find((x) => x.peerId === peerId) : null;
+  if (!d || d.type !== 'peer' || !d.user || d.user.id !== userId || require('./householdSignin').isChild(userId)) throw fail('ERR_NOT_FOUND', 'unknown device');
+  return d;
+}
+function actorOf(userId) {
+  const u = require('./users').getById(userId);
+  if (!u || u.role !== 'admin') throw fail('ERR_FORBIDDEN', 'only an administrator');
+  return { id: u.id, name: u.display_name || u.username, role: u.role };
+}
+async function grantOwn(userId, { peerId, domain } = {}) {
+  ownDevice(userId, peerId);
+  return grant({ peerId, domain, minutes: HOUR_MINUTES }, { actor: actorOf(userId), own: true });
+}
+/** → how many ended (0: it had run out). Another person's answers like one that is not there. */
+function endOwn(userId, id) {
+  const g = rows().find((r) => r.id === id);
+  if (!g) return 0;
+  ownDevice(userId, g.peer_id);
+  return end({ id }, { actor: actorOf(userId) });
+}
+/** The running grant of exactly this page on this device, or null. */
+function running(peerId, domain) { return rows().find((r) => r.peer_id === peerId && r.domain === domain) || null; }
 
 /** gc.vpnDns.endGrant({ id } | { peerId }) → how many ended. */
 function end(args, ctx = {}) {
@@ -223,4 +254,4 @@ async function recent(who, mayRead) {
   return r.entries.map((e) => ({ domain: e.name, agoSeconds: Math.round(e.agoMs / 1000), list: e.list || null, danger: typeof e.danger === 'boolean' ? e.danger : null }));
 }
 
-module.exports = { DANGER, LIMITS, on, domainOf, entries, list, check, grant, end, sweep, endAll, recent, _ends: ends };
+module.exports = { DANGER, LIMITS, on, domainOf, entries, list, check, grant, end, sweep, endAll, recent, ownDevice, grantOwn, endOwn, running, _ends: ends };

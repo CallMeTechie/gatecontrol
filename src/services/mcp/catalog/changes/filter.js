@@ -9,7 +9,7 @@ const { McpError } = require('../../errors');
 const names = require('../../names');
 const plain = require('../../plain');
 const times = require('./times');
-const { GW, no, gateway, is, supports, later: laterAt, awayOnTrial, mayKnow, knows, line, homeOf, marks } = require('./homekit');
+const { GW, no, gateway, is, supports, later: laterAt, awayOnTrial, mayKnow, knows, line, homeOf, marks, mayLook } = require('./homekit');
 const { MAX, looser, switched, wide, listsOf, timesOf } = require('./looser');
 
 const dns = () => require('../../../homeDns');
@@ -292,7 +292,65 @@ module.exports = {
     },
     call: (p, now) => ({ params: { id: p.gateway, pid: now.id } }), out: () => ({ deleted: true }),
   }),
+  // ─── One page for an hour, on a VPN device of this person (services/vpnDnsPages.js) ───
+  'home.dns_page': {
+    route: 'POST /system/dns/pages', area: 'home', effect: 'change', always: true,
+    de: 'DNS-Schutz: eine Seite eine Stunde erlauben', en: 'DNS protection: allow one page for an hour',
+    params: { device: { type: 'id', say: 'Number of a VPN device of the person themselves, from peers.list' }, domain: { type: 'text', max: 253, say: 'The blocked page, like example.com; everything below it opens, too. Always for one hour' } },
+    clean: pageClean, state: (p, ctx) => pageState(p, ctx),
+    async plan(p, now) {
+      if (now.page !== null) throw new McpError('no_change');
+      if (now.is !== 'filtered') throw no('device', 'not_filtered');
+      let q;
+      try { q = await pages().check(p.domain, { peerId: p.device }); } catch (e) { throw pageError(e); }
+      // never laid before the person: a page somebody is lured to would only need one tap
+      if (q.danger === null) throw new McpError('failed', { reason: 'ERR_UNAVAILABLE' });
+      if (q.danger) throw no('domain', 'dangerous');
+      if (q.denied) throw no('domain', 'always_blocked');
+      if (q.action !== 'block') throw new McpError('no_change');
+      return {
+        target: `dnspage:${p.device}:${p.domain}`, did: ['dns_page', { device: now.name }],
+        lines: [['device', { device: names.deviceOf(p.device) }], ['dns_page', p.domain, 'warn'], ['dns_page_time', { word: 'hours_1' }]],
+        warnings: ['dns_page_below', 'dns_page_stronger'], undo: { function: 'home.dns_page_end', params: p },
+      };
+    },
+    reached: (p, now) => now.page !== null, isOver: (p) => !pages().running(p.device, p.domain),
+    call: (p) => ({ body: { peerId: p.device, domain: p.domain } }),
+    out: (b) => ({ allowed: true, until: b.page.until, ...(b.page.stronger ? { still_blocked_by: b.page.stronger } : {}) }),
+  },
+  'home.dns_page_end': {
+    route: 'DELETE /system/dns/pages/:id', area: 'home', effect: 'change', always: true,
+    de: 'DNS-Schutz: eine erlaubte Seite wieder sperren', en: 'DNS protection: block an allowed page again',
+    params: { device: { type: 'id', say: 'Number of a VPN device of the person themselves, from peers.list' }, domain: { type: 'text', max: 253, say: 'The page as it was allowed' } },
+    clean: pageClean, state: (p, ctx) => pageState(p, ctx),
+    plan(p, now) {
+      if (now.page === null) throw new McpError('no_change');
+      return { target: `dnspage:${p.device}:${p.domain}`, did: ['dns_page_end', { device: now.name }], lines: [['device', { device: names.deviceOf(p.device) }], ['dns_page_shut', p.domain]] };
+    },
+    call: (p, now) => ({ params: { id: now.page } }), out: () => ({ blocked_again: true }),
+  },
 };
+
+const pages = () => require('../../../vpnDnsPages');
+/** What the service refuses, in the words of the answer. */
+function pageError(e) {
+  if (!e || typeof e.code !== 'string' || !e.code.startsWith('ERR_')) return e;
+  if (e.code === 'ERR_NOT_FOUND') return new McpError('not_found', { field: 'device' });
+  if (e.code === 'ERR_INVALID' || e.code === 'ERR_PAGE_SUFFIX') return no('domain', e.code === 'ERR_INVALID' ? 'invalid' : 'whole_ending');
+  return new McpError('failed', { reason: e.code });
+}
+function pageClean(p, ctx) {
+  mayLook(p, ctx);
+  try { return { ...p, domain: pages().domainOf(p.domain) }; } catch (e) { throw pageError(e); }
+}
+/** Somebody else's device, a child's and none at all: one answer. No time in it: it would change between question and answer. */
+function pageState(p, ctx) {
+  try {
+    const d = pages().ownDevice(ctx.userId, p.device);
+    const g = pages().running(p.device, p.domain);
+    return { name: d.name, is: d.state, page: g ? g.id : null };
+  } catch (e) { throw pageError(e); }
+}
 
 function EMPTY(name) { return { name, lists: [], safeSearch: false, allow: [], deny: [], schedules: [], users: [], devices: [] }; }
 function uniq(lines) { const seen = new Set(); return lines.filter((l) => { const k = JSON.stringify(l); if (seen.has(k)) return false; seen.add(k); return true; }); }
