@@ -61,6 +61,8 @@ Code: `services/mcp/cloudSignIn.js`, `routes/mcpCloud.js`, Seite `/settings/mcp/
 | `GET /.well-known/oauth-authorization-server/mcp/<Kennung>` | Auskunft nach RFC 8414 |
 | `POST /oauth/token`, `POST /oauth/revoke` | Schlüssel holen, zurückgeben |
 
+Antwort bekommt nur, wer von einer Adresse verbunden ist, die Anthropic für Connectors veröffentlicht (`cloudRange.js`, mit `sender` aus `utils/doors.js`). Ist nicht bekannt, wer verbunden ist, gibt es 404. Das ist eine Schranke zusätzlich: Von dort kommen alle, die Claude benutzen.
+
 `GET /oauth/authorize` liegt auf der Adresse der Verwaltung, denn dort meldet sich die Person an.
 
 **Ablauf.** Die Person öffnet für 30 Minuten (`open`) und legt dabei ihren Passkey fest. Sie bekommt eine Adresse mit zufälliger Kennung (26 Zeichen). Claude schickt ihren Browser zu `/oauth/authorize`, sie sieht die Zustimmungsseite, wählt die Abschnitte und bestätigt mit genau diesem Passkey. Danach ist das Fenster zu.

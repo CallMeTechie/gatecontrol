@@ -15,7 +15,8 @@ const META = 'io.modelcontextprotocol/';
 let w, kim, lisa, S, accesses, store, pk;
 const verifier = 'v'.repeat(64);
 const s256 = (v) => crypto.createHash('sha256').update(v).digest('base64url');
-const at = (method, path) => supertest(w.app)[method](path).set('Host', HOST);
+const CLAUDE = '160.79.104.10'; // one of the addresses it comes from (cloudRange.js)
+const at = (method, path) => supertest(w.app)[method](path).set('Host', HOST).set('X-Forwarded-For', CLAUDE);
 const form = (path, b) => at('post', path).type('form').send(b);
 const row = (id) => w.db.prepare('SELECT * FROM mcp_accesses WHERE id = ?').get(id);
 const resource = (link) => `https://${HOST}/mcp/${link.path}`;
