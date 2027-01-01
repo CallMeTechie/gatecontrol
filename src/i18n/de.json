@@ -11607,6 +11607,7 @@
   "mcp.warn.uplink_uses_data": "Fällt der Anschluss aus, läuft das Gateway über den Ersatzrouter und verbraucht dort Datenvolumen. Es prüft die Leitung auch regelmäßig.",
   "mcp.warn.uplink_router_dhcp": "Der Ersatzrouter muss im selben Netz hängen wie das Gateway, und er darf dort keine Adressen vergeben.",
   "mcp.warn.gateway_offline_other": "Ein anderes Gateway dieses Heimnetzes ist gerade offline. Es übernimmt die Änderung erst, wenn es wieder da ist.",
+  "mcp.err.home_differs": "Die Gateways dieses Heimnetzes werden gerade angeglichen. Versuch es in ein paar Minuten noch einmal.",
   "mcp.ui.reason.home_differs": "Die Gateways dieses Heimnetzes werden gerade angeglichen. Versuch es in ein paar Minuten noch einmal.",
   "mcp.warn.dns_quad9_blocks": "Quad9 sperrt zusätzlich bekannte Schadseiten, Cloudflare nicht.",
   "mcp.warn.dns_own_blocks": "Was dein eigener Server gesperrt hat, ist danach vielleicht offen.",
