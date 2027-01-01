@@ -3118,6 +3118,7 @@
     // what gets lost by it: also in the question before (services/backupHome.js, backupRules.js)
     rsHome = homeLines(s.home);
     if (s.rules_lost && s.rules_lost.length) rsHome.push({ warn: true, rules: true, text: t('st.bk.rules_lost', { names: s.rules_lost.join(', ') }) });
+    if (s.rules_without) rsHome.push({ warn: true, rules: true, text: t('st.bk.rules_without') });
     rsHome.forEach((x) => prev.appendChild(el('div', { class: (x.warn ? 'st-warn-text ' : '') + (x.rules ? 'st-rules-line' : 'st-home-line'), text: x.text })));
     if (rsHome.some((x) => x.warn)) prev.dataset.state = 'warn';
     rsPluginAware = !!s.plugin_aware;
