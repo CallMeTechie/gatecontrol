@@ -178,13 +178,17 @@ describe('a restore', () => {
     assert.deepEqual([db.prepare('SELECT COUNT(*) AS n FROM peers').get().n, today()], [peers, was]);
   });
 
-  it('two gateways that were set up differently then: the filter stays; an address sealed with another key: the provider stays', async () => {
+  it('two gateways that were set up differently then: each has its own again, and it is asked; an address sealed with another key: the provider stays', async () => {
     const file = JSON.parse(JSON.stringify(then));
     of(file, 'pi-dachboden').filter.allowAll = ['anders.example.com'];
-    assert.deepEqual([home().look(file.data).homes[0].unclear, home().look(file.data).homes[0].filter], [true, []]);
-    const was = JSON.stringify(dns.get(a));
+    const h = home().look(file.data).homes[0];
+    assert.ok(h.unclear && say(h.filter).includes('anders.example.com ist immer erlaubt'), say(h.filter).join('\n'));
+    const on = [a, b].map((id) => dns.get(id).enabled);
     await backup.restoreBackup(file, { homes: picks(file) });
-    assert.equal(JSON.stringify(dns.get(a)), was.replace(/"users":\[\d+\]/, `"users":[${person('mia')}]`));
+    assert.deepEqual([dns.get(a).allowAll, dns.get(b).allowAll, [a, b].map((id) => dns.get(id).enabled)], [['schule.example.com'], ['anders.example.com'], on]);
+    require('../src/services/gatewayOps').reconcileHomes();
+    assert.deepEqual([dns.get(a).allowAll, dns.get(b).allowAll, !!choice().open(a)], [['schule.example.com'], ['anders.example.com'], true]);
+    assert.ok(home().look(file.data).homes[0].same);
     const other = JSON.parse(JSON.stringify(then));
     for (const g of other.data.home.gateways) if (g.filter) g.filter.upstream.url_enc = `${'0'.repeat(24)}:${'0'.repeat(32)}:00`;
     const provider = dns.get(a).upstream;
