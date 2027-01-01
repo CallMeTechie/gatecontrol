@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.406.0] — 2027-01-01
+
+### Features
+- Adressvergabe, Haus-Failover und Notleitung aus der Sicherung übernehmen (#797)
+
+---
+
 ## [1.405.3] — 2027-01-01
 
 ### Fixes
