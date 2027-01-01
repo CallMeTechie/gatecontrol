@@ -72,6 +72,16 @@ describe('the web server', () => {
     const set = JSON.stringify(ways[0]);
     assert.ok(set.includes('X-GC-Sender') && set.includes('{http.request.remote.host}'), 'it says who is connected');
     assert.ok(routes.some((r) => JSON.stringify(r).includes('"status_code":404')));
+    const says = ways[0].handle[0].headers.request;
+    assert.deepEqual([says.set['X-GC-Cloud'], says.set.Host, says.delete.includes('X-GC-Cloud')], [['1'], [NAME], false]);
+    // nobody else can say so: every other way to the app takes it away
+    let others = 0;
+    (function walk(x) {
+      if (!x || typeof x !== 'object') return;
+      if (x.handler === 'reverse_proxy' && x !== ways[0].handle[0] && JSON.stringify(x.headers || {}).includes('X-GC-Sender')) { others += 1; assert.ok(x.headers.request.delete.includes('X-GC-Cloud') && !('X-GC-Cloud' in x.headers.request.set)); }
+      Object.values(x).forEach(walk);
+    }(c));
+    assert.ok(others > 0);
     assert.ok(JSON.stringify(c.apps.tls).includes(NAME), 'with a certificate');
   });
   it('nobody else can take the name while it is on', async () => {
@@ -96,7 +106,7 @@ describe('who is connected', () => {
     for (const [ip, is] of [[CLAUDE, true], ['160.79.111.255', true], ['153.61.216.1', true], ['160.79.112.0', false], ['160.79.103.255', false], ['10.8.0.5', false], ['127.0.0.1', false], ['::1', false], [null, false], ['', false], ['x', false]]) assert.equal(range.fromClaude(ip), is, String(ip));
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     const { path } = signIn.linkOf(kim.id);
-    const ask = (ip, p = `/.well-known/oauth-protected-resource/mcp/${path}`) => supertest(w.app).get(p).set('Host', NAME).set('X-Forwarded-For', ip);
+    const ask = (ip, p = `/.well-known/oauth-protected-resource/mcp/${path}`) => supertest(w.app).get(p).set('Host', NAME).set('X-GC-Cloud', '1').set('X-Forwarded-For', ip);
     await ask(CLAUDE).expect(200);
     for (const ip of ['203.0.113.9', '10.8.0.5']) { await ask(ip).expect(404); await ask(ip, '/login').expect(404); }
   });

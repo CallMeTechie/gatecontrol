@@ -16,7 +16,7 @@ let w, kim, lisa, S, accesses, store, pk;
 const verifier = 'v'.repeat(64);
 const s256 = (v) => crypto.createHash('sha256').update(v).digest('base64url');
 const CLAUDE = '160.79.104.10'; // one of the addresses it comes from (cloudRange.js)
-const at = (method, path) => supertest(w.app)[method](path).set('Host', HOST).set('X-Forwarded-For', CLAUDE);
+const at = (method, path) => supertest(w.app)[method](path).set('Host', HOST).set('X-Forwarded-For', CLAUDE).set('X-GC-Cloud', '1');
 const form = (path, b) => at('post', path).type('form').send(b);
 const row = (id) => w.db.prepare('SELECT * FROM mcp_accesses WHERE id = ?').get(id);
 const resource = (link) => `https://${HOST}/mcp/${link.path}`;
@@ -353,12 +353,16 @@ describe('its name', () => {
   it('off, it is not there, and the rest is as before', async () => {
     w.db.prepare('DELETE FROM mcp_cloud').run();
     assert.equal((await supertest(w.app).get('/oauth/authorize').query({ client_id: S.CLIENT })).status, 404);
-    assert.equal((await form('/oauth/token', { client_id: S.CLIENT })).status, (await supertest(w.app).post('/not/there').type('form').send({})).status, 'like any address that is not there');
-    assert.equal((await at('get', '/login')).status, 200, 'the name means nothing');
+    assert.equal((await form('/oauth/token', { client_id: S.CLIENT })).status, 404);
+    assert.equal((await supertest(w.app).get('/login').set('Host', HOST)).status, 200, 'the name means nothing');
+    assert.equal((await at('get', '/login')).status, 404, 'the web server still says so for a moment: nothing of GateControl');
   });
   it('while everything is stopped, without a licence and with a dot at its end there is nothing under it either', async () => {
-    assert.equal((await supertest(w.app).get('/login').set('Host', `${HOST}.`)).status, 404);
-    assert.equal((await supertest(w.app).get('/login').set('Host', `${HOST}.:443`)).status, 404);
+    for (const h of ['.', ':', ':443', ':443.', '.:', '.:443', ':443:', ':abc', '/', '%2e', ']', ',x'].map((x) => HOST + x).concat([`x@${HOST}`, `[${HOST}]`, HOST.toUpperCase(), ` ${HOST}`])) for (const k of ['Host', 'X-Forwarded-Host']) {
+      const r = await supertest(w.app).get('/login').set({ Host: 'gate.example.com', [k]: h });
+      assert.deepEqual([r.status, r.text], [404, ''], `${k}: ${h}`);
+    }
+    for (const h of [`app.${HOST}`, `x-${HOST}`, 'claude.example.community']) assert.equal((await supertest(w.app).get('/login').set('Host', h)).status, 200, `${h} is another name`);
     const c = await connected();
     await kim.post(`${B}/stop`).expect(200);
     for (const p of ['/login', '/health', `/mcp/${c.link.path}`, `/.well-known/oauth-protected-resource/mcp/${c.link.path}`]) assert.equal((await at('get', p)).status, 404, p);

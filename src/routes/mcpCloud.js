@@ -10,7 +10,7 @@ const signIn = require('../services/mcp/cloudSignIn');
 const protocol = require('../services/mcp/protocol');
 const store = require('../services/mcp/store');
 const { fromClaude } = require('../services/mcp/cloudRange');
-const { sender } = require('../utils/doors');
+const { sender, CLOUD } = require('../utils/doors');
 const logger = require('../utils/logger');
 const config = require('../../config/default');
 
@@ -83,13 +83,15 @@ router.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   return res.status(theirs ? err.status : 500).end();
 });
 
+/** Is the name in there, in whatever spelling (a port, a dot, something in front or behind)? */
+const names = (h, d) => { const s = String(h || '').toLowerCase(); for (let i = s.indexOf(d); i >= 0; i = s.indexOf(d, i + 1)) if (!/[a-z0-9.-]/.test(s[i - 1] || '') && !/[a-z0-9-]/.test(s[i + d.length] || '')) return true; return false; };
 /**
- * Under its own name only, and then nothing behind it is reached any more, also while everything is stopped. Only who is really
- * connected from one of the addresses of Claude gets an answer: one barrier more, the keys are what protects.
+ * What the web server says came in under the name of its own (doors.js CLOUD) is for this router and nothing else, also while it
+ * is off or stopped; and only from one of the addresses of Claude: one barrier more, the keys are what protects. Nothing of
+ * GateControl is ever found under that name, however it is spelled.
  */
 module.exports = (req, res, next) => {
   const d = signIn.domain();
-  const names = [req.headers.host, req.headers['x-forwarded-host']].map((h) => String(h || '').toLowerCase().replace(/:\d+$/, '').replace(/\.+$/, ''));
-  if (!d || !names.includes(d)) return next();
-  return fromClaude(sender(req)) ? router(req, res, next) : nothing(res);
+  if (req.headers[CLOUD.toLowerCase()] === undefined) return d && [req.headers.host, req.headers['x-forwarded-host']].some((h) => names(h, d)) ? nothing(res) : next();
+  return d && fromClaude(sender(req)) ? router(req, res, next) : nothing(res);
 };

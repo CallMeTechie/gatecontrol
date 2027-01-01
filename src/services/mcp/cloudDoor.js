@@ -13,6 +13,7 @@ const factors = require('./factors');
 const signIn = require('./cloudSignIn');
 const { McpError } = require('./errors');
 const { RANGES } = require('./cloudRange');
+const { CLOUD } = require('../../utils/doors');
 const logger = require('../../utils/logger');
 
 const PATHS = Object.freeze(['/mcp/*', '/oauth/token', '/oauth/revoke', '/.well-known/oauth-protected-resource/mcp/*', '/.well-known/oauth-authorization-server/mcp/*']);
@@ -26,7 +27,14 @@ function name() { try { const r = row(); return r && r.on_at !== null && NAME_RE
 
 // ─── The name ───
 
-const clean = (v) => { const s = typeof v === 'string' ? v.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/.]+$/, '') : ''; return NAME_RE.test(s) ? s : null; };
+/** As somebody types or pastes it → the name alone, null when it is none. */
+function clean(v) {
+  if (typeof v !== 'string' || v.length > 300) return null;
+  let s = v.trim().toLowerCase();
+  for (const x of ['https://', 'http://']) if (s.startsWith(x)) s = s.slice(x.length);
+  while (s.endsWith('/') || s.endsWith('.')) s = s.slice(0, -1);
+  return NAME_RE.test(s) ? s : null;
+}
 /** The name GateControl itself has: its entry at the DNS provider is right. */
 const management = () => { try { return new URL(require('../../../config/default').app.baseUrl).hostname.toLowerCase(); } catch { return null; } };
 /** claude.<a domain of this server>. */
@@ -147,6 +155,8 @@ async function off(who) {
 
 // ─── The web server ───
 
+/** What the web server says with every request there: that it is one, and the name as it is, however somebody spelled it. */
+const says = (domain) => ({ [CLOUD]: ['1'], Host: [domain] });
 /** Its entry for caddyConfig.js; only while it is on, so that the configuration is the one it always was while it is not. */
 function site(proxy) {
   const nothing = { handler: 'static_response', status_code: 404 };
@@ -160,4 +170,4 @@ function site(proxy) {
   };
 }
 
-module.exports = { PATHS, name, management, check, suggestion, passkeys, view, begin, open, cancel, off, site };
+module.exports = { PATHS, name, management, check, suggestion, passkeys, view, begin, open, cancel, off, says, site };
