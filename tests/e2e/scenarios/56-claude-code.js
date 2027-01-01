@@ -308,7 +308,7 @@ module.exports = (ctx) => {
         await look('home.profile_delete', { gateway: ids.gateway, profile: 'Kinder' }, 'Wird nicht mehr gebraucht.', ['Mia Beispiel', 'Regeln des Standardprofils', 'Seiten für Erwachsene'], '47-filterprofil-weg');
         await look('home.dhcp_settings', { gateway: ids.gateway, range_start: '192.168.1.60', range_end: '192.168.1.99', new_hours: 6, dns: 'router' }, 'So bleiben oben Adressen frei.', ['Adressvergabe einstellen', '192.168.1.60 – 192.168.1.99', '6 Stunden', 'Der Werbefilter wirkt für sie nicht mehr'], '52-adressbereich');
         await look('home.dhcp_stop', { gateway: ids.gateway }, 'Der Router soll es wieder machen.', ['Adressvergabe ausschalten', 'Danach vergibt niemand mehr Adressen', 'lässt sich nicht zurücknehmen'], '53-adressvergabe-aus');
-        await look('home.house_settings', { gateway: ids.gateway, month_mb: 5000, guests: true }, 'Der Tarif hat jetzt mehr Volumen.', ['Haus-Ausfallschutz einstellen', '5000 MB', 'für das ganze Heimnetz'], '54-haus');
+        await look('home.house_settings', { gateway: ids.gateway, month_mb: 5000, guests: true }, 'Der Tarif hat jetzt mehr Volumen.', ['Haus-Failover einstellen', '5000 MB', 'für das ganze Heimnetz'], '54-haus');
         await look('home.wlan_guard_switch', { gateway: ids.gateway, on: false }, 'Es kommen zu viele Meldungen.', ['WLAN-Wächter ausschalten', 'meldet das danach niemand mehr'], '55-wlan-waechter');
         await look('home.tv_to_household', { tv: more.tv }, 'Der Fernseher steht im Wohnzimmer.', ['tv-wohnzimmer', 'nicht mehr zu sehen', 'filme.example.com', 'fotos.example.com', 'Wer vor dem Fernseher sitzt', 'nur von Hand'], '48-fernseher');
         await world({ claude: { more: true } });

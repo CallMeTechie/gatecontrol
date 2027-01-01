@@ -44,6 +44,7 @@ You set for every area what applies:
 | Web addresses, only in the VPN | making and closing them for this computer | Alone, Ask, Off |
 | Opening to the internet | Making, changing, switching and deleting web addresses and hosts | Ask, Off |
 | Devices and gateways | Changing names, notes, tags and locations, checking gateways, switching devices on and off | Alone, Ask, Off |
+| Home network | Renaming sensors, looking for devices and printers, measuring Zigbee and Wi-Fi, switching functions of a gateway, setting up the DNS filter, address assignment, backup line and Wi-Fi guard | Alone, Ask, Off |
 | Server and protection | Change the DNS servers for all devices, on trial | Ask, Off |
 
 “Alone” means: without asking you. For your own devices Claude asks all the same.
@@ -63,30 +64,109 @@ If Claude can do more in an area after an update, it asks there again until you
 choose “Alone” anew. If it changes very much in a short time, it asks about
 everything until you confirm something.
 
+### In the home network
+
+Without asking, Claude may only search and measure here, when you set the area to “Alone”. For
+everything else it **always** asks. The page spells out beforehand what changes.
+
+| Topic | What Claude can set up |
+|---|---|
+| Sensors and functions | Rename sensors, switch functions of a gateway on and off, empty the cache, measure the internet line |
+| DNS filter | On and off, Quad9 or Cloudflare, exceptions, block lists and times for all devices |
+| TVs | Make them household devices |
+| Address assignment (DHCP) | Range, prepare, on and off, gateways that stand by |
+| House failover | Address, gateways and data, on and off |
+| Backup line | Backup router, on and off, data |
+| Wi-Fi guard | On and off, when it gives an alarm, radio sensor |
+
+**Devices and people:** Claude does not see which devices are at home. So it cannot change
+profiles of people yet, give a device a fixed address, rename one, or mark a Wi-Fi alarm as
+seen. Do that yourself in GateControl.
+
+**Only you enter this yourself:** a DNS server of your own. It would see every page your devices
+open.
+
+#### DNS filter
+
+When something becomes looser, the page says what is no longer blocked, for times with the day and
+the hour. Read that carefully when children are concerned. If you change from Quad9 to Cloudflare,
+the provider itself no longer blocks known malicious sites.
+
+With several gateways at home the filter goes for all of them. While they are set up differently,
+Claude changes nothing and tries again later.
+
+#### TVs
+
+A household device belongs to nobody. Mails, chats and notes of the person no longer show there.
+What you released for the TV itself stays reachable for everybody in front of it. The page names
+these addresses. The way back is by hand only.
+
+#### Address assignment and house failover
+
+- **Switching on:** The gateway begins only when you have switched off the address assignment in
+  the home router.
+- **Switching off:** Nobody hands out addresses then until you switch that on again in the home
+  router. Otherwise devices lose their connection little by little, your phone in the Wi-Fi as well.
+- **New range:** Devices with an address outside it soon get another one. Fixed addresses stay.
+
+Claude refuses what would disturb your network: a range with the fixed address of another gateway,
+switching off the address assignment while the house failover is on, and other gateways that
+stand by while the first one is offline. If the first one does not come back, give the address
+assignment back to the home router and set it up anew on another gateway.
+
+#### Backup line
+
+While the gateway is on the backup line, Claude changes nothing about that line. Otherwise the
+gateway might be gone. When the data of a month is used up, the tunnel pauses until the next month.
+Alarms still arrive.
+
 ### Network change on trial
 
-Under “Server and protection” Claude can change the DNS servers for all devices. The area
-is off until you switch it on.
+Some changes can cut your way to GateControl or to a gateway:
+
+- the DNS servers for all devices (area “Server and protection”),
+- the DNS filter at home, on or off,
+- backup router and switch of the backup line.
+
+After you confirmed them, they count for **3 minutes on trial** first:
+
+1. Try out whether everything works. The page tells you with what.
+2. Press **“Works”**. Then the change stays.
+3. If you press nothing, or no longer reach the page, GateControl puts back the old
+   state by itself after 3 minutes. You do not have to do anything.
+
+If you change the same setting yourself meanwhile, yours counts. There is only one trial at a
+time.
+
+#### DNS servers for all devices
 
 Read the notes on the page before you confirm. A DNS server sees which pages your devices
 open, and can give false answers. You do not notice that when trying it out. The GateControl
 app on phones, tablets, TVs and Windows PCs takes the servers over. All other devices, and
 those with DNS servers of their own, keep theirs.
 
-Such a change can cut your way to GateControl. After you confirmed it, it therefore
-counts for **3 minutes on trial** first:
-
-1. Try out whether everything works, with a device that has the GateControl app and is
-   connected to the VPN. If the page asks for it, connect the VPN once more.
-2. Press **“Works”**. Then the change stays.
-3. If you press nothing, or no longer reach the page, GateControl puts back the old
-   state by itself after 3 minutes. You do not have to do anything.
+Try it out with a device that has the GateControl app and is connected to the VPN. If the page
+asks for it, connect the VPN once more.
 
 Connected devices get the old state by themselves when they reach GateControl. If one does
 not find pages any more, switch the VPN there off and on again.
 
 Do not download a WireGuard file or QR code during the trial: the new DNS server stays in
 it for good.
+
+#### DNS filter and backup line
+
+“Works” is possible only when the gateway has taken the change over, mostly after a few seconds.
+While it is offline, the trial has not begun there. The 3 minutes go on all the same.
+
+For the DNS filter open a page at home in the Wi-Fi, best without the VPN. If the gateway stands as
+DNS server in your home router, empty that field **before** you switch the filter off. Otherwise
+your devices find no pages any more.
+
+If the backup line jumps in during the trial, it is not put back while the gateway is on it. You
+get a notice. GateControl puts it back as soon as the main line works again. Before that you can
+press **“Works”** or **“Put it back now anyway”**. If the old setting does not work, the gateway is
+then gone until the main line works again.
 
 ### Domain for Claude
 
@@ -186,6 +266,18 @@ There are two exceptions:
 - After 600 lookups in an hour Claude waits until the next full hour.
 
 ## Troubleshooting
+
+#### Claude says it cannot change anything right now
+
+- **Gateways are being made alike:** Your gateways at home have different DNS filters. Wait a few
+  minutes.
+- **Another trial is running:** End it first with “Works” or “Put back now”.
+- **The gateway is on the backup line:** Wait until the main line works again.
+
+#### “Network change not put back yet”
+
+For more than an hour the gateway has been on the backup line, or it is not heard of any more. Open
+the change from the dashboard. If the new backup line works, press “Works”.
 
 #### “Claude works on this computer”
 

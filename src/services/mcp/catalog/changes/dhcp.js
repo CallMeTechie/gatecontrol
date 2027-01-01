@@ -15,7 +15,7 @@ const FIELD = { range_required: 'range_start', range_outside: 'range_start', ran
 /** What helps, where the word alone does not say it. */
 const HELP = {
   ha_first_offline: 'The gateway that hands out the addresses is offline, and one that stands by does it now. It would stop at once, and nobody would hand out addresses. Wait until the first one is back. If it does not come back, the person gives the address assignment back to the home router (home.dhcp_stop) and sets it up anew on another gateway.',
-  gateway_in_range: 'The fixed address of another gateway is in that range. Take another range, or name that address in keep_free.', house_in_range: 'The address of the failover of the house is in that range. Take another range, or name that address in keep_free.',
+  gateway_in_range: 'The fixed address of another gateway is in that range. Take another range, or name that address in keep_free.', house_in_range: 'The address of the house failover is in that range. Take another range, or name that address in keep_free.',
 };
 /** What the service would save for it. Throws params { field, reason: its own word }. */
 function after(id, patch, field = null) {
