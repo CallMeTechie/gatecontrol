@@ -133,6 +133,6 @@ describe('parts that do not come back', () => {
     for (const l of ['de', 'en']) for (const w of [...parts.MUST, ...parts.LOST]) assert.ok(require(`../src/i18n/${l}.json`)[`st.bk.part.${w}`], `${l} ${w}`);
     assert.doesNotMatch(src, /restore skipped'/);
     // a row that does not fit: one of each kind above, but for what has no rows of its own
-    for (const w of used.lost) assert.ok([...ODD.map(([x]) => x), 'offsite', 'plugins', 'bridges', 'service_bundles', 'rdp_routes', 'domain_gateway'].includes(w), w);
+    for (const w of used.lost) assert.ok([...ODD.map(([x]) => x), 'offsite', 'plugins', 'bridges', 'service_bundles', 'rdp_routes', 'domain_gateway', 'home'].includes(w), w);
   });
 });

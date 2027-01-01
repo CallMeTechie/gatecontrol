@@ -40,3 +40,11 @@ verschieden, gewinnt keiner von selbst: Jedes behält seinen Stand, bis eine Per
   Gerät später, gilt das Profil sofort.
 - **Nicht dabei:** Haus-Failover und Notleitung gleichen sich nicht ab. Vergeben zwei Gateways
   Adressen: `docs/feature-home-dhcp.md`.
+
+## Aus einer Sicherung
+
+Beim Einspielen einer Sicherung wählt eine Person für jedes Heimnetz „So lassen, wie es heute ist“
+(Vorgabe) oder „Aus der Sicherung“ (`services/backupHome.js`). Dann steht der Stand von heute eine
+Woche lang als ersetzter Stand hier, und „Zurückholen“ geht wie nach einer Wahl. `compare()` sagt
+vorher, was sich ändert, `keepNow()` hebt auf, was gilt. Ob der Werbefilter an ist, kommt nie aus
+der Sicherung.

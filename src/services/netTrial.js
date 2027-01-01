@@ -481,6 +481,12 @@ function untried(rows) {
     return [...rows.filter((r) => !Object.hasOwn(was, r.key)), ...Object.keys(was).filter((k) => was[k] !== null && !ofGateway.is(k)).map((k) => ({ key: k, value: was[k] }))];
   } catch (e) { logger.warn({ err: e.message }, 'net trial: backup made with the settings as they are'); return rows; }
 }
+/** … and of a gateway on trial: 'dns:<id>' | 'uplink:<id>' → { field: value before it } */
+function gatewayBefore() {
+  const t = live();
+  if (!t || t.state === 'returning' || !placeOf(t).gateway || (t.state === 'trial' && values(placeOf(t).keys) !== t.after)) return {};
+  return ofGateway.fieldsOf(JSON.parse(t.before));
+}
 /** Not while a change is at work: it would write into what was just put in. Throws. */
 function mayRestore() {
   if (late.size || all().some((t) => t.state === 'applying')) throw Object.assign(new Error('A network change is being made right now. Try again in a few minutes.'), { code: 'trial_running', statusCode: 409 });
@@ -510,4 +516,4 @@ function waitsLong() {
 /** A config handed out now, by hand: it keeps the DNS servers that are on trial for good. → until when, null for no trial */
 function dnsUntil() { const t = live(); return t && t.place === 'vpn_dns' && t.state === 'trial' && left(t) > 0 ? until(t) : null; }
 
-module.exports = { waitsLong, wrote, gatewayHas, dnsUntil, running, ended, get, TRIAL_MS, EFFECT_MS, PLACES, TrialError, run, fetched, mayRestore, keep, giveBack, current, beforeStart, start, stop, untried, dropAll, stuck, _clock: clock, _look: look };
+module.exports = { waitsLong, wrote, gatewayHas, dnsUntil, running, ended, get, TRIAL_MS, EFFECT_MS, PLACES, TrialError, run, fetched, mayRestore, keep, giveBack, current, beforeStart, start, stop, untried, gatewayBefore, dropAll, stuck, _clock: clock, _look: look };
