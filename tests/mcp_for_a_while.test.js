@@ -1,0 +1,437 @@
+'use strict';
+
+// What Claude Code may for a while (docs/feature-mcp.md „Persönliches“, „Zugriff auf Zeit“): the person gives it, for one
+// kind or for everyday changes, and it is over at its time, at every other end at once, and never gives what is not hers.
+
+const { describe, it, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const supertest = require('supertest');
+const { world } = require('./helpers/mcp');
+
+const HOME = '10.8.0.40';
+const DAY = '2026-07-28';
+const META = { 'io.modelcontextprotocol/protocolVersion': DAY, 'io.modelcontextprotocol/clientCapabilities': {} };
+const MIN = 60000;
+let w, kim, lisa, pc, access, key, grants, phone, theirs, gw, n = 0;
+/** Both clocks move together; each can be moved alone. */
+const time = { now: 0, up: 0 };
+
+const gc = async (name, args = {}) => {
+  const r = await supertest(w.app).post('/mcp').set({ 'X-Forwarded-For': HOME, Authorization: `Bearer ${key}`, 'MCP-Protocol-Version': DAY, 'Mcp-Method': 'tools/call', 'Mcp-Name': name })
+    .send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: META } });
+  if (r.status !== 200) return { error: `http ${r.status}` };
+  return JSON.parse(r.body.result.content[0].text);
+};
+const look = (f, params, more = {}) => gc('gc_read', { function: f, ...(params ? { params } : {}), ...more });
+const change = (f, params) => gc('gc_change', { steps: [{ function: f, params }], request_key: `key-${String(++n).padStart(8, '0')}` });
+const areas = (a) => w.store.setAccess(access.id, { enabled: true, areas: { ...require('../src/services/mcp/stage').defaults(), ...a } });
+const A = () => `/api/v1/mcp/accesses/${access.id}`;
+const request = async (id) => (await kim.get(`/api/v1/mcp/requests/${id}`).expect(200)).body.request;
+/** The person allows what a reading call asked for. */
+const allow = async (r, minutes = 60) => { const x = await request(r.request); const a = await kim.confirmed('post', `/api/v1/mcp/requests/${x.id}/approve`, `/api/v1/mcp/requests/${x.id}/confirm`, { digest: x.digest, minutes }); await w.requests._idle(); return a; };
+const see = (kind, minutes = 60) => grants.start(w.store.access(access.id), kind, minutes);
+const full = (minutes = 60) => kim.confirmed('post', `${A()}/full`, `${A()}/full/confirm`, { minutes });
+const log = (type, message, o) => require('../src/services/activity').log(type, message, o);
+const own = (ms) => w.db.prepare('UPDATE mcp_device_since SET since = ?').run(ms);
+const app = (peer, user) => { const t = Number(w.db.prepare('SELECT id FROM api_tokens WHERE peer_id = ?').get(peer).id); w.db.prepare('UPDATE api_tokens SET user_id = ? WHERE id = ?').run(user, t); w.db.prepare("INSERT INTO notify_device_prefs (token_id, enabled, topics) VALUES (?, 1, '[]')").run(t); return t; };
+const notes = () => w.db.prepare("SELECT event_type AS t, title, body FROM notifications WHERE event_type LIKE 'mcp_full_%' ORDER BY id").all();
+
+before(async () => {
+  w = await world();
+  require('../src/services/mcp/functions')._setForTest([]);
+  require('../src/services/license')._overrideForTest({ api_tokens: true, http_routes: -1, vpn_peers: -1, gateway_peers: 40, internal_dns: true });
+  grants = require('../src/services/mcp/grants');
+  grants._clock.now = () => Date.now() + time.now;
+  grants._clock.up = () => performance.now() + time.up;
+  kim = await w.person('kim');
+  lisa = await w.person('lisa');
+  pc = w.peer('werkstatt', HOME);
+  phone = w.peer('handy-kim', '10.8.0.50', kim.id);
+  theirs = w.peer('handy-lisa', '10.8.0.51', lisa.id);
+  const gateways = require('../src/services/gateways');
+  gateways.notifyConfigChanged = async () => {};
+  gw = (await gateways.createGateway({ name: 'haus' })).peer.id;
+  access = await w.access(kim, pc);
+  key = require('../src/services/mcp/keys').issue(pc, 'demo', HOME).token;
+});
+after(() => w.teardown());
+beforeEach(() => {
+  time.now = 0; time.up = 0;
+  for (const t of ['mcp_grants', 'mcp_requests', 'mcp_actions', 'mcp_reads', 'activity_log', 'notification_deliveries', 'notifications']) w.db.prepare(`DELETE FROM ${t}`).run();
+  grants._forgetForTest();
+  w.db.prepare('UPDATE mcp_accesses SET brake_at = NULL').run();
+  require('../src/services/mcp/accesses').setStopped(null);
+  areas({ personal: 'ask', devices: 'ask' });
+  own(1);
+});
+
+describe('something personal', () => {
+  it('is asked for by its kind, once for all functions of it, and read after the person said how long', async () => {
+    const r = await look('logs.activity', {}, { reason: 'Ich suche den Ausfall' });
+    assert.equal(r.state, 'waiting', JSON.stringify(r));
+    assert.match((await kim.post(`/api/v1/mcp/requests/${r.request}/confirm`, { digest: (await request(r.request)).digest })).body.error, /wie lange/);
+    assert.equal((await look('logs.activity', { limit: 5 })).request, r.request, 'the same question');
+    const other = await look('home.devices', { id: gw });
+    assert.notEqual(other.request, r.request, 'another kind, another question');
+    const x = await request(r.request);
+    assert.deepEqual([x.reason, x.steps.length, x.steps[0].effect], ['Ich suche den Ausfall', 1, 'personal']);
+    const t = x.steps[0].texts;
+    for (const l of ['de', 'en']) for (const k of [t.title.key, t.did.key, t.sum.key, ...t.lines.flatMap((y) => [y.key, y.params.word]), ...t.warnings.map((y) => y.key)]) assert.ok(require(`../src/i18n/${l}.json`)[k], `${l} ${k}`);
+    for (const minutes of [undefined, 0, 30, 2880, '60', 61]) assert.equal((await kim.post(`/api/v1/mcp/requests/${x.id}/confirm`, { digest: x.digest, minutes })).body.field, 'minutes', String(minutes));
+    assert.equal((await allow(r, 15)).status, 202);
+    const g = grants.live(access.id, 'activity');
+    assert.equal(g.ends_at - g.started_at, 15 * MIN);
+    assert.ok(Array.isArray((await look('logs.activity')).result.entries));
+    assert.equal((await gc('gc_wait', { request: r.request })).steps[0].result.kind, 'activity');
+    for (const [f, p] of [['logs.requests'], ['status.traffic'], ['notices.history'], ['ai.usage'], ['home.devices', { id: gw }]]) assert.equal((await look(f, p)).state, 'waiting', `${f} is another kind`);
+  });
+
+  it('what was confirmed for a quarter of an hour cannot become a day', async () => {
+    const r = await look('logs.activity');
+    const x = await request(r.request);
+    const c = (await kim.post(`/api/v1/mcp/requests/${x.id}/confirm`, { digest: x.digest, minutes: 15 }).expect(200)).body;
+    const no = await kim.post(`/api/v1/mcp/requests/${x.id}/approve`, { digest: x.digest, minutes: 1440, confirmation: { passkey: kim.key.get(c.passkeyOptions) } });
+    assert.notEqual(no.status, 202);
+    assert.equal(grants.live(access.id, 'activity'), null);
+  });
+
+  it('with the area off nobody is asked; what is closed is never to be had', async () => {
+    areas({ personal: 'off' });
+    assert.equal((await look('logs.activity')).error, 'refused');
+    areas({ personal: 'ask' });
+    for (const [f, p] of [['people.sessions', { id: kim.id }], ['people.device_places', { id: kim.id, peerId: phone }], ['people.profile', { id: lisa.id }], ['people.activity', { id: lisa.id }], ['home.dns', { id: gw }], ['home.wlan_events', { id: gw }], ['gateways.discovered', { id: gw }], ['waf.bans'], ['settings.lockout'], ['peers.all_support_bundles'], ['logs.recent']]) assert.equal((await look(f, p)).error, 'not_given', f);
+    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM mcp_requests').get().n, 0);
+  });
+
+  it('every personal function has a kind with its words, or is closed', () => {
+    const { KINDS } = require('../src/services/mcp/personal');
+    const all = [...require('../src/services/mcp/catalog').all().values()].filter((e) => e.effect === 'personal');
+    assert.deepEqual([...new Set(all.filter((e) => e.kind).map((e) => e.kind))].sort(), [...KINDS].sort());
+    for (const e of all) assert.equal(!!e.locked, !e.kind, e.id);
+    for (const l of ['de', 'en']) for (const k of KINDS) for (const x of ['', '.sees', '.also', '.not']) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.word.personal.${k}${x}`]);
+  });
+
+  it('during access for a while it is asked for all the same', async () => {
+    see('full');
+    assert.equal((await look('logs.activity')).state, 'waiting');
+  });
+});
+
+describe('the end', () => {
+  const on = async () => (await look('logs.activity')).result !== undefined;
+  it('comes at the minute, and a request that was already at work does not get its answer any more', async (t) => {
+    see('activity', 15);
+    time.now = time.up = 15 * MIN - 2000;
+    assert.equal(await on(), true);
+    time.now = time.up = 15 * MIN;
+    assert.equal(await on(), false);
+    assert.equal(w.db.prepare("SELECT reason FROM mcp_grants WHERE kind = 'activity'").get().reason, 'time');
+    see('home', 15);
+    const dispatch = require('../src/services/mcp/dispatch');
+    const { call } = dispatch;
+    t.mock.method(dispatch, 'call', async (...a) => { const r = await call(...a); time.now = time.up = 31 * MIN; return r; });
+    const r = await look('home.devices', { id: gw });
+    assert.deepEqual([r.error, r.result], ['ask', undefined]);
+  });
+
+  it('goes by both clocks: whichever is through first, and a jump of the one on the wall ends it', () => {
+    for (const [now, up, reason] of [[60 * MIN, 0, 'time'], [0, 60 * MIN, 'time'], [-5 * MIN, 0, 'clock'], [5 * MIN, 0, 'clock'], [-24 * 60 * MIN, 0, 'clock'], [0.5 * MIN, 0, null], [59 * MIN, 59 * MIN, null]]) {
+      time.now = time.up = 0;
+      const g = see('activity');
+      [time.now, time.up] = [now, up];
+      assert.equal(!!grants.live(access.id, 'activity'), reason === null, `${now} ${up}`);
+      assert.equal(grants.row(g.id).reason, reason);
+      time.now = time.up = 0;
+      grants.endAll('person');
+    }
+  });
+
+  it('comes at once with everything that takes the access away, for what is personal and for access for a while', async () => {
+    const ends = {
+      person: () => Promise.all([kim.del(`${A()}/personal/activity`).expect(200), kim.del(`${A()}/full`).expect(200)]),
+      'another administrator': () => Promise.all([lisa.del(`${A()}/personal/activity`).expect(200), lisa.del(`${A()}/full`).expect(200)]),
+      'from the computer itself': () => Promise.all([kim.del(`${A()}/personal/activity`, {}, HOME).expect(200), kim.del(`${A()}/full`, {}, HOME).expect(200)]),
+      off: () => kim.put(A(), { enabled: false }).expect(200),
+      stop: () => kim.post('/api/v1/mcp/stop').expect(200),
+      restart: () => grants._forgetForTest(),
+      license: () => require('../src/services/license')._overrideForTest({ api_tokens: false }),
+      computer: () => w.db.prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(pc),
+      restored: () => require('../src/services/mcp').beforeRestore()(),
+    };
+    for (const [what, end] of Object.entries(ends)) {
+      const both = [see('activity'), see('full')];
+      assert.deepEqual([grants.live(access.id, 'activity') !== null, grants.full(access.id)], [true, true], what);
+      await end();
+      assert.deepEqual([grants.live(access.id, 'activity'), grants.full(access.id)], [null, false], what);
+      // back as it was: what is over stays over
+      require('../src/services/license')._overrideForTest({ api_tokens: true, http_routes: -1, vpn_peers: -1, gateway_peers: 40, internal_dns: true });
+      w.db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(pc);
+      require('../src/services/mcp/accesses').setStopped(null);
+      areas({ personal: 'ask' });
+      const { _personBasis, _computerBasis, peer } = require('../src/services/mcp/accesses');
+      w.store.setBasis(access.id, _personBasis(kim.id), _computerBasis(peer(pc)));
+      assert.equal(require('../src/services/mcp/accesses').problemOf(w.store.access(access.id)), null, what);
+      assert.deepEqual([grants.live(access.id, 'activity'), grants.full(access.id)], [null, false], `${what}, on again`);
+      assert.ok(both.every((g) => grants.row(g.id).ended_at), what);
+    }
+  });
+
+  it('an area that goes off takes what is personal with it, not the rest', async () => {
+    see('activity'); see('full');
+    await kim.put(A(), { areas: { personal: 'off' } }).expect(200);
+    assert.deepEqual([grants.live(access.id, 'activity'), grants.full(access.id)], [null, true]);
+  });
+
+  it('parts of a long answer are gone with it', async () => {
+    see('activity');
+    const parts = require('../src/services/mcp/parts');
+    parts.keep(access.id, 'x', 'long');
+    await kim.del(`${A()}/personal/activity`).expect(200);
+    assert.equal(parts.find(access.id, 'x'), null);
+    see('activity');
+    assert.equal((await look('logs.activity', {}, { part: 2 })).error, 'part_gone');
+  });
+
+  it('it cannot be made longer, only ended and given anew', async () => {
+    see('activity', 15);
+    assert.throws(() => see('activity', 1440), { code: 'running' });
+    assert.equal((await change('personal.look', { kind: 'activity' })).error, 'no_change');
+    see('full', 15);
+    assert.equal((await kim.post(`${A()}/full/confirm`, { minutes: 60 })).body.code, 'running');
+  });
+});
+
+describe('only what is hers, and nobody\'s', () => {
+  const bait = (x) => assert.ok(!/lisa|10\.8\.0\.51|198\.51\.100|KOEDER/i.test(JSON.stringify(x)), JSON.stringify(x).match(/.{0,80}(?:lisa|10\.8\.0\.51|198\.51\.100|KOEDER).{0,40}/i)?.[0]);
+
+  it('activity: her own, GateControl and gateways; no number, page or total tells of the rest', async () => {
+    see('activity');
+    const seen = async () => (await look('logs.activity')).result;
+    log('peer_updated', 'her own', { source: 'admin', details: { userId: kim.id, peerId: phone }, ipAddress: '203.0.113.9' });
+    log('login', 'User kim logged in', { source: 'admin', ipAddress: '203.0.113.9' });
+    log('peer_connected', 'her phone', { details: { peerId: phone } });
+    log('gateway_down', 'Gateway haus is offline', { details: { peerId: gw }, severity: 'warning' });
+    log('system_start', 'started', {});
+    const before = await seen();
+    assert.deepEqual([before.entries.length, before.total], [6, 6], 'with the one that she allowed this');
+    for (const [t, m, o] of [
+      ['login', 'User lisa logged in', { source: 'admin', ipAddress: '198.51.100.7' }],
+      ['login_failed', 'Failed login for user: lisa', { source: 'admin' }],
+      ['peer_connected', 'KOEDER', { details: { peerId: theirs } }],
+      ['peer_updated', 'KOEDER', { source: 'admin', details: { userId: lisa.id, peerId: phone } }],
+      ['peer_updated', 'KOEDER', { source: 'admin' }],
+      ['peer_disconnected', 'KOEDER', { details: { peerId: pc } }],
+      ['gateway_down', 'KOEDER', { details: { peerId: theirs } }],
+      ['system_start', 'KOEDER', { source: 'admin' }],
+      ['netwatch_new_device', 'KOEDER', { details: { peerId: gw } }],
+      ['something_new', 'KOEDER', {}],
+      ['rdp_session_start', 'KOEDER', { details: { user: 'lisa' } }],
+    ]) log(t, m, o);
+    const after = await seen();
+    assert.deepEqual(after, before, 'not one thing moves when somebody else does something');
+    bait(after);
+    assert.deepEqual((await look('logs.activity', { page: 2, limit: 4 })).result.entries.length, 2);
+    const a = await look('logs.activity');
+    assert.equal(a.left_out, require('../src/services/mcp/personal').LEFT_OUT);
+  });
+
+  it('a device that was with somebody else tells of her only from then on', async () => {
+    see('activity'); see('traffic');
+    const box = w.peer('geerbt', '10.8.0.52', lisa.id);
+    log('peer_connected', 'KOEDER', { details: { peerId: box } });
+    w.db.prepare("UPDATE activity_log SET created_at = datetime('now', '-1 hour')").run();
+    w.db.prepare("INSERT INTO peer_traffic_snapshots (peer_id, upload_bytes, download_bytes, recorded_at) VALUES (?, 777, 777, datetime('now', '-1 hour'))").run(box);
+    assert.equal((await look('peers.traffic', { id: box })).error, 'not_found');
+    w.db.prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(kim.id, box);
+    bait((await look('logs.activity')).result.entries);
+    assert.ok((await look('peers.traffic', { id: box })).result.data.every((x) => x.upload === 0));
+    assert.deepEqual((await look('status.top_devices')).result.peers, []);
+  });
+
+  it('requests: from her devices by address; not from others, the internet or the network behind a gateway', async () => {
+    see('requests');
+    const { LOG_FILE } = require('../src/services/accessLog');
+    const was = fs.existsSync(LOG_FILE) ? fs.readFileSync(LOG_FILE) : null;
+    fs.mkdirSync(require('node:path').dirname(LOG_FILE), { recursive: true });
+    const gwIp = String(w.db.prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(gw).allowed_ips).split('/')[0];
+    const line = (ip, uri) => `${JSON.stringify({ ts: Date.now() / 1000, status: 200, duration: 0.1, size: 1, request: { remote_ip: ip, method: 'GET', host: 'cloud.example.com', uri } })}\n`;
+    fs.writeFileSync(LOG_FILE, line('10.8.0.50', '/mine') + line(gwIp, '/api/v1/gateway/heartbeat'));
+    const before = (await look('logs.requests')).result;
+    assert.deepEqual(before.entries.map((e) => e.uri).sort(), ['/api/v1/gateway/heartbeat', '/mine']);
+    fs.appendFileSync(LOG_FILE, ['10.8.0.51', '198.51.100.7', HOME, '::ffff:10.8.0.51', gwIp, ''].map((ip) => line(ip, '/KOEDER')).join(''));
+    assert.deepEqual((await look('logs.requests')).result, before);
+    const ev = w.db.prepare("INSERT INTO waf_events (ts, host, client_ip, method, uri, rule_id, action) VALUES (?, 'cloud.example.com', ?, 'GET', ?, 1, 'blocked')");
+    for (const [ip, uri] of [['10.8.0.50', '/mine'], ['10.8.0.51', '/KOEDER'], ['198.51.100.7', '/KOEDER']]) ev.run(new Date().toISOString(), ip, uri);
+    const waf = (await look('waf.events', { limit: 1 })).result;
+    assert.deepEqual([waf.events.map((e) => e.uri), waf.next_cursor], [['/mine'], null]);
+    if (was) fs.writeFileSync(LOG_FILE, was); else fs.unlinkSync(LOG_FILE);
+  });
+
+  it('home: the whole list to manage it, but who is there only of her own devices, also in the order and the sums', async () => {
+    see('home');
+    w.db.prepare('DELETE FROM netwatch_devices').run();
+    const add = (mac, name, owner, online, seen) => w.db.prepare("INSERT INTO netwatch_devices (peer_id, mac, ip, name, vendor, status, owner_user_id, online, ports, first_seen, last_seen, created_at) VALUES (?, ?, '192.168.1.9', ?, 'Firma', 'known', ?, ?, '[{\"port\":22}]', 5, ?, 1)").run(gw, mac, name, owner, online, seen);
+    add('02:00:00:00:01:01', 'Tablet L', lisa.id, 0, 1000); add('02:00:00:00:01:02', 'Laptop K', kim.id, 0, 1000); add('02:00:00:00:01:03', 'Unbekannt', null, 0, 1000);
+    const get = async () => (await look('home.devices', { id: gw })).result;
+    const before = await get();
+    assert.deepEqual(before.devices.map((d) => [d.name, d.yours, d.online, d.lastSeen !== undefined, d.ports !== undefined]), [['Tablet L', false, undefined, false, false], ['Laptop K', true, false, true, true], ['Unbekannt', false, undefined, false, false]]);
+    assert.deepEqual(Object.keys(before.devices[0]).sort(), ['hostname', 'id', 'ip', 'mac', 'name', 'profile', 'randomMac', 'status', 'vendor', 'yours']);
+    assert.ok(before.devices.every((d) => typeof d.profile === 'string'));
+    w.db.prepare("UPDATE netwatch_devices SET online = 1, last_seen = ?, presence_online = 1, ports = '[]' WHERE name <> 'Laptop K'").run(Date.now());
+    assert.deepEqual(await get(), before, 'somebody comes home: nothing moves');
+    w.db.prepare("UPDATE netwatch_devices SET online = 1 WHERE name = 'Laptop K'").run();
+    assert.equal((await get()).devices[1].online, true);
+  });
+
+  it('traffic: her devices and the gateways, never the sum of all', async () => {
+    see('traffic');
+    const put = (id, b) => w.db.prepare('INSERT INTO peer_traffic_snapshots (peer_id, upload_bytes, download_bytes) VALUES (?, ?, ?)').run(id, b, b);
+    w.db.prepare('DELETE FROM peer_traffic_snapshots').run();
+    put(phone, 10); put(gw, 5);
+    const all = async () => [(await look('status.traffic')).result.data.reduce((s, x) => s + x.upload, 0), (await look('status.top_devices')).result.peers.map((p) => [p.name, p.upload])];
+    assert.deepEqual(await all(), [15, [['handy-kim', 10], ['haus', 5]]]);
+    put(theirs, 1000); put(pc, 1000);
+    w.db.prepare('INSERT INTO traffic_snapshots (upload_bytes, download_bytes, peer_count) VALUES (5000, 5000, 3)').run();
+    assert.deepEqual(await all(), [15, [['handy-kim', 10], ['haus', 5]]]);
+    assert.equal((await look('peers.traffic', { id: theirs })).error, 'not_found');
+    assert.deepEqual(await look('peers.traffic', { id: theirs }), { ...await look('peers.traffic', { id: 999999 }) }, 'the same as one that is not there');
+  });
+
+  it('notices: to her and about GateControl; AI: what she caused; logs of plugins: what went wrong', async () => {
+    see('notices'); see('ai'); see('plugins');
+    const note = (type, source, user, title = 'KOEDER') => { const id = Number(w.db.prepare("INSERT INTO notifications (event_id, event_type, source, priority, title, body, created_at) VALUES ('x', ?, ?, 'normal', ?, ?, ?)").run(type, source, title, title, new Date().toISOString()).lastInsertRowid); w.db.prepare("INSERT INTO notification_deliveries (notification_id, token_id, user_id, state) VALUES (?, 1, ?, 'sent')").run(id, user); return id; };
+    const mine = note('gateway_down', 'system', kim.id, 'haus');
+    const bad = [note('gateway_down', 'system', lisa.id), note('peer_connected', 'system', kim.id), note('plugin_notice', 'plugin:gatecontrol-mail', kim.id), note('x', `manual:${lisa.id}`, kim.id)];
+    w.db.prepare("INSERT INTO notification_deliveries (notification_id, token_id, user_id, state) VALUES (?, 2, ?, 'sent')").run(mine, lisa.id);
+    assert.deepEqual((await look('notices.history')).result.items.map((x) => x.id), [mine]);
+    assert.equal((await look('notices.get', { id: mine })).result.deliveries.length, 1);
+    for (const id of bad) assert.equal((await look('notices.get', { id })).error, 'not_found');
+    const ai = w.db.prepare("INSERT INTO ai_requests (at, plugin_id, user_id, kind, outcome, cost_microcents) VALUES (?, ?, ?, 'text', 'ok', 1000000)");
+    ai.run(Date.now(), 'gatecontrol-a', kim.id); ai.run(Date.now(), 'KOEDER', lisa.id); ai.run(Date.now(), 'KOEDER', null);
+    const [r, u] = [(await look('ai.requests')).result, (await look('ai.usage')).result];
+    assert.deepEqual([r.requests.length, u.usage.requests], [1, 1]);
+    bait([r, u]);
+  });
+});
+
+describe('nothing personal in the logs', () => {
+  it('of the access, the activity log or the server: the kind, how long and how often', async (t) => {
+    const logger = require('../src/utils/logger');
+    const lines = [];
+    for (const l of ['info', 'warn', 'error', 'debug']) t.mock.method(logger, l, (...a) => { lines.push(JSON.stringify(a)); });
+    await allow(await look('home.devices', { id: gw }));
+    w.db.prepare('DELETE FROM netwatch_devices').run();
+    w.db.prepare("INSERT INTO netwatch_devices (peer_id, mac, name, status, owner_user_id, first_seen, last_seen, created_at) VALUES (?, '02:00:00:00:02:01', 'KOEDER-Tablet', 'known', ?, 1, 1, 1)").run(gw, lisa.id);
+    assert.ok(JSON.stringify(await look('home.devices', { id: gw, q: 'KOEDER' })).includes('KOEDER-Tablet'));
+    t.mock.method(require('../src/services/netwatch'), 'list', () => { throw new Error('KOEDER in an error'); });
+    assert.equal((await look('home.devices', { id: gw })).error, 'failed');
+    see('activity');
+    t.mock.method(require('../src/services/activity'), 'filterSql', () => { throw new Error('KOEDER in an error'); });
+    assert.equal((await look('logs.activity')).error, 'failed');
+    const mine = lines.filter((x) => /mcp/.test(x) && /KOEDER/.test(x));
+    assert.deepEqual(mine, []);
+    for (const table of ['activity_log', 'mcp_reads', 'mcp_grants', 'mcp_requests', 'mcp_request_steps', 'notifications']) assert.ok(!JSON.stringify(w.db.prepare(`SELECT * FROM ${table}`).all()).includes('KOEDER'), table);
+    const { entries } = (await kim.get(`${A()}/log`).expect(200)).body;
+    assert.deepEqual(entries.filter((e) => e.kind === 'grant_started').map((e) => [e.grant, e.minutes]), [['activity', 60], ['home', 60]]);
+  });
+});
+
+describe('access for a while', () => {
+  it('needs her, her passkey, a time that exists, and a backup first', async (t) => {
+    for (const minutes of [undefined, 14, 2880, '60']) assert.equal((await kim.post(`${A()}/full/confirm`, { minutes })).body.code, 'invalid');
+    assert.equal((await lisa.post(`${A()}/full/confirm`, { minutes: 15 })).body.code, 'not_yours');
+    assert.equal((await kim.post(`${A()}/full/confirm`, { minutes: 15 }, HOME)).body.code, 'same_computer');
+    assert.equal((await kim.post(`${A()}/full`, { minutes: 15 })).body.code, 'confirm_required');
+    for (const minutes of [480, 1440]) assert.equal((await kim.post(`${A()}/full/confirm`, { minutes })).body.code, 'no_device');
+    const auto = require('../src/services/autobackup');
+    const real = auto.runBackup;
+    const broken = t.mock.method(auto, 'runBackup', async () => { throw new Error('disk full'); });
+    assert.equal((await full()).body.code, 'no_backup');
+    assert.equal(grants.full(access.id), false);
+    // stopped while the backup was made
+    broken.mock.mockImplementation(async (...a) => { const f = await real(...a); await kim.post('/api/v1/mcp/stop').expect(200); return f; });
+    assert.equal((await full()).body.code, 'stopped');
+    assert.equal(grants.full(access.id), false);
+    require('../src/services/mcp/accesses').setStopped(null);
+    broken.mock.restore();
+    const ok = await full(15);
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.equal(ok.body.access.full.minutes, 15);
+    const g = grants.live(access.id, 'full');
+    assert.ok(auto.listBackupFiles().some((f) => f.filename === g.backup));
+    assert.deepEqual([...grants.backups()], [g.backup]);
+    time.now = time.up = 15 * MIN; grants.tick();
+    assert.equal(grants.backups().size, 1, 'kept for a week after the end');
+    time.now = 15 * MIN + 7 * 86400000 + 1;
+    assert.equal(grants.backups().size, 0);
+  });
+
+  it('changes at once what is everyday; the rest asks; afterwards it asks again, in the middle of a request as well', async () => {
+    const rename = (name) => change('peers.rename', { id: pc, name });
+    assert.equal((await rename('eins')).state, 'waiting');
+    w.db.prepare('DELETE FROM mcp_requests').run();
+    see('full');
+    assert.ok((await gc('gc_status')).without_questions_until);
+    const r = await rename('zwei');
+    assert.equal(r.state, 'done', JSON.stringify(r));
+    const dev = w.peer('weg', '10.8.0.77');
+    for (const [f, p] of [['peers.hostname', { id: dev, hostname: 'x' }], ['routes.delete', { address: 'x.example.com' }]]) { const x = await change(f, p); assert.notEqual(x.state, 'done', f); }
+    areas({ devices: 'off', personal: 'ask' });
+    assert.equal((await rename('drei')).error, 'refused', 'off stays off');
+    areas({ devices: 'ask', personal: 'ask' });
+    const two = await kim.get(`${A()}/full`).expect(200);
+    assert.deepEqual([two.body.entries.length, two.body.entries[0].id, two.body.entries[0].undo], [1, r.request, true]);
+    // two steps, and it ends between them
+    const names = require('../src/services/mcp/functions').get('peers.rename');
+    assert.ok(names);
+    const peers = require('../src/services/peers');
+    const { update } = peers;
+    peers.update = async (...a) => { const x = await update(...a); grants.endAll('person'); return x; };
+    let c;
+    try { c = await gc('gc_change', { steps: [{ function: 'peers.rename', params: { id: pc, name: 'vier' } }, { function: 'peers.rename', params: { id: dev, name: 'fuenf' } }], request_key: `key-${String(++n).padStart(8, '0')}` }); } finally { peers.update = update; }
+    assert.deepEqual([c.state, c.code, c.steps.map((s) => s.state)], ['changed', 'stricter', ['done', 'skipped']]);
+    assert.equal(w.db.prepare('SELECT name FROM peers WHERE id = ?').get(dev).name, 'weg');
+    const left = (await kim.get(`${A()}/full`).expect(200)).body;
+    assert.deepEqual([left.full.reason, left.entries.length], ['person', 2]);
+    assert.equal((await rename('sechs')).state, 'waiting');
+  });
+
+  it('tells her: on, every three hours, and when it ended without her; her phone ends it', async () => {
+    const token = app(phone, kim.id);
+    see('full', 1440);
+    assert.deepEqual(notes().map((x) => x.t), ['mcp_full_on']);
+    time.now = time.up = 180 * MIN - 1000; grants.tick();
+    assert.equal(notes().length, 1);
+    w.db.prepare('UPDATE mcp_grants SET backup_at = ends_at').run();
+    time.now = time.up = 181 * MIN; grants.tick(); grants.tick();
+    assert.deepEqual(notes().map((x) => x.t).filter((x) => x === 'mcp_full_still').length, 1);
+    const last = w.db.prepare("SELECT id FROM notifications WHERE event_type = 'mcp_full_still' ORDER BY id DESC").get().id;
+    const mcp = require('../src/services/mcp');
+    assert.equal(mcp.onAck([{ notification_id: last, user_id: lisa.id }], 'mcp_full_end', kim.id), 0);
+    assert.equal(mcp.onAck([{ notification_id: last, user_id: lisa.id }], 'mcp_full_end', lisa.id), 0, 'not hers');
+    assert.equal(mcp.onAck([{ notification_id: last, user_id: kim.id }], 'mcp_full_end', kim.id), 1);
+    assert.equal(grants.full(access.id), false);
+    assert.ok(!notes().some((x) => x.t === 'mcp_full_ended'), 'she did it herself');
+    time.now = time.up = 0;
+    see('full', 15);
+    time.now = time.up = 15 * MIN; grants.tick();
+    assert.ok(notes().some((x) => x.t === 'mcp_full_ended'));
+    for (const x of notes()) assert.ok(!/demo|werkstatt|kim/i.test(`${x.title} ${x.body}`), 'names nothing');
+    w.db.prepare('DELETE FROM notify_device_prefs WHERE token_id = ?').run(token);
+  });
+
+  it('another backup after six hours when something changed; without it, it ends', async (t) => {
+    const g = see('full', 480);
+    w.db.prepare('UPDATE mcp_grants SET backup = ?, backup_at = started_at').run('gatecontrol-20270101-000000.json');
+    const auto = require('../src/services/autobackup');
+    const run = t.mock.method(auto, 'runBackup', async () => { throw new Error('disk full'); });
+    time.now = time.up = 361 * MIN;
+    grants.tick(); await new Promise((r) => { setTimeout(r, 20); });
+    assert.equal(run.mock.callCount(), 0, 'nothing changed');
+    w.db.prepare("INSERT INTO mcp_requests (id, access_id, state, stage, digest, content, catalog_version, request_key, created_at, expires_at, decided_at, via, grant_id) VALUES ('req_000000000000000000000001', ?, 'done', 'alone', 'x', 'x', 'x', 'kkkkkkkk', 1, 1, ?, 'rule', ?)").run(access.id, g.started_at + 1000, g.id);
+    grants.tick(); await new Promise((r) => { setTimeout(r, 50); });
+    assert.equal(run.mock.callCount(), 1);
+    assert.equal(grants.row(g.id).reason, 'backup');
+  });
+});

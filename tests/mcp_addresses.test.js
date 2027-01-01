@@ -77,6 +77,7 @@ after(() => { require('../src/services/mcp').halt(); w.teardown(); });
 beforeEach(() => {
   // more decisions than a person makes in this time
   for (const { sid } of w.db.prepare('SELECT sid FROM sessions').all()) require('../src/middleware/rateLimit').mcpDecisionLimiter.resetKey(`mcp-decision:${kim.id}:${sid}`);
+  require('../src/middleware/rateLimit').mcpLimiter.resetKey(`mcp:${HOME}`);
   for (const t of ['mcp_requests', 'mcp_web', 'mcp_actions', 'routes', 'service_bundles', 'domains']) w.db.prepare(`DELETE FROM ${t}`).run();
   zone = Number(w.db.prepare("INSERT INTO domains (domain, status, gateway_kind, gateway_peer_id, default_external_enabled) VALUES ('example.com', 'verified', 'gateway', ?, 0)").run(gw).lastInsertRowid);
   w.store.setAccess(access.id, { enabled: true, areas: require('../src/services/mcp/stage').defaults() });
@@ -682,10 +683,79 @@ describe('the web server does not take it over', () => {
   });
 });
 
-it('nothing of it ever runs alone but in full access, and „Allein“ of the other areas stays what it was', () => {
+describe('access for a while', () => {
+  let grants, place;
+  const says = (ip) => { for (const g of [gw, gw2]) w.db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { lan_subnets: ['192.168.1.0/24'], lan_ip: g === gw ? '192.168.1.2' : '192.168.1.3', ...(ip ? { default_gateway_ip: ip } : {}) } }), g); };
+  beforeEach(() => {
+    grants = require('../src/services/mcp/grants');
+    place = require('../src/services/assistant/plans/actions/place');
+    grants.endAll('person');
+    grants.start(w.store.access(access.id), 'full', 60);
+    says('192.168.1.1');
+  });
+  after(() => { grants.endAll('person'); says(null); });
+  const names = (known, t) => t.mock.method(place, 'checkNames', async () => ({ known }));
+
+  it('makes, renames and points at once what stays in the VPN, and every one of it goes back', async (t) => {
+    names(true, t);
+    const made = await change('routes.add', { address: 'fotos.example.com', device: nas, port: 5000, visible: 'vpn' });
+    assert.equal(made.state, 'done', JSON.stringify(made));
+    const id = at('fotos.example.com').id;
+    const named = await change('routes.rename', { id, address: 'bilder.example.com' });
+    assert.equal(named.state, 'done', JSON.stringify(named));
+    const led = await change('routes.point', { id, device: tv, port: 80 });
+    assert.equal(led.state, 'done', JSON.stringify(led));
+    const home = await change('routes.add', { address: 'cam.example.com', gateway: gw, host: '192.168.1.30', port: 8080, visible: 'vpn' });
+    assert.equal(home.state, 'done', JSON.stringify(home));
+    assert.equal((await undo(led)).state, 'done');
+    assert.equal((await undo(named)).state, 'done');
+    assert.equal(at('fotos.example.com').peer_id, nas);
+    assert.equal((await undo(made)).state, 'waiting', 'taking it away deletes: asks');
+  });
+
+  it('asks for whatever reaches outside, deletes, or changes who comes in', async (t) => {
+    names(true, t);
+    const id = route('innen.example.com');
+    const out = route('offen.example.com', { external_enabled: 1 });
+    const off = route('aus.example.com', { external_enabled: 1, enabled: 0 });
+    for (const [f, p] of [['routes.add', { address: 'x.example.com', device: nas, port: 5000, visible: 'internet' }], ['routes.visible', { id, visible: 'internet' }], ['routes.rename', { id: out, address: 'neu.example.com' }], ['routes.point', { id: out, device: tv, port: 80 }],
+      ['routes.point', { id: off, device: tv, port: 80 }], ['routes.delete', { id }], ['routes.add_port', { protocol: 'tcp', listen: 9000, device: nas, port: 5000, visible: 'vpn' }]]) {
+      w.db.prepare('DELETE FROM mcp_requests').run();
+      const r = await change(f, p);
+      assert.equal(r.state, 'waiting', `${f} ${JSON.stringify(p)}: ${JSON.stringify(r)}`);
+    }
+  });
+
+  it('asks when it would lead to GateControl, the router, somebody\'s device, or nobody can say', async (t) => {
+    const add = async (more) => { w.db.prepare('DELETE FROM mcp_requests').run(); return change('routes.add', { address: 'x.example.com', gateway: gw, host: '192.168.1.30', port: 8080, visible: 'vpn', ...more }); };
+    names(true, t);
+    assert.equal((await add({ host: '192.168.1.1' })).state, 'waiting', 'the router');
+    assert.equal((await add({ host: '192.168.9.9' })).state, 'waiting', 'a network nobody reported');
+    says(null);
+    assert.equal((await add()).state, 'waiting', 'nobody knows the router');
+    says('192.168.1.1');
+    w.db.prepare("INSERT OR REPLACE INTO gateway_features (peer_id, settings) VALUES (?, ?)").run(gw, JSON.stringify({ uplink: { router: '192.168.1.254' } }));
+    assert.equal((await add({ host: '192.168.1.254' })).state, 'waiting', 'the other router');
+    const olga = await w.person('olga');
+    w.db.prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(olga.id, tv);
+    assert.equal((await add({ gateway: undefined, host: undefined, device: tv })).state, 'waiting', 'a device of somebody else');
+    const hers = route('ihr.example.com', { peer_id: tv, target_ip: '10.8.0.61' });
+    for (const [f, p] of [['routes.rename', { id: hers, address: 'y.example.com' }], ['routes.point', { id: hers, device: nas, port: 1 }]]) { w.db.prepare('DELETE FROM mcp_requests').run(); assert.equal((await change(f, p)).state, 'waiting', f); }
+    w.db.prepare('UPDATE peers SET user_id = NULL WHERE id = ?').run(tv);
+    t.mock.restoreAll();
+    names(false, t);
+    assert.equal((await add()).state, 'waiting', 'it could not be told whether that is GateControl');
+    t.mock.restoreAll();
+    t.mock.method(place, 'checkNames', async () => { throw Object.assign(new Error('x'), { code: 'host_own' }); });
+    assert.equal((await add()).state, 'waiting', 'GateControl itself');
+  });
+});
+
+it('nothing of it ever runs alone without a setting, and „Allein“ of the other areas stays what it was', () => {
   const { all } = require('../src/services/mcp/catalog/changes');
   const mine = [...all().values()].filter((f) => f.area === 'outward');
   assert.equal(mine.length, 33);
   assert.deepEqual(mine.filter((f) => f.always === false).map((f) => f.id).sort(), ['routes.check', 'routes.check_name', 'routes.switch']);
+  assert.deepEqual(mine.filter((f) => f.timed).map((f) => f.id).sort(), ['routes.add', 'routes.point', 'routes.rename'], 'during access for a while, in the VPN');
   for (const l of ['de', 'en']) for (const f of mine) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.fn.${f.id}`], `${l} ${f.id}`);
 });

@@ -232,7 +232,7 @@ function partOf(all, part) {
   return { content: [{ type: 'text', text: all.slice((part - 1) * PART, part * PART) }, ...(n > 1 ? [{ type: 'text', text: `Part ${part} of ${n}. ${ABOUT} Ask again with "part" for the others, or narrow it down.` }] : [])] };
 }
 
-/** gc_read: the first part looks it up, the others come from the same moment. */
+/** gc_read: the first part looks it up, the others come from the same moment. → the answer, or { asked } when the person has to allow it first */
 async function reading(accessId, a, who) {
   const key = `${a.function} ${store.canonical(a.params)} ${who.lang}`;
   try { read.allowed(accessId, a.function, a.params); } catch (e) {
@@ -240,7 +240,7 @@ async function reading(accessId, a, who) {
     if (a.part > 1) throw new McpError('part_gone');
     // the person is asked for the kind, not for these parameters: the same open request for every function of it
     const r = await requests.propose(accessId, { steps: [{ function: 'personal.look', params: { kind: e.extra.kind } }], reason: a.reason, request_key: `look-${require('node:crypto').randomBytes(12).toString('hex')}` });
-    return answer({ about: ABOUT, ...told(r.id), say: 'This is personal. The person has been asked on their phone whether you may see it for a while. Go on with other work, call gc_wait with this number, and when it is done call gc_read again.' });
+    return { asked: answer({ about: ABOUT, ...told(r.id), say: 'This is personal. The person has been asked on their phone whether you may see it for a while. Go on with other work, call gc_wait with this number, and when it is done call gc_read again.' }) };
   }
   if (a.part > 1) {
     const { e } = read.allowed(accessId, a.function, a.params);
@@ -294,6 +294,7 @@ async function call(accessId, name, given, { ip, lang, signal }) {
     if (name === 'gc_undo') { own(accessId, a.request); return answer({ about: ABOUT, ...await laidOut(await requests.undo(accessId, a.request, { reason: a.reason }), signal) }); }
     if (name === 'gc_wait') return answer({ about: ABOUT, ...await wait(accessId, a.request, signal) });
     const r = await reading(accessId, a, who);
+    if (r.asked) return r.asked;
     // stopped or switched off while it was looked up: not handed out any more, nor when only this function was
     usable(accessId);
     read.allowed(accessId, a.function, a.params);

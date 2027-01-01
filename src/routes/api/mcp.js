@@ -47,6 +47,7 @@ function taken(req) {
 /** A factor that is too young: from when on it counts, and what does until then. */
 function textOf(req, e) {
   if (e.code === 'invalid' && e.extra.field === 'webDomain') return req.t(`mcp.err.webdomain_${e.extra.reason}`);
+  if (e.code === 'invalid' && e.extra.field === 'minutes') return req.t('mcp.err.minutes');
   if (e.code !== 'factor_new') return req.t(`mcp.err.${e.code}`);
   return req.t(e.extra.older ? 'mcp.err.factor_new_older' : 'mcp.err.factor_new', { when: require('../../services/mcp/factors').when(Date.parse(e.extra.from), req.language) });
 }
