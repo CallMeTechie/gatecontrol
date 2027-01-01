@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.409.4] — 2027-01-01
+
+### Fixes
+- Die Dateiliste eines Speicherziels ist vollständig oder ein Fehler (#808)
+
+---
+
+## [1.409.3] — 2027-01-01
+
+### Fixes
+- Nach einem Update des Linux-Agenten zeigt die Claude-Code-Seite ihn sofort als bereit (#807)
+
+---
+
+## [1.409.2] — 2027-01-01
+
+### Fixes
+- Zähler gehen nach dem Einspielen einer Sicherung über den früheren weiter (#806)
+
+---
+
 ## [1.409.1] — 2027-01-01
 
 ### Fixes
