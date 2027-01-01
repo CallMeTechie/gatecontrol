@@ -16,6 +16,9 @@ const { SftpError } = require('./sftp');
 /** The same file under two names, as far as SFTP can tell. */
 const alike = (a, b) => ['type', 'size', 'mtime', 'atime', 'uid', 'gid', 'mode'].every((k) => a[k] === b[k]);
 
+/** The group of the old one could not stay: the one it has now may do no more than everybody. */
+const narrowed = (mode) => (mode & ~0o070) | (mode & 0o070 & ((mode & 0o007) << 3));
+
 const canAtOnce = (s) => s.has('hardlink@openssh.com') && s.has('posix-rename@openssh.com');
 
 class Staged {
@@ -162,4 +165,4 @@ class Staged {
   }
 }
 
-module.exports = { Staged, canAtOnce };
+module.exports = { Staged, canAtOnce, narrowed };

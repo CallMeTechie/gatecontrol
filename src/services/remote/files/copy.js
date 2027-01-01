@@ -21,7 +21,7 @@ const crypto = require('node:crypto');
 const paths = require('./paths');
 const parts = require('./parts');
 const mounts = require('./mounts');
-const { Staged } = require('./staged');
+const { Staged, narrowed } = require('./staged');
 const { openSame } = require('./same');
 const { here } = require('./move');
 const { SftpError } = require('./sftp');
@@ -57,9 +57,6 @@ class Gate {
   end(e) { this.over = e; if (this.wait) { this.no(e); this.wait = null; } }
   async pass() { while (this.wait) await this.wait; if (this.over) throw this.over; }
 }
-
-/** Who may not be in the group of the old one gets a file of another group: that group may do no more than everybody. */
-const narrowed = (mode) => mode & ~0o070 | (mode & 0o070 & ((mode & 0o007) << 3));
 
 /** One entry on its way to its new place. moves: it is only renamed, there is no part to take away. */
 class Item extends Staged {
@@ -394,8 +391,9 @@ class Job {
     if (!who) return mode;
     if (x.uid !== who.uid) this.given++;
     // the group of its own file stays when it may set it; a new folder may have taken that of the folder above
-    if (x.uid === who.uid && x.gid !== (await now()).gid) await set({ uid: who.uid, gid: x.gid }).catch((e) => { if (t.closed) throw e; });
-    if ((await now()).gid !== x.gid) { mode = narrowed(mode); if (x.uid === who.uid) this.group++; }
+    let { gid } = await now();
+    if (x.uid === who.uid && x.gid !== gid) { await set({ uid: who.uid, gid: x.gid }).catch((e) => { if (t.closed) throw e; }); ({ gid } = await now()); }
+    if (gid !== x.gid) { mode = narrowed(mode); if (x.uid === who.uid) this.group++; }
     return mode;
   }
 
