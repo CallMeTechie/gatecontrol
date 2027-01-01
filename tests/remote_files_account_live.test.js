@@ -515,6 +515,41 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         }
       });
 
+      it('a text of root is saved while the account exchanges the file at any request: what was written is never its own, nor readable for more', async () => {
+        const c = list.find((x) => x.name === '6 the home');
+        const f = path.join(c.dir, 'notiz');
+        for (const back of [0, 1, 2, 3]) {
+          let k = 1;
+          for (; k < 400; k++) {
+            for (const n of fs.readdirSync(c.dir)) if (n.startsWith('notiz')) fs.rmSync(path.join(c.dir, n));
+            fs.writeFileSync(f, 'GEHEIM', { mode: 0o600 });
+            const t = await a.text(id(c.dir), id('notiz'));
+            fs.chmodSync(put(c, 'notiz-e', 'harmlos'), 0o644);
+            const s = await a.accounts.get({ ...c.owner, groups: [c.owner.gid], home: Buffer.from(c.dir) });
+            let n = 0;
+            const turn = () => { try { fs.renameSync(f, `${f}-t`); fs.renameSync(`${f}-e`, f); fs.renameSync(`${f}-t`, `${f}-e`); } catch { /* it is just put away */ } };
+            const undo = [a.sftp, s].map((x) => { const { _ask } = x; x._ask = (...y) => { n++; if (n === k || (back && n === k + back)) turn(); return _ask.apply(x, y); }; return () => { x._ask = _ask; }; });
+            const code = await codeOf(upload(c, 'notiz', { taken: 'replace', id: t.id, stamp: t.stamp, text: 'GEHEIM!' }));
+            undo.forEach((u) => u());
+            for (const x of fs.readdirSync(c.dir).filter((q) => q.startsWith('notiz'))) {
+              const [uid, , mode, text] = at(c, x);
+              if (text === 'GEHEIM!') assert.deepEqual([uid, mode], [0, '600'], `request ${k}, back ${back}: ${code} ${x}`);
+            }
+            if (n < k) { assert.equal(code, 'ok'); break; }
+          }
+          assert.ok(k > 10 && k < 400, String(k));
+        }
+        for (const n of fs.readdirSync(c.dir)) if (n.startsWith('notiz')) fs.rmSync(path.join(c.dir, n));
+      });
+
+      it('so many texts that the first is forgotten: whose the next ones were before is not known any more', () => {
+        const ours = { opened: new Map(), _wasOpened: a._wasOpened };
+        const p = (n) => Buffer.from(`/x/${n}`);
+        for (let n = 0; n <= 1000; n++) ours._wasOpened(p(n), '0:0:600');
+        assert.equal(ours._wasOpened(p(0)), undefined);
+        assert.deepEqual([[...ours._wasOpened(p(0), '1000:1000:644')], [...ours._wasOpened(p(1000))]], [['?', '1000:1000:644'], ['0:0:600']]);
+      });
+
       it('a group the account may not set: a text is not saved, a file that is replaced says it', async () => {
         const c = list.find((x) => x.name === '6 the home');
         const f = put(c, 'g'); fs.chownSync(f, c.owner.uid, world.id.gcwtom.gid); fs.chmodSync(f, 0o640);

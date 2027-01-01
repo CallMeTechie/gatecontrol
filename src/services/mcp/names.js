@@ -62,4 +62,10 @@ function atHome(name) {
   return getDb().prepare('SELECT DISTINCT name, hostname FROM netwatch_devices').all().some((d) => [d.name, d.hostname].some((n) => n && (mine.includes(fold(n)) || (key(n) !== null && mine.includes(key(n))))));
 }
 
-module.exports = { deviceOf, inHome, inVpn, atHome, looksLikeAddress, twin, fold, DAYS };
+/** With the person it belongs to beside it. owner goes along unseen: two people can have the same name, and what was shown is compared. */
+function withPerson(id) {
+  const u = getDb().prepare("SELECT u.id, COALESCE(NULLIF(u.display_name, ''), u.username) AS name FROM peers p JOIN users u ON u.id = p.user_id WHERE p.id = ?").get(id);
+  return { device: deviceOf(id), owner: u ? u.id : null, ...(u ? { rest: u.name } : {}) };
+}
+
+module.exports = { deviceOf, withPerson, inHome, inVpn, atHome, looksLikeAddress, twin, fold, DAYS };

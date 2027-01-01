@@ -489,6 +489,56 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     assert.deepEqual(log.filter(([a]) => a === 'open' || a === 'upload').map(([a, d]) => [a, d.as]), [['open', 'root'], ['upload', 'root']]);
   });
 
+  it('a file replaced as root while another one takes its place for a moment: owner and rights never come from that one', { skip: !asRoot }, async () => {
+    const f = p('z.conf');
+    const other = p('z.other');
+    await rise();
+    for (const text of [true, false]) {
+      for (const back of [0, 1, 2, 3]) {
+        let k = 1;
+        for (; k < 400; k++) {
+          for (const n of fs.readdirSync(home)) if (n.startsWith('z.')) fs.rmSync(p(n));
+          fs.writeFileSync(f, 'alt', { mode: 0o600 });
+          fs.writeFileSync(other, 'anders'); fs.chownSync(other, 1234, 1235); fs.chmodSync(other, 0o644);
+          const t = await act({ op: 'text', as: 'root', dir: id(home), id: id('z.conf') });
+          const { upload } = await act({ op: 'upload', as: 'root', dir: t.dir, size: 0, taken: 'replace', ...(text ? { id: t.id, stamp: t.stamp } : { name: 'z.conf' }) });
+          const s = w.root.sftp;
+          const { _ask } = s;
+          let n = 0;
+          s._ask = (...a) => {
+            n++;
+            if (n === k || (back && n === k + back)) { try { fs.renameSync(f, p('z.tmp')); fs.renameSync(other, f); fs.renameSync(p('z.tmp'), other); } catch { /* it is just put away */ } }
+            return _ask.apply(s, a);
+          };
+          let code = 'ok';
+          try { await w.root.uploadFinish(upload); } catch (e) { code = e.code; } finally { s._ask = _ask; }
+          if (code !== 'ok') await w.root.uploadCancel(upload).catch(() => {});
+          for (const x of fs.readdirSync(home).filter((q) => q.startsWith('z.'))) {
+            const q = fs.statSync(p(x));
+            if (q.size === 0) assert.deepEqual([q.uid, q.mode & 0o7777], [0, 0o600], `text ${text}, request ${k}, back ${back}: ${code} ${x}`);
+          }
+          if (n < k) { assert.equal(code, 'ok'); break; }
+        }
+        assert.ok(k > 5 && k < 400, String(k));
+      }
+    }
+  });
+
+  it('a file to be replaced as root that is gone at the end, or was not there at the beginning: nothing is put there', { skip: !asRoot }, async () => {
+    await rise();
+    const f = p('z.conf');
+    for (const [before, after] of [[true, false], [false, true], [false, false], [true, true]]) {
+      fs.rmSync(f, { force: true });
+      if (before) fs.writeFileSync(f, 'alt', { mode: 0o600 });
+      const { upload } = await act({ op: 'upload', as: 'root', dir: id(home), name: 'z.conf', size: 0, taken: 'replace', owner: 'root' });
+      if (!after) fs.rmSync(f, { force: true }); else if (!before) { fs.writeFileSync(f, 'anders'); fs.chownSync(f, 1234, 1235); }
+      const code = await w.root.uploadFinish(upload).then(() => 'ok', (e) => e.code);
+      assert.equal(code, before === after ? 'ok' : 'changed', `${before} ${after}`);
+      if (code !== 'ok') { await w.root.uploadCancel(upload); assert.equal(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null, after ? 'anders' : null); } else assert.deepEqual([fs.statSync(f).uid, fs.statSync(f).size, fs.statSync(f).mode & 0o7777], [0, 0, before ? 0o600 : 0o644]);
+      assert.deepEqual(fs.readdirSync(home, { recursive: true }).filter((n) => n.includes('.gc-')), []);
+    }
+  });
+
   it('sudo needs somebody the tries are counted for', () => {
     const o = { person: 1, connect: async () => {}, audit: () => {}, sudo: true };
     for (const more of [{}, { target: 'x' }, { login: 'x' }, { target: '', login: 'x' }, { target: 'x', login: '' }]) assert.throws(() => new Workspace({ ...o, ...more }), TypeError, JSON.stringify(more));

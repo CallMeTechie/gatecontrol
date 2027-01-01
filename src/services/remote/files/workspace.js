@@ -916,8 +916,9 @@ class Workspace {
     const was = opened.get(k);
     if (rights === null) return was;
     opened.delete(k); // the last one opened is the last one forgotten
-    opened.set(k, (was || new Set()).add(rights));
-    if (opened.size > OPENED_MAX) opened.delete(opened.keys().next().value);
+    // once something was forgotten it may have been this one: then nobody knows any more whose it was before
+    opened.set(k, (was || new Set(opened.forgot ? ['?'] : [])).add(rights));
+    if (opened.size > OPENED_MAX) { opened.delete(opened.keys().next().value); opened.forgot = true; }
     return opened.get(k);
   }
   /**
