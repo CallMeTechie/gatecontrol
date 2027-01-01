@@ -494,7 +494,7 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         assert.equal(await codeOf(upload(c, 'g', { taken: 'replace', id: t.id, stamp: t.stamp })), 'keeps_owner');
         assert.deepEqual(at(c, 'g'), [c.owner.uid, world.id.gcwtom.gid, '640', 'mein']);
         const r = await upload(c, 'g', { taken: 'replace' });
-        assert.deepEqual([at(c, 'g'), r.group], [[c.owner.uid, c.owner.gid, '640', 'NEU'], 1]);
+        assert.deepEqual([at(c, 'g'), r.group], [[c.owner.uid, c.owner.gid, '600', 'NEU'], 1], 'the group it has now may do no more than everybody');
         fs.rmSync(f);
       });
 
@@ -727,6 +727,17 @@ print("ok" if r==0 else "errno %d"%ctypes.get_errno(),flush=True);time.sleep(60)
       await new Promise((r) => { setTimeout(r, 400); });
       assert.deepEqual([b.can(kim().uid), b.lost(kim().uid)], [false, false], 'after its time nobody needed it: that is no loss');
       b.end();
+    });
+
+    it('a root that may not change who it is, or give up rights (some containers), says that it cannot; not readable is no word', () => {
+      const text = script('START', 'NONE');
+      const go = (args, t = text) => spawnSync('setpriv', [...args, '/bin/sh', '-c', t], { encoding: 'utf8', input: '' }).stdout.split('\n')[0];
+      assert.equal(go([]), 'START');
+      for (const cap of ['setpcap', 'setuid', 'setgid']) assert.equal(go([`--bounding-set=-${cap}`]), 'NONE', cap);
+      assert.equal(go(['--bounding-set=-sys_admin,-net_raw']), 'START', 'what Docker takes away as well is not needed');
+      assert.ok(text.includes('/proc/self/status'));
+      assert.equal(go(['--bounding-set=-setpcap'], text.replace('/proc/self/status', '/proc/self/gibtsnicht')), '', 'unclear');
+      assert.equal(go([], text.replace('/proc/self/status', '/proc/self/gibtsnicht')), 'START');
     });
 
     it('a pipe holds up only the channel of the account; closed, nothing of it stays', async () => {

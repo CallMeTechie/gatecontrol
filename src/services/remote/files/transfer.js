@@ -15,7 +15,7 @@
 const crypto = require('node:crypto');
 const paths = require('./paths');
 const parts = require('./parts');
-const { Staged } = require('./staged');
+const { Staged, narrowed } = require('./staged');
 const text = require('./text');
 const { openSame } = require('./same');
 const { here } = require('./move');
@@ -139,7 +139,7 @@ class Upload extends Staged {
       if (this.stamp !== null) {
         if (a.uid !== this.was.uid || a.gid !== this.was.gid) throw new SftpError('keeps_owner');
       }
-      await s.fsetstat(this.handle, { mode: this.was ? this.was.mode : this.like ? await this._likeOld() : 0o644 });
+      await s.fsetstat(this.handle, { mode: this.was ? (this.otherGroup ? narrowed(this.was.mode) : this.was.mode) : this.like ? await this._likeOld() : 0o644 });
       if (now) this.saved = text.stampOf(now, await s.fstat(this.handle));
       const give = await this._later();
       // the person agreed to replace this file, wherever it lies

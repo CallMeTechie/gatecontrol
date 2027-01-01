@@ -672,7 +672,8 @@ nichts mehr geändert, auch nicht über root (`account_lost`): „Die Verbindung
 neu.“ Ansehen geht weiter. Eine Änderung, die gerade lief, steht als `unclear` im Protokoll und wird nicht über root zu Ende gebracht. Zeile 5 gilt nur,
 wenn für dieses Konto noch gar kein Versuch begonnen hat.
 
-**Nur ein ausdrückliches Nein ist „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: die eigene Marke „kein passendes `setpriv`“, keine weiteren
+**Nur ein ausdrückliches Nein ist „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: die eigene Marke „kein passendes `setpriv`“ oder „root darf hier
+Kennungen oder Rechte nicht ändern“ (`CapBnd` ohne `SETUID`, `SETGID` oder `SETPCAP`, in manchen Containern), keine weiteren
 Kanäle (`exec_refused`) oder eine verständliche Ablehnung von sudo. Alles andere sagt nichts: keine Antwort in der Zeit, ein Ende ohne Marke (etwa kein Speicher oder
 kein Platz für einen weiteren Prozess), `sudo_failed`. Dann wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
 sich ein Vorratskanal nicht nachholen, dann gilt das wie ein verlorener Kanal. Ebenso, wenn ein Vorratskanal von selbst endet, bevor er gebraucht wurde.
@@ -727,7 +728,8 @@ das erste Mal gebraucht wird.
 ### Einzelfälle
 
 - **Gruppe nicht erhaltbar:** Darf der Kanal die Gruppe der alten Datei nicht setzen, wird ein Text nicht gespeichert (`keeps_owner`, die Seite bietet eine Kopie
-  an). Beim Ersetzen und Kopieren gilt die Hauptgruppe, und die Seite sagt es.
+  an). Beim Ersetzen und Kopieren gilt die Hauptgruppe, und die Seite sagt es. Diese darf dann nicht mehr als alle anderen, denn in ihr können andere Personen sein
+  als in der alten.
 - **Datei mit Rechten 000,** die dem Konto gehört: Verschieben und Löschen gehen, Lesen nicht. Die Seite rät, erst die Rechte zu ändern. root liest sie nicht.
 - **Ordner von root im Papierkorb des Kontos** (von früher oder vom Konto dorthin gelegt): Das Konto kann ihn nicht leeren. Er bleibt liegen, die Seite
   nennt ihn mit `denied`. Das Aufräumen nach 30 Tagen überspringt ihn.
