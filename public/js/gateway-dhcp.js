@@ -439,6 +439,23 @@
     return note;
   }
 
+  // ─── The first gateway is offline, its partner hands out the addresses ──
+  function takeNote(g) {
+    const e = entry(g.peer_id);
+    const s = e.data && e.data.ha && e.data.ha.takeOver;
+    if (!s || !s.can) return null;
+    const first = (e.data.ha.members || []).find((m) => m.role === 'primary');
+    const since = (first && first.lastSeen) || '-';
+    if (e.takeWaits === since) return null; // „Warten“ for this time it is offline
+    const p = { old: g.name || '—', name: s.name || '—' };
+    const moves = t(s.reservations > 1 ? 'gdh.take.moves' : s.reservations ? 'gdh.take.moves_one' : 'gdh.take.moves_none', { n: s.reservations });
+    const note = U.bigNote('warn', 'warn', t('gdh.take.title', p), t('gdh.take.text', { ...p, moves }), [
+      btn(t('gdh.take.button', p), 'gdh-take', 'btn-primary', () => U.api('POST', url(g.peer_id, '/dhcp/ha/take-over'), {}).then(() => { U.toast(t('gdh.take.sent', p)); return refresh(g.peer_id); }, (err) => { D.alert({ message: errText(err), danger: true }); return refresh(g.peer_id); })),
+      btn(t('gdh.take.wait'), 'gdh-take-wait', 'btn-ghost', () => { e.takeWaits = since; changed(); })]);
+    note.setAttribute('data-dhcp-take', String(s.id));
+    return note;
+  }
+
   // ═══ The card ═══════════════════════════════════════════════════════════
   function card(g) {
     const id = g.peer_id;
@@ -521,5 +538,5 @@
   /** Fresh data and a redraw of the tab (after a change elsewhere). */
   function refresh(id) { return load(id, true).then(changed, changed); }
 
-  window.GCGatewayDhcp = { card, twiceNote, load, refresh, onChange, _cache: cache };
+  window.GCGatewayDhcp = { card, twiceNote, takeNote, load, refresh, onChange, _cache: cache };
 })();
