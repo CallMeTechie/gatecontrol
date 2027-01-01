@@ -116,6 +116,20 @@ describe('a backup chosen for a home', () => {
     assert.equal(JSON.stringify(dns.get(b).profiles.map((p) => [p.name, p.lists])), was);
   });
 
+  it('… and it is on for one of them only: it stays on there and off on the other, and it is still asked', async () => {
+    const file = await copy();
+    await differ();
+    db.prepare('DELETE FROM gateway_pool_members').run();
+    dns.setGeneral(b, { enabled: false });
+    together(a, b);
+    assert.ok(choice().open(a));
+    await restore(file);
+    require('../src/services/gatewayOps').reconcileHomes();
+    assert.deepEqual([a, b].map((id) => [dns.get(id).enabled, dns.get(id).allowAll, dns.get(id).profiles.length]), [[true, ['schule.example.com'], 2], [false, ['schule.example.com'], 2]]);
+    assert.ok(choice().open(a));
+    assert.ok(home().look(file.data).homes[0].same);
+  });
+
   it('a device that is only named in a profile goes along, on a gateway that is new and on one of today', async () => {
     dns.updateProfile(a, prof(a, 'Kinder').id, { devices: [rowOf(a, CONSOLE).id] });
     const file = await copy();

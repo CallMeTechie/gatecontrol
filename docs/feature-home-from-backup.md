@@ -19,7 +19,19 @@ Eine Sicherung schaltet im Heimnetz nichts ein oder aus.
 
 Gewählt wird je Heimnetz in der Vorschau (`POST /settings/restore`, Feld `homes` mit `key` und `digest` aus
 `summary.home_choice`). Hat sich dort seit der Vorschau etwas geändert, wird nichts eingespielt
-(`409 home_changed`). Waren die Gateways in der Datei verschieden eingestellt, bleibt der Filter wie heute.
+(`409 home_changed`). Der `digest` umfasst das
+Gezeigte, den Inhalt der Datei und den heutigen Stand.
+
+Gewählt gilt es nur für die Gateways, die in der Vorschau genannt waren:
+
+* Waren sie in der Datei verschieden eingestellt, bekommt jedes seinen Stand von damals. Danach fragt
+  GateControl, welcher gilt.
+* Ist heute offen, welcher Filter gilt, nennt die Vorschau, was jede Seite verliert. Zurückholen lässt sich jede.
+* Bringt die Datei getrennte Gateways wieder zusammen, folgt keines dem anderen von selbst.
+* Der Filter bleibt auf jedem Gateway an oder aus wie heute.
+
+Offene Fragen zum Heimnetz (`home_choice`, `home_from_backup`, `dhcp_nobody`, `dhcp_twice`) stehen nicht in
+der Datei und werden aus älteren nicht übernommen.
 
 ## Entscheiden am Gateway
 
