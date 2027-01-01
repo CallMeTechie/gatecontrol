@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.403.0] — 2027-01-01
+
+### Features
+- Das einspringende Gateway kann die Adressvergabe ganz übernehmen (#776)
+
+---
+
 ## [1.402.0] — 2027-01-01
 
 ### Features
