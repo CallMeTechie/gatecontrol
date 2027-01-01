@@ -170,6 +170,19 @@ describe('a backup of this server', () => {
     assert.equal(settings.get('dhcp_nobody', ''), '');
   });
 
+  it('the time rules of a gateway stay with it', async () => {
+    const rules = require('../src/services/accessRules');
+    db.prepare('DELETE FROM access_rules').run();
+    rules.createRule({ target_type: 'peer', target_id: pi.peer.id, mode: 'block', schedule: 'Mo-So 00:00-23:59' });
+    const file = await copy();
+    for (const today of [true, false]) {
+      if (!today) db.prepare('DELETE FROM access_rules').run();
+      await backup.restoreBackup(file);
+      assert.deepEqual(db.prepare('SELECT target_id AS id, mode FROM access_rules').all(), [{ id: pi.peer.id, mode: 'block' }]);
+    }
+    db.prepare('DELETE FROM access_rules').run();
+  });
+
   it('codes that wait, and what people printed, go as ever', async () => {
     const id = pi.peer.id;
     db.prepare("INSERT INTO gateway_pairing_codes (code_hash, peer_id, expires_at, created_at) VALUES ('h', ?, ?, ?)").run(id, Date.now() + 60000, Date.now());
