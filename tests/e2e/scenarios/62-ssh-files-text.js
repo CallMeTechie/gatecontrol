@@ -349,7 +349,8 @@ module.exports = (ctx) => {
           let once = 0;
           await a.route('**/do', (r) => (r.request().postDataJSON().op === 'upload_finish' && !once++ ? r.fulfill({ status: 409, json: { ok: false, error: 'keeps_owner' } }) : r.continue()));
           await type(a, 'mehr'); await save(a);
-          await dlg(a).getByText('„Als Administrator“ bleibt der Besitzer').waitFor();
+          await dlg(a).getByText('Beim Speichern ginge die Gruppe dieser Datei verloren.').waitFor(); // it is the administrator already: no advice to become it
+          step('files text: as administrator a group that cannot stay is said, without the advice for an account', await dlg(a).getByText('bleibt der Besitzer').count() === 0);
           await dlg(a).getByRole('button', { name: 'Abbrechen' }).click();
           await a.unroute('**/do');
           await ctx.shot(a, '62-text-root', false);

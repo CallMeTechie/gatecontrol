@@ -200,10 +200,11 @@ function forget(pluginId) {
 // with another key keeps them; they read `readable: false` until entered again.
 
 function exportBackup() {
-  try { return db().prepare('SELECT handle, plugin_id, label, source, secret_enc, created_at, updated_at FROM remote_vault ORDER BY plugin_id, handle').all(); } catch { return null; }
+  return db().prepare('SELECT handle, plugin_id, label, source, secret_enc, created_at, updated_at FROM remote_vault ORDER BY plugin_id, handle').all();
 }
 
-function restoreBackup(rows) {
+/** skip(reason, name): a row that is not taken over */
+function restoreBackup(rows, skip = () => {}) {
   if (!Array.isArray(rows)) return 0;
   const q = db();
   q.prepare('DELETE FROM remote_vault').run();
@@ -211,7 +212,7 @@ function restoreBackup(rows) {
     VALUES (?, ?, ?, ?, ?, ?, ?)`);
   let n = 0;
   for (const r of rows) {
-    if (!r || !isHandle(r.handle) || typeof r.plugin_id !== 'string' || r.plugin_id.length > 64 || typeof r.secret_enc !== 'string' || r.secret_enc.length > 64000) continue;
+    if (!r || !isHandle(r.handle) || typeof r.plugin_id !== 'string' || r.plugin_id.length > 64 || typeof r.secret_enc !== 'string' || r.secret_enc.length > 64000) { skip('not valid', r && r.label); continue; }
     const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : null);
     const now = new Date().toISOString();
     ins.run(r.handle, r.plugin_id, str(r.label, LABEL_MAX), str(r.source, SOURCE_MAX), r.secret_enc, str(r.created_at, 40) || now, str(r.updated_at, 40) || now);

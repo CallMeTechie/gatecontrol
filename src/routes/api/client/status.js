@@ -112,6 +112,9 @@ router.get('/peer-info', (req, res) => {
       return res.status(404).json({ ok: false, error: 'Peer not found' });
     }
 
+    // the VPN service only has to know whether the device is on
+    if (req.tokenService) return res.json({ ok: true, enabled: !require('../../../services/deviceAccess').resting({ peer_id: peer.id }) });
+
     res.json({
       ok: true,
       peer: {

@@ -224,6 +224,20 @@ describe('the backup line jumps in while it is on trial', () => {
     assert.equal(trials.running(), null);
   });
 
+  it('a real backup, and the gateway stays: it has what it had before the trial, the trial is over', async () => {
+    const backup = require('../src/services/backup');
+    require('../src/services/peers').rewriteWgConfig = async () => {};
+    require('../src/services/routes').syncToCaddy = async () => {};
+    await off();
+    const file = JSON.parse(JSON.stringify(await backup.createBackup()));
+    await backup.restoreBackup(file);
+    const same = w.db.prepare('SELECT id FROM peers WHERE name = ?').get(`pi-${g}`).id;
+    assert.deepEqual([same, dns.get(gw).enabled, line().router, state()[0], trials.running()], [gw, true, '192.168.9.1', 'replaced', null]);
+    wait(trials.TRIAL_MS + 1);
+    await trials._look();
+    assert.equal(dns.get(gw).enabled, true);
+  });
+
   it('a backup that is put in does not cut it off, and the DNS filter goes back all the same', async () => {
     await uplink({ router: '192.168.9.2' });
     jump();

@@ -464,17 +464,24 @@ einem Gerät aus der Liste.
 
 ### Was ist im Backup?
 
-GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ →
+GateControl kennt fünf Sicherungen. Du findest alle unter „Einstellungen“ →
 „Backups“:
 
 | Datei | Wann sie entsteht | Was drin ist |
 |---|---|---|
-| `gatecontrol-v…-v…-….db` („Sicherungen vor Datenbank-Updates“) | vor jedem Update, das die Datenbank ändert | eine Kopie der Datenbank von GateControl, so wie sie vor dem Update war. Plugin-Daten sind nicht drin. Nur für den Notfall, Zurückspielen geht nur von Hand. |
+| `gatecontrol-v…-v…-….db` („Kopien vor Updates und vor dem Einspielen“) | vor jedem Update, das die Datenbank ändert | eine Kopie der Datenbank von GateControl, so wie sie vor dem Update war. Plugin-Daten sind nicht drin. Nur für den Notfall, Zurückspielen geht nur von Hand. |
+| `gatecontrol-restore-v…-….db` (an derselben Stelle) | jedes Mal, bevor eine Sicherung eingespielt wird | eine Kopie der Datenbank von GateControl, so wie sie vorher war. Plugin-Daten und Zugänge für Claude Code sind nicht drin. Klappt die Kopie nicht, spielt GateControl nichts ein. |
 | `gatecontrol-….json` („Lokale Backup-Dateien“) | automatisch nach Zeitplan oder mit „Backup jetzt erstellen“ | alles, was du zum Wiederherstellen brauchst: Geräte, Weiterleitungen, Benutzer, Einstellungen und die Plugins mit ihren Datenbanken und Dateien (bis 512 MB). Passwörter und Schlüssel bleiben verschlüsselt. |
+| `gatecontrol-before-restore-….json` („Lokale Backup-Dateien“) | jedes Mal, bevor eine Sicherung eingespielt wird | dasselbe wie `gatecontrol-….json`. Damit kommst du über die Seite auf den Stand davor zurück. Was in keinem Backup steht, holt nur die Kopie der Datenbank zurück, von Hand: Heimnetz-Einstellungen, Passkeys und verbundene Konten von Gateways und Personen, die in der eingespielten Sicherung fehlten. Die letzten zwei bleiben erhalten, geplante Backups werden dafür nie gelöscht. Klappt dieses Backup nicht, fragt die Seite, ob du nur mit der Kopie der Datenbank weitermachen willst. |
 | `gatecontrol-….gcbk` („Außer Haus“) | nach jedem automatischen Backup, auf deiner NAS oder in der Cloud | dieselbe `.json`, gepackt und mit deiner Passphrase verschlüsselt – deshalb deutlich kleiner. Auf Wunsch mit dem Schlüssel von GateControl, damit ein neuer Server sie lesen kann. |
 
 **Nicht drin** sind:
 
+- die **Einstellungen im Heimnetz**: Werbefilter mit Profilen und Zeiten, Geräte mit Namen und
+  Personen, Adressvergabe, Haus-Failover, Notleitung, WLAN-Wächter, Kameras und Drucker.
+  Spielst du die Sicherung auf demselben Server ein, behält jedes Gateway, was heute
+  eingestellt ist. Auf einem neuen Server richtest du das neu ein. Die Seite nennt vor dem
+  Einspielen, welche Gateways es betrifft;
 - die Dateien von Drive und Plugins auf einem **Speicherziel** (NAS, Cloud) –
   sie bleiben dort liegen, das Backup kennt nur ihre Liste;
 - kurzlebige Daten wie Anmeldungen, Protokolle, Login-Versuche und
@@ -490,8 +497,16 @@ GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ �
   Passwort.
 
 **Vor dem Einspielen:** Danach gilt alles so, wie es in der Datei steht. Geräte, die
-du seitdem gesperrt oder gelöscht hast, kommen damit wieder ins VPN. Sperre sie nach
-dem Einspielen noch einmal.
+du seitdem gelöscht hast, kommen damit wieder ins VPN. Lösche sie nach dem Einspielen
+noch einmal. Gesperrte Geräte und Konten bleiben gesperrt, wenn GateControl sie in der
+Sicherung wiedererkennt. Alle anderen nennt die Vorschau. Sie nennt auch, wer wieder
+Administrator wird und was wieder aus dem Internet erreichbar ist. Geräte behalten ihren
+Zugang von heute. Sagt die Seite, dass ein Gateway ohne Einstellungen fürs Heimnetz zurückkommt oder wegfällt, und vergibt es die Adressen,
+schalte zuerst die Adressvergabe (DHCP) im Heimrouter ein.
+
+Auf demselben Server bleiben Zeitregeln, Profile, Passkeys und verbundene Konten (etwa
+Google), wie sie heute sind. Spielst du die Sicherung ein, weil jemand Fremdes Zugang hatte,
+sieh danach die Passkeys und verbundenen Konten deiner Benutzer durch.
 
 **Prüfen:** Unter „Lokale Backup-Dateien“ steht beim neuesten Backup kein ⚠;
 beim Ziel außer Haus meldet „Wiederherstellung testen“ keine Warnung.

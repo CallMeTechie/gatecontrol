@@ -161,7 +161,7 @@ Leases in `dhcp_leases` (eine Zeile je Gateway).
 
 | Zeile | Typen | Priorität |
 |---|---|---|
-| `dhcp_alarm` | `dhcp_foreign`, `dhcp_down` (Kea abgestürzt, Gateway nicht erreichbar), `dhcp_ok` (Entwarnung) | kritisch |
+| `dhcp_alarm` | `dhcp_foreign`, `dhcp_twice` (zwei Gateways eines Heimnetzes vergeben Adressen), `dhcp_down` (Kea abgestürzt, Gateway nicht erreichbar), `dhcp_ok` (Entwarnung) | kritisch |
 | `dhcp_warn` | `dhcp_no_static`, `dhcp_invalid` | hoch |
 | `dhcp_state` | `dhcp_started`, `dhcp_stopped` | Info |
 
@@ -247,6 +247,42 @@ schaltet aus) → `homeDhcp.finalize` → `buildHa`:
 | Adresse des Partners nicht im Bereich, nicht reserviert | `409 ha_self_in_range`, `ha_self_reserved` |
 | Partner hat keine eigene DHCP-Rolle | `409 role_taken` |
 | Partner ändern oder streichen, während der primary nicht erreichbar ist: Der Partner vergibt dann die Adressen und hörte sofort auf | `409 ha_first_offline` |
+
+### Zwei Gateways vergeben Adressen
+
+Beim Einschalten wird noch einmal geprüft, ob ein anderes Gateway des Heimnetzes die
+Adressvergabe hat (`409 role_taken`). Waren beide schon an, bevor sie in ein Heimnetz kamen,
+sagen es beide Gateways im Reiter „Notleitung & DHCP“ (`twice()`), und es gibt eine
+Mitteilung (`dhcp_twice`). Von selbst schaltet GateControl nichts aus. Partner des
+Ausfallschutzes sind nicht gemeint.
+
+Entwarnung gibt es erst, wenn alle bis auf eines selbst gemeldet haben, dass Kea dort steht
+(`stoppedSince()`: nur die Auskunft des Dienstes zählt, nicht der Auftrag an das Gateway), oder das verbliebene danach nachgesehen hat und niemanden mehr findet. Ausschalten
+allein reicht nicht: Ein Gateway, das nicht erreichbar, deaktiviert oder gelöscht ist, macht
+weiter. Kommt ein drittes dazu, bleibt es bei einer Mitteilung (`details.twice`).
+
+### Der Partner wird erstes Gateway
+
+`POST /api/v1/gateways/:id/dhcp/ha/take-over { leave? }` → `homeDhcp.takeOver`: Bereich, feste
+Adressen und Leases bleiben, der standby wird primary.
+
+* **Erstes Gateway offline:** Der Reiter „Notleitung & DHCP“ bietet es an. Offline allein reicht
+  nicht, denn vielleicht erreicht nur der Server es nicht. Der Partner muss selbst melden, dass er
+  die Adressen vergibt (`partner-down`, `serving`), sonst `409 ha_partner_waits`. Kommt das alte
+  zurück, ist es standby.
+* **Vor dem Löschen** (`leave: true`): Der Löschen-Dialog fragt, wer es danach macht. Das alte
+  Gateway scheidet aus, ein backup wird standby. Ist es online, müssen beide abgeglichen sein
+  (`hot-standby`), und gelöscht wird erst, wenn es gemeldet hat, dass es aufgehört hat
+  (`dhcpRuns` in `GET /peers/:id/delete-impact`). Sonst vergäbe es nach dem Löschen weiter Adressen.
+  Außerdem muss der Partner selbst melden, dass er vergibt (`dhcpBy`). Klappt eines davon in zwei
+  Minuten nicht, wird nicht gelöscht; der Partner bleibt erstes Gateway.
+* **Nie zwei gleichzeitig** (`hold`, `heldPayload()`): Das alte Gateway kann jederzeit mit seinen
+  alten Einstellungen zurückkommen oder noch laufen. Bis es gemeldet hat, dass es aufgehört hat
+  (Ereignis `stopped` oder die Auskunft seines Dienstes, dass Kea steht, `stoppedSince()`), bekommt der neue primary seine bisherige
+  Rolle weiter: standby des alten, mit Lease-Abgleich. Er vergibt also nur, solange das alte
+  schweigt. Das alte bekommt `off` oder `pending`. Danach (`release()`, auch nach dem Löschen)
+  gelten die neuen Rollen. Meldet es sich nie, bleibt es dabei; Änderungen am Bereich kommen
+  trotzdem an.
 
 ### Abgehängtes Gateway
 

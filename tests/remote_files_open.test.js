@@ -167,6 +167,14 @@ describe('the file channel', { skip: real.skip }, () => {
     await assert.rejects(open.openRoot(await d.connect(), { password: PW, timeoutMs: 400 }), (e) => e.code === 'timeout' && e.sent === true);
   });
 
+  it('a device that says why it opens no channel is told from one where nothing starts in it', async () => {
+    for (const [refuse, want] of [['session', 'exec_refused'], ['exec', 'exec_failed']]) {
+      const d = await device({ refuse });
+      await assert.rejects(open.openRoot(await d.connect(), { password: PW }), (e) => e.code === want && !e.sent, refuse);
+      await assert.rejects(open._direct(await d.connect(), {}, () => 'true', () => {}), code(want), refuse);
+    }
+  });
+
   it('a channel that never comes, or too late', async () => {
     let cb;
     let closed = 0;

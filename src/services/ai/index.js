@@ -993,16 +993,15 @@ function view() {
 
 /** Providers (keys stay encrypted, as stored) and the plugin policy. */
 function exportBackup() {
-  try {
-    return {
-      providers: db().prepare('SELECT * FROM ai_providers ORDER BY id').all(),
-      policy: db().prepare('SELECT * FROM ai_plugin_policy ORDER BY plugin_id').all(),
-    };
-  } catch { return null; }
+  return {
+    providers: db().prepare('SELECT * FROM ai_providers ORDER BY id').all(),
+    policy: db().prepare('SELECT * FROM ai_plugin_policy ORDER BY plugin_id').all(),
+  };
 }
 
 /** Restore inside the restore transaction. A key of another server key reads "enter the key again". */
-function restoreBackup(d) {
+/** skip(reason, name): a row that is not taken over */
+function restoreBackup(d, skip = () => {}) {
   if (!isObj(d)) return 0;
   const q = db();
   q.prepare('DELETE FROM ai_providers').run();
@@ -1011,7 +1010,7 @@ function restoreBackup(d) {
   const insP = q.prepare(`INSERT INTO ai_providers (id, enabled, key_encrypted, key_hint, model_text, model_audio, capabilities, model_info, checked_at, check_error)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   for (const p of Array.isArray(d.providers) ? d.providers : []) {
-    if (!p || !(providers.IDS.includes(p.id) || p.id === local.ID)) continue;
+    if (!p || !(providers.IDS.includes(p.id) || p.id === local.ID)) { skip('not known', p && p.id); continue; }
     const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : null);
     insP.run(p.id, p.enabled ? 1 : 0, str(p.key_encrypted, 2000), str(p.key_hint, 8), str(p.model_text, 200), str(p.model_audio, 200),
       str(p.capabilities, 200), str(p.model_info, 1000), Number.isSafeInteger(p.checked_at) ? p.checked_at : null, str(p.check_error, 300));
@@ -1019,7 +1018,7 @@ function restoreBackup(d) {
   }
   const insQ = q.prepare('INSERT INTO ai_plugin_policy (plugin_id, allowed, provider) VALUES (?, ?, ?)');
   for (const p of Array.isArray(d.policy) ? d.policy : []) {
-    if (!p || typeof p.plugin_id !== 'string' || p.plugin_id.length > 64) continue;
+    if (!p || typeof p.plugin_id !== 'string' || p.plugin_id.length > 64) { skip('not valid', p && p.plugin_id); continue; }
     insQ.run(p.plugin_id, p.allowed ? 1 : 0, providers.IDS.includes(p.provider) || p.provider === local.ID ? p.provider : null);
     n++;
   }

@@ -19,7 +19,8 @@ function clientLabel(platform) {
 // Returns the validated peerId (Number) or null (and has written an
 // error response into res) if ownership is missing/mismatched.
 function requirePeerOwnership(req, res) {
-  const peerId = req.query.peerId || req.headers['x-peer-id'] || req.body?.peerId;
+  const named = req.query.peerId || req.headers['x-peer-id'] || req.body?.peerId;
+  const peerId = named || (req.tokenService ? req.tokenPeerId : null); // the key of the VPN service says which device
   if (!peerId) {
     res.status(400).json({ ok: false, error: 'Peer ID is required' });
     return null;
@@ -57,6 +58,7 @@ function isBindingActive(req) {
 // Verify machine fingerprint for bound tokens.
 // Returns true if OK to proceed, false if response was sent (error).
 function verifyMachineBinding(req, res) {
+  if (req.tokenService) return true; // compared already (middleware/auth.js); it never binds
   if (!isBindingActive(req)) return true;
 
   const fingerprint = req.headers['x-machine-fingerprint'];

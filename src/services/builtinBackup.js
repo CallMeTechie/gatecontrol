@@ -74,7 +74,7 @@ function validate(part) {
  * the restore transaction, after users and routes (references by name).
  * @returns {number} rows restored
  */
-function restoreAll(db, part, { userIdByName }) {
+function restoreAll(db, part, { userIdByName, skip = () => {} }) {
   if (!part || typeof part !== 'object') return 0;
   const routeByDomain = db.prepare("SELECT id FROM routes WHERE domain = ? ORDER BY (route_type = 'http') DESC, id LIMIT 1");
   let n = 0;
@@ -87,7 +87,7 @@ function restoreAll(db, part, { userIdByName }) {
       const row = { ...src };
       if (t.user) {
         const uid = row.user_name ? userIdByName.get(row.user_name) : null;
-        if (!uid) continue; // the owner is not on this server
+        if (!uid) { skip('its person is not there', row.user_name); continue; }
         row[t.user] = uid;
       }
       if (t.route) {
@@ -100,7 +100,7 @@ function restoreAll(db, part, { userIdByName }) {
         db.prepare(`INSERT INTO ${t.name} (${use.join(', ')}) VALUES (${use.map(() => '?').join(', ')})`).run(...use.map((c) => row[c]));
         n++;
       } catch (e) {
-        logger.warn({ err: e.message, table: t.name }, 'built-in integration row restore skipped');
+        skip(e, row.name || t.name);
       }
     }
   }

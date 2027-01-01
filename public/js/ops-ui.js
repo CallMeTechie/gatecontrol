@@ -265,6 +265,7 @@
   const INC_PARTS = {
     code: ['backup_inc.part_code', 'program files'], database: ['backup_inc.part_database', 'database'],
     files: ['backup_inc.part_files', 'files'], media: ['backup_inc.part_media', 'media'], media_areas: ['backup_inc.part_media_areas', 'media areas'],
+    data: ['backup_inc.part_data', 'data'],
   };
   const INC_REASONS = {
     too_large: ['backup_inc.reason_too_large', 'too large for the backup'],
@@ -292,8 +293,9 @@
   function incompleteHelp(list, t) {
     const tt = t || tr;
     const reasons = {};
-    (Array.isArray(list) ? list : []).forEach((p) => (p && Array.isArray(p.parts) ? p.parts : []).forEach((x) => { reasons[x && x.reason === 'too_large' ? 'too_large' : 'other'] = true; }));
+    (Array.isArray(list) ? list : []).forEach((p) => (p && Array.isArray(p.parts) ? p.parts : []).forEach((x) => { reasons[x && x.reason === 'too_large' ? 'too_large' : str(p.id).startsWith('gc:') ? 'own' : 'other'] = true; }));
     const out = [];
+    if (reasons.own) out.push(tt('backup_inc.help_own', 'A part of GateControl itself could not be read during the backup, so it is missing. What to do: click “Back up now” again. If it happens again, the disk or the database may be damaged: look at the log of the server.'));
     if (reasons.too_large) out.push(tt('backup_inc.help_too_large', 'This part no longer fits into the backup (at most 512 MB of plugin data per backup), so it is missing. If you restored this backup, that data would be gone. What to do: delete what you no longer need in the plugin, then click “Back up now”. Until then, download the last complete backup (without ⚠) so it is not deleted automatically.'));
     if (reasons.other) out.push(tt('backup_inc.help_read_error', 'This part could not be read during the backup, so it is missing. What to do: click “Back up now” again. If it happens again, look at the plugin’s log.'));
     return out;

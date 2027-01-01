@@ -134,6 +134,15 @@ describe('copying and moving', { skip: real.skip }, () => {
     assert.equal((await act({ op: 'paste', dir: id(home), ids: [id('a')], to: id(p('o')) }, 403)).error, 'read_only');
   });
 
+  it('the group of an own file stays in the copy when the account may set it, and then its rights do as well', { skip: process.getuid() !== 0 && 'needs a group to give' }, async () => {
+    make({ a: '1', o: {} });
+    fs.chownSync(p('a'), 0, 1235); fs.chmodSync(p('a'), 0o640);
+    await act({ op: 'start' });
+    const r = await paste(['a'], 'o');
+    const st = fs.statSync(p('o', 'a'));
+    assert.deepEqual([st.gid, st.mode & 0o7777, r.group], [1235, 0o640, undefined]);
+  });
+
   it('moving within a file system is a rename: links and owner as they are; something of the system asks for its name', async () => {
     make({ von: { x: 'x' }, '.ssh': { k: 'k' }, nach: { von: { alt: 'alt' } } });
     fs.symlinkSync('von/x', p('l'));
