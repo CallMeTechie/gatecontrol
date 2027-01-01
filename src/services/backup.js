@@ -557,11 +557,11 @@ function exportSecurity() {
 }
 
 /** Restore what exportSecurity() wrote (after the routes: confirmations map by domain). */
-function restoreSecurity(sec) {
+function restoreSecurity(sec, parts) {
   if (!sec || typeof sec !== 'object') return;
-  try { require('./ipBlock').restoreBackup(sec.ip_blocks_manual); } catch (err) { logger.warn({ err: err.message }, 'backup restore: ip blocks skipped'); }
-  try { require('./routeGuard').restoreBackup(sec.route_guard_acks); } catch (err) { logger.warn({ err: err.message }, 'backup restore: route confirmations skipped'); }
-  try { require('./scan').restoreBackup(sec.scan_exceptions); } catch (err) { logger.warn({ err: err.message }, 'backup restore: scan exceptions skipped'); }
+  try { require('./ipBlock').rebuild(); } catch (err) { parts.lost('ip_blocks', err); }
+  try { require('./routeGuard').restoreBackup(sec.route_guard_acks, parts.skip('route_guard_acks')); } catch (err) { parts.lost('route_guard_acks', err); }
+  try { require('./scan').restoreBackup(sec.scan_exceptions, parts.skip('scan_exceptions')); } catch (err) { parts.lost('scan_exceptions', err); }
 }
 
 function exportGroups(db) {
@@ -595,15 +595,17 @@ function exportGroups(db) {
  * were, parents before children; members / invitation creators by username.
  * Returns the set of restored group ids.
  */
-function restoreGroups(db, { groups, members, invites }, userIdByName) {
+function restoreGroups(db, { groups, members, invites }, userIdByName, parts) {
   // Leaves first (parent_id is ON DELETE RESTRICT); members, invitations and
   // route_group_acl go with their group (FK cascade).
-  try {
+  parts.empty('groups', () => {
     const delLeaves = db.prepare('DELETE FROM groups WHERE id NOT IN (SELECT parent_id FROM groups WHERE parent_id IS NOT NULL)');
     for (let i = 0; i < 10 && delLeaves.run().changes > 0; i++) { /* next level */ }
-  } catch (err) { logger.warn({ err: err.message }, 'backup restore: clearing groups failed'); return new Set(); }
+  });
   const restored = new Set();
-  const pending = (groups || []).filter(g => g && Number.isSafeInteger(g.group_ref) && g.group_ref > 0 && g.name && g.kind);
+  const whole = (g) => g && Number.isSafeInteger(g.group_ref) && g.group_ref > 0 && g.name && g.kind;
+  for (const g of groups || []) if (!whole(g)) parts.lost('groups', 'not valid', g && g.name);
+  const pending = (groups || []).filter(whole);
   let progress = true;
   while (pending.length && progress) {
     progress = false;
@@ -619,26 +621,28 @@ function restoreGroups(db, { groups, members, invites }, userIdByName) {
         db.prepare(`INSERT INTO groups (id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`)
           .run(g.group_ref, ...cols.map(c => (row[c] === undefined ? null : row[c])));
         restored.add(g.group_ref);
-      } catch (e) { logger.warn({ err: e.message, group: g.name }, 'group restore skipped'); }
+      } catch (e) { parts.must('groups', e, g.name); }
     }
   }
+  // a parent of a parent of …: in a circle
+  if (pending.length) parts.must('groups', new Error('its parent is not there'), pending[0].name);
   const insMember = db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, role, source, added_by, added_at) VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime(\'now\')))');
   for (const m of members || []) {
     const uid = m && userIdByName.get(m.user_name);
-    if (!uid || !restored.has(m.group_ref)) continue;
+    if (!uid || !restored.has(m.group_ref)) { parts.lost('group_members', 'the person or the group is not there', m && m.user_name); continue; }
     try {
       insMember.run(m.group_ref, uid, m.role || 'member', m.source || 'local',
         m.added_by_name ? (userIdByName.get(m.added_by_name) || null) : null, m.added_at || null);
-    } catch (e) { logger.warn({ err: e.message }, 'group member restore skipped'); }
+    } catch (e) { parts.must('group_members', e, m.user_name); }
   }
   const insInvite = db.prepare(`INSERT OR IGNORE INTO group_invites (token_hash, group_id, role, created_by, created_at, expires_at, max_uses, uses)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   for (const i of invites || []) {
-    if (!i || typeof i.token_hash !== 'string' || !/^[0-9a-f]{64}$/.test(i.token_hash) || !restored.has(i.group_ref)) continue;
+    if (!i || typeof i.token_hash !== 'string' || !/^[0-9a-f]{64}$/.test(i.token_hash) || !restored.has(i.group_ref)) { parts.lost('group_invites', 'not valid'); continue; }
     try {
       insInvite.run(i.token_hash, i.group_ref, i.role || 'member', i.created_by_name ? (userIdByName.get(i.created_by_name) || null) : null,
         i.created_at || new Date().toISOString(), i.expires_at || new Date().toISOString(), i.max_uses == null ? null : i.max_uses, i.uses || 0);
-    } catch (e) { logger.warn({ err: e.message }, 'group invite restore skipped'); }
+    } catch (e) { parts.lost('group_invites', e); }
   }
   return restored;
 }
@@ -711,14 +715,14 @@ function exportStorageTargets(db, peerNameById) {
  * unreachable until edited). A secret from another GC_ENCRYPTION_KEY is kept
  * as it is: the target shows "Passwort neu eingeben". Returns the count.
  */
-function restoreStorageTargets(db, rows, { peerIdMap, routeIdByDomain }) {
+function restoreStorageTargets(db, rows, { peerIdMap, routeIdByDomain, parts }) {
   if (!columnsOf(db, 'storage_targets').length) return 0;
-  try { db.prepare('DELETE FROM storage_targets').run(); } catch (err) { logger.warn({ err: err.message }, 'backup restore: clearing storage targets failed'); return 0; }
+  parts.empty('storage_targets', () => db.prepare('DELETE FROM storage_targets').run());
   const ins = db.prepare(`INSERT INTO storage_targets (id, kind, label, config_json, secret_enc, created_at, updated_at, retired_at)
     VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')), ?)`);
   let n = 0;
   for (const t of rows || []) {
-    if (!t || !Number.isSafeInteger(t.target_ref) || t.target_ref < 1 || !['local', 'smb', 'webdav', 's3', 'gdrive', 'onedrive'].includes(t.kind) || typeof t.label !== 'string') continue;
+    if (!t || !Number.isSafeInteger(t.target_ref) || t.target_ref < 1 || !['local', 'smb', 'webdav', 's3', 'gdrive', 'onedrive'].includes(t.kind) || typeof t.label !== 'string') { parts.lost('storage_targets', 'not valid', t && t.label); continue; }
     const config = t.config && typeof t.config === 'object' ? { ...t.config } : {};
     if (config.via && config.via.kind === 'peer') config.via = { kind: 'peer', peerId: (config.via.peer_name && peerIdMap.get(config.via.peer_name)) || 0, port: config.via.port || 445 };
     else if (config.via && config.via.kind === 'route') config.via = { kind: 'route', routeId: (config.via.route_domain && routeIdByDomain.get(config.via.route_domain)) || 0 };
@@ -726,7 +730,7 @@ function restoreStorageTargets(db, rows, { peerIdMap, routeIdByDomain }) {
       ins.run(t.target_ref, t.kind, t.label.slice(0, 60), JSON.stringify(config), typeof t.secret_enc === 'string' ? t.secret_enc : null,
         t.created_at || null, t.updated_at || null, typeof t.retired_at === 'string' ? t.retired_at : null);
       n++;
-    } catch (err) { logger.warn({ err: err.message }, 'storage target restore skipped'); }
+    } catch (err) { parts.must('storage_targets', err, t.label); }
   }
   return n;
 }
@@ -740,11 +744,11 @@ function restoreStorageTargets(db, rows, { peerIdMap, routeIdByDomain }) {
  * conflicts find their account by the restored id (user_ref), else by
  * username. Returns { count, secretReentry: [name] }.
  */
-function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, userIdByName, peerIdMap, oldPeers = false }) {
+function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, userIdByName, peerIdMap, oldPeers = false, parts }) {
   const result = { count: 0, secretReentry: [] };
   const dCols = columnsOf(db, 'directories');
   if (!dCols.length) return result;
-  try {
+  parts.empty('directories', () => {
     // The delta position of the sync is not saved: after a restore the first
     // run of every directory reads everything (sync.js "Delta").
     if (columnsOf(db, 'directory_sync_state').length) db.prepare('DELETE FROM directory_sync_state').run();
@@ -752,7 +756,7 @@ function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, 
     db.prepare('DELETE FROM directory_conflicts').run();
     db.prepare('DELETE FROM directory_links').run();
     db.prepare('DELETE FROM directories').run();
-  } catch (err) { logger.warn({ err: err.message }, 'backup restore: clearing directories failed'); return result; }
+  });
   const userExists = db.prepare('SELECT 1 FROM users WHERE id = ?');
   const userOf = (ref, name) => {
     const byRef = Number.isSafeInteger(ref) && userIdMap.has(ref) ? userIdMap.get(ref) : null;
@@ -764,7 +768,7 @@ function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, 
   const cols = dCols.filter(c => c !== 'id');
   const ins = db.prepare(`INSERT INTO directories (id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`);
   for (const d of directories || []) {
-    if (!d || !Number.isSafeInteger(d.directory_ref) || d.directory_ref < 1 || !d.kind || !d.name) continue;
+    if (!d || !Number.isSafeInteger(d.directory_ref) || d.directory_ref < 1 || !d.kind || !d.name) { parts.lost('directories', 'not valid', d && d.name); continue; }
     const row = older(db, 'directories', d);
     if (row.secret_enc) {
       try { decrypt(String(row.secret_enc)); } catch {
@@ -779,34 +783,34 @@ function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, 
       ins.run(d.directory_ref, ...cols.map(c => (row[c] === undefined ? null : row[c])));
       restored.add(d.directory_ref);
       result.count++;
-    } catch (e) { logger.warn({ err: e.message, directory: d.name }, 'directory restore skipped'); }
+    } catch (e) { parts.must('directories', e, d.name); }
   }
   const lCols = columnsOf(db, 'directory_links').filter(c => !['user_id', 'directory_id', 'disabled_peer_ids'].includes(c));
   const insLink = db.prepare(`INSERT OR IGNORE INTO directory_links (user_id, directory_id, disabled_peer_ids, ${lCols.join(', ')})
     VALUES (?, ?, ?, ${lCols.map(() => '?').join(', ')})`);
   for (const l of olderRows(db, 'directory_links', links)) {
-    if (!l || !restored.has(l.directory_ref) || !l.external_id) continue;
+    if (!l || !restored.has(l.directory_ref) || !l.external_id) { parts.lost('directory_links', 'not valid', l && l.user_name); continue; }
     const uid = userOf(l.user_ref, l.user_name);
-    if (!uid) continue;
+    if (!uid) { parts.lost('directory_links', 'the person is not there', l.user_name); continue; }
     const peers = Array.isArray(l.disabled_peer_names) ? l.disabled_peer_names.map(n => peerIdMap.get(n)).filter(Boolean) : [];
     // a file from before peers.off_reason: what the sync had switched off comes back with the account, as it did
     if (oldPeers) for (const id of peers) db.prepare("UPDATE peers SET off_reason = 'directory' WHERE id = ? AND enabled = 0 AND off_reason IS NULL").run(id);
     try {
       insLink.run(uid, l.directory_ref, peers.length ? JSON.stringify(peers.map(Number)) : null, ...lCols.map(c => (l[c] === undefined ? null : l[c])));
-    } catch (e) { logger.warn({ err: e.message }, 'directory link restore skipped'); }
+    } catch (e) { parts.must('directory_links', e, l.user_name); }
   }
   const cCols = columnsOf(db, 'directory_conflicts').filter(c => !['id', 'directory_id', 'user_id', 'resolved_by'].includes(c));
   const insConflict = db.prepare(`INSERT OR IGNORE INTO directory_conflicts (directory_id, user_id, resolved_by, ${cCols.join(', ')})
     VALUES (?, ?, ?, ${cCols.map(() => '?').join(', ')})`);
   for (const c of olderRows(db, 'directory_conflicts', conflicts)) {
-    if (!c || !restored.has(c.directory_ref) || !c.external_id) continue;
+    if (!c || !restored.has(c.directory_ref) || !c.external_id) { parts.lost('directory_conflicts', 'not valid'); continue; }
     const uid = c.user_ref == null && !c.user_name ? null : userOf(c.user_ref, c.user_name);
     // an open conflict about an account that is not there is moot
     if (!uid && c.status === 'open') continue;
     try {
       insConflict.run(c.directory_ref, uid, c.resolved_by_name ? (userIdByName.get(c.resolved_by_name) || null) : null,
         ...cCols.map(k => (c[k] === undefined ? null : c[k])));
-    } catch (e) { logger.warn({ err: e.message }, 'directory conflict restore skipped'); }
+    } catch (e) { parts.lost('directory_conflicts', e); }
   }
   return result;
 }
@@ -870,8 +874,15 @@ function validateBackup(backup) {
 
   if (errors.length > 0) return errors;
 
+  for (const [what, rows] of [['Peer', peers], ['Route', routes], ['Setting', settings], ['Webhook', webhooks],
+    ...['peer_groups', 'users', 'groups', 'api_tokens', 'tags', 'gateway_meta', 'route_auth', 'rdp_routes', 'service_bundles'].map((k) => [k, Array.isArray(backup.data[k]) ? backup.data[k] : []])]) rows.forEach((r, i) => { if (!r || typeof r !== 'object') errors.push(`${what} #${i + 1}: cannot be read`); });
+  if (errors.length > 0) return errors;
+  const keys = new Set();
+
   for (let i = 0; i < peers.length; i++) {
     const p = peers[i];
+    if (p.public_key && keys.has(p.public_key)) errors.push(`Peer #${i + 1}: public_key is there twice`);
+    keys.add(p.public_key);
     if (!p.name) errors.push(`Peer #${i + 1}: missing name`);
     else {
       const nameErr = validatePeerName(p.name);
@@ -1057,10 +1068,30 @@ function dynamicInsert(db, table, excludeCols, given) {
 /**
  * Restore from backup data — replaces all existing data
  */
+// one after the other: the second would copy and delete what the first is still writing
+let running = false;
 async function restoreBackup(backup) {
+  if (running) throw Object.assign(new Error('a backup is being restored already'), { code: 'running', applied: false });
+  running = true;
+  const state = { applied: false, copy: null };
+  const copies = require('../db/preMigrationBackup');
+  const dbPath = getDb().name;
+  try { return await putIn(backup, state); } catch (err) {
+    // whether anything has been changed: the transaction takes everything back until it is through
+    err.applied = state.applied;
+    // nothing has been changed: its copy is for nothing
+    if (!state.applied && state.copy) { try { copies.removeSnapshot(dbPath, state.copy); } catch (e) { logger.warn({ err: e.message }, 'backup restore: the copy of a restore that failed stays'); } }
+    throw err;
+  } finally {
+    running = false;
+    if (state.applied) { try { copies.pruneRestores(dbPath, { logger }); } catch (e) { logger.warn({ err: e.message }, 'backup restore: older copies not removed'); } }
+  }
+}
+async function putIn(backup, state) {
+  const parts = require('./backupParts').collector();
   const errors = validateBackup(backup);
   if (errors.length > 0) {
-    throw new Error('Backup validation failed:\n  - ' + errors.join('\n  - '));
+    throw Object.assign(new Error('Backup validation failed:\n  - ' + errors.join('\n  - ')), { code: errors.some((e) => e.includes('GC_ENCRYPTION_KEY')) ? 'other_key' : 'invalid', errors });
   }
   require('./netTrial').mayRestore();
 
@@ -1103,32 +1134,37 @@ async function restoreBackup(backup) {
     const p = peers[i];
     if (p.private_key_encrypted) {
       try { decrypt(p.private_key_encrypted); } catch {
-        throw new Error(`Peer "${p.name}": cannot decrypt private key — the backup was created with a different GC_ENCRYPTION_KEY`);
+        throw Object.assign(new Error(`Peer "${p.name}": cannot decrypt private key — the backup was created with a different GC_ENCRYPTION_KEY`), { code: 'other_key' });
       }
     }
     if (p.preshared_key_encrypted) {
       try { decrypt(p.preshared_key_encrypted); } catch {
-        throw new Error(`Peer "${p.name}": cannot decrypt preshared key — the backup was created with a different GC_ENCRYPTION_KEY`);
+        throw Object.assign(new Error(`Peer "${p.name}": cannot decrypt preshared key — the backup was created with a different GC_ENCRYPTION_KEY`), { code: 'other_key' });
       }
     }
   }
   const encErrors = validateEncryptedFields(backup.data);
   if (encErrors.length > 0) {
-    throw new Error('Backup validation failed:\n  - ' + encErrors.join('\n  - '));
+    throw Object.assign(new Error('Backup validation failed:\n  - ' + encErrors.join('\n  - ')), { code: 'other_key' });
   }
 
   let builtinRows = 0;
   let directoryResult = { count: 0, secretReentry: [] };
   let storageTargetCount = 0;
+  // nobody could sign in to put it right
+  const refuse = (x) => { if (x.no_admin) throw Object.assign(new Error('Backup restore refused: no active administrator would be left'), { code: 'no_admin' }); };
+  refuse(require('./backupKeep').look(backup.data));
+  // the way back: a copy of the database as it is now. Without it nothing goes in.
+  const safety = await require('../db/preMigrationBackup').snapshotBeforeRestore(db, { logger });
+  state.copy = safety && safety.name;
   // the off-site targets stay; the peer / route of their "Verbindung" is found again by name / domain
   let offsiteVia = [];
-  try { offsiteVia = require('./offsite').viaSnapshot(db); } catch (err) { logger.warn({ err: err.message }, 'backup restore: off-site connections not noted'); }
+  try { offsiteVia = require('./offsite').viaSnapshot(db); } catch (err) { parts.lost('offsite', err); }
   const looked = require('./backupKeep').look(backup.data);
   const rulesLooked = rulesLook(backup.data);
   const targetsLooked = targetsLook(backup.data);
   let zones = null;
-  // nobody could sign in to put it right
-  if (looked.no_admin) throw Object.assign(new Error('Backup restore refused: no active administrator would be left'), { code: 'no_admin' });
+  refuse(looked);
   const restore = db.transaction(() => {
     // the times in which devices and entries may be reached go along to their new numbers (backupRules.js)
     const timeRules = require('./backupRules').keep(db);
@@ -1153,19 +1189,19 @@ async function restoreBackup(backup) {
     db.prepare('DELETE FROM route_auth_otp').run();
     db.prepare('DELETE FROM route_auth_sessions').run();
     db.prepare('DELETE FROM route_auth').run();
-    try { db.prepare('DELETE FROM rdp_sessions').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing rdp_sessions failed (table may be absent)'); }
-    try { db.prepare('DELETE FROM rdp_routes').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing rdp_routes failed (table may be absent)'); }
-    try { db.prepare('DELETE FROM service_bundles').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing service_bundles failed (table may be absent)'); }
+    parts.empty('rdp_sessions', () => db.prepare('DELETE FROM rdp_sessions').run());
+    parts.empty('rdp_routes', () => db.prepare('DELETE FROM rdp_routes').run());
+    parts.empty('service_bundles', () => db.prepare('DELETE FROM service_bundles').run());
     // … but those of devices that stay: they have what they have today
     kept.clearTokens();
-    try { db.prepare('DELETE FROM gateway_meta').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing gateway_meta failed (table may be absent)'); }
-    try { db.prepare('DELETE FROM gateway_locations').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing gateway_locations failed (table may be absent)'); }
+    parts.empty('gateway_meta', () => db.prepare('DELETE FROM gateway_meta').run());
+    parts.empty('gateway_locations', () => db.prepare('DELETE FROM gateway_locations').run());
     kept.clear('routes');
     kept.clear('peers');
     kept.clear('peer_groups');
     db.prepare('DELETE FROM settings').run();
     db.prepare('DELETE FROM webhooks').run();
-    try { db.prepare('DELETE FROM tags').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing tags failed (table may be absent)'); }
+    parts.empty('tags', () => db.prepare('DELETE FROM tags').run());
     // users: keep the admin if no users in backup so the operator
     // never locks themselves out. If the backup DOES include users,
     // replace the full set.
@@ -1214,8 +1250,7 @@ async function restoreBackup(backup) {
     if (Array.isArray(users) && users.length > 0) {
       for (const given of users) {
         const [u] = olderRows(db, 'users', [given && typeof given === 'object' ? { ...given, role: given.role || 'user' } : given]); // never an administrator by default
-        if (!u) continue;
-        if (!u.username || !u.password_hash) continue;
+        if (!u || !u.username || !u.password_hash) { parts.lost('users', 'no name or no password', u && u.username); continue; }
         const ref = Number.isSafeInteger(u.user_ref) && u.user_ref > 0 ? u.user_ref : null;
         let result;
         if (ref) {
@@ -1246,6 +1281,8 @@ async function restoreBackup(backup) {
         const id = peerIdMap.get(p.name);
         if (!id || (p.user_id == null && !p.last_user_id)) continue;
         const now = (n) => (n == null ? null : remapUsers.get(Number(n)) || null);
+        // one that stays is in `owners` already
+        if (p.user_id != null && !now(p.user_id) && !kept.sameId(id)) parts.lost('peer_owner', 'the person is not there', p.name);
         require('./deviceGrants').fromFile(id, now(p.user_id), p.last_user_id === undefined ? null : now(p.last_user_id) || 0);
       }
     }
@@ -1260,7 +1297,7 @@ async function restoreBackup(backup) {
     // (older backups: the groups stay; memberships of replaced accounts went
     // with them).
     if (Array.isArray(groupRows)) {
-      restoreGroups(db, { groups: groupRows, members: groupMembers, invites: groupInvites }, userIdByName);
+      restoreGroups(db, { groups: groupRows, members: groupMembers, invites: groupInvites }, userIdByName, parts);
     }
 
     // Directory connections, links and conflicts — replaced only when the
@@ -1268,7 +1305,7 @@ async function restoreBackup(backup) {
     if (Array.isArray(directoryRows)) {
       directoryResult = restoreDirectories(db,
         { directories: directoryRows, links: directoryLinks, conflicts: directoryConflicts },
-        { userIdMap, userIdByName, peerIdMap, oldPeers: !peers.some((p) => 'off_reason' in p) });
+        { userIdMap, userIdByName, peerIdMap, oldPeers: !peers.some((p) => 'off_reason' in p), parts });
     }
 
     // Restore profile pictures — only together with the users they belong
@@ -1281,11 +1318,11 @@ async function restoreBackup(backup) {
       for (const a of userAvatars) {
         try {
           const uid = a && userIdByName.get(a.user_name);
-          if (!uid || typeof a.data !== 'string' || typeof a.avatar_id !== 'string' || !/^[A-Za-z0-9_-]{22,64}$/.test(a.avatar_id)) continue;
+          if (!uid || typeof a.data !== 'string' || typeof a.avatar_id !== 'string' || !/^[A-Za-z0-9_-]{22,64}$/.test(a.avatar_id)) { parts.lost('user_avatars', 'not valid', a && a.user_name); continue; }
           const buf = Buffer.from(a.data, 'base64');
           const img = avatars.validateImage(buf);
           insertAvatar.run(uid, a.avatar_id, img.mime, buf, typeof a.updated_at === 'string' ? a.updated_at : null);
-        } catch (e) { logger.warn({ err: e.message }, 'user avatar restore skipped'); }
+        } catch (e) { parts.lost('user_avatars', e, a && a.user_name); }
       }
     }
 
@@ -1299,19 +1336,19 @@ async function restoreBackup(backup) {
         try {
           const uid = p && userIdByName.get(p.user_name);
           if (!uid || typeof p.number_enc !== 'string' || typeof p.number_hash !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(p.number_hash)
-            || !profile.KINDS.includes(p.kind) || !profile.PHONE_VISIBILITY.includes(p.visibility) || !profile.PHONE_STATES.includes(p.state)) continue;
+            || !profile.KINDS.includes(p.kind) || !profile.PHONE_VISIBILITY.includes(p.visibility) || !profile.PHONE_STATES.includes(p.state)) { parts.lost('user_phones', 'not valid', p && p.user_name); continue; }
           insPhone.run(uid, p.kind, p.number_enc, p.number_hash, p.visibility, p.use_for_recognition === 0 ? 0 : 1, p.state,
             typeof p.confirmed_at === 'string' ? p.confirmed_at : null, typeof p.created_at === 'string' ? p.created_at : null, typeof p.updated_at === 'string' ? p.updated_at : null);
-        } catch (e) { logger.warn({ err: e.message }, 'user phone restore skipped'); }
+        } catch (e) { parts.lost('user_phones', e, p && p.user_name); }
       }
       const insEmail = db.prepare(`INSERT OR IGNORE INTO user_emails (user_id, address, address_lc, state, confirmed_at, created_at)
         VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`);
       for (const e of olderRows(db, 'user_emails', userEmails)) {
         try {
           const uid = e && userIdByName.get(e.user_name);
-          if (!uid || typeof e.address !== 'string' || e.address.length > 255 || !['confirmed', 'unconfirmed'].includes(e.state)) continue;
+          if (!uid || typeof e.address !== 'string' || e.address.length > 255 || !['confirmed', 'unconfirmed'].includes(e.state)) { parts.lost('user_emails', 'not valid', e && e.user_name); continue; }
           insEmail.run(uid, e.address, e.address.toLowerCase(), e.state, typeof e.confirmed_at === 'string' ? e.confirmed_at : null, typeof e.created_at === 'string' ? e.created_at : null);
-        } catch (err) { logger.warn({ err: err.message }, 'user email restore skipped'); }
+        } catch (err) { parts.lost('user_emails', err, e && e.user_name); }
       }
       // "Meine Orte" with their ids (the references 'profile:<id>' of the plugins stay valid); a row that does not fit
       // the rules of services/places.js is skipped
@@ -1327,11 +1364,11 @@ async function restoreBackup(backup) {
             && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180 && !(p.lat === 0 && p.lon === 0)
             && Number.isInteger(p.radius_m) && p.radius_m >= places.RADIUS_MIN && p.radius_m <= places.RADIUS_MAX
             && places.ICONS.includes(p.icon) && places.VISIBILITY.includes(p.visibility) && places.SOURCES.includes(p.source);
-          if (!ok) continue;
+          if (!ok) { parts.lost('user_places', 'not valid', p && p.user_name); continue; }
           const r = insPlace.run(p.id, uid, p.name, p.name.toLowerCase(), p.icon, p.lat, p.lon, p.radius_m, str(p.address) ? p.address.slice(0, places.ADDRESS_MAX) : null,
             p.visibility, p.source, str(p.source_ref), str(p.created_at), str(p.updated_at), str(p.last_used_at));
           if (r.changes) restoredPlaces.add(p.id);
-        } catch (e) { logger.warn({ err: e.message }, 'user place restore skipped'); }
+        } catch (e) { parts.lost('user_places', e, p && p.user_name); }
       }
       const insUsage = db.prepare(`INSERT OR REPLACE INTO user_place_usage (place_id, plugin, kind, count, updated_at) VALUES (?, ?, ?, ?, COALESCE(?, datetime('now')))`);
       for (const x of olderRows(db, 'user_place_usage', userPlaceUsage)) {
@@ -1339,14 +1376,14 @@ async function restoreBackup(backup) {
           if (!x || !restoredPlaces.has(x.place_id) || typeof x.plugin !== 'string' || x.plugin.length > 64 || typeof x.kind !== 'string' || !/^[a-z][a-z0-9_.-]{0,39}$/.test(x.kind)
             || !Number.isSafeInteger(x.count) || x.count <= 0) continue;
           insUsage.run(x.place_id, x.plugin, x.kind, x.count, str(x.updated_at));
-        } catch (e) { logger.warn({ err: e.message }, 'user place usage restore skipped'); }
+        } catch (e) { parts.lost('user_places', e); }
       }
     }
 
     // Restore tags registry
     for (const t of tags) {
-      if (!t.name) continue;
-      try { dynamicInsert(db, 'tags', [], t); } catch (e) { logger.warn({ err: e.message, tag: t.name }, 'tag restore skipped'); }
+      if (!t || !t.name) { parts.lost('tags', 'no name'); continue; }
+      try { dynamicInsert(db, 'tags', [], t); } catch (e) { parts.lost('tags', e, t.name); }
     }
 
     // groups of gateways, then the domains, for both are named by what follows
@@ -1360,7 +1397,7 @@ async function restoreBackup(backup) {
         const result = dynamicInsert(db, 'service_bundles', ['bundle_ref'], row);
         if (sb.bundle_ref != null) bundleIdMap.set(sb.bundle_ref, result.lastInsertRowid);
       } catch (e) {
-        logger.warn({ err: e.message, name: sb.name }, 'service_bundle restore skipped');
+        parts.lost('service_bundles', e, sb.name);
       }
     }
 
@@ -1394,7 +1431,7 @@ async function restoreBackup(backup) {
         const groupExists = db.prepare('SELECT 1 FROM groups WHERE id = ?');
         let kept = 0;
         for (const gid of r.group_refs) {
-          if (Number.isSafeInteger(gid) && groupExists.get(gid)) { insGroupAcl.run(result.lastInsertRowid, gid); kept++; }
+          if (Number.isSafeInteger(gid) && groupExists.get(gid)) { insGroupAcl.run(result.lastInsertRowid, gid); kept++; } else parts.lost('route_group_acl', 'the group is not there', r.domain || r.description);
         }
         // Released for groups that are not there: closed, not open for all.
         if (!kept && !(row.user_ids && row.user_ids !== '[]' && row.user_ids !== 'null')) {
@@ -1407,31 +1444,32 @@ async function restoreBackup(backup) {
         for (const peerName of r.acl_peer_names) {
           const aclPeerId = peerIdMap.get(peerName);
           if (aclPeerId) insertAcl.run(result.lastInsertRowid, aclPeerId);
+          else parts.lost('route_peer_acl', `${peerName} is not there`, r.domain || r.description);
         }
       }
     }
 
     // Storage targets — replaced only when the backup has them (older
     // backups: the targets stay).
-    if (Array.isArray(storageTargetRows)) storageTargetCount = restoreStorageTargets(db, storageTargetRows, { peerIdMap, routeIdByDomain });
+    if (Array.isArray(storageTargetRows)) storageTargetCount = restoreStorageTargets(db, storageTargetRows, { peerIdMap, routeIdByDomain, parts });
     if (offsiteVia.length) require('./offsite').remapVia(db, offsiteVia, { peerIdMap, routeIdByDomain });
 
     // AI providers and plugin policy — replaced only when the backup has
     // them. A key from another GC_ENCRYPTION_KEY stays as it is: the
     // provider shows "Schlüssel neu eingeben".
     if (aiData && typeof aiData === 'object') {
-      try { require('./ai').restoreBackup(aiData); } catch (err) { logger.warn({ err: err.message }, 'backup restore: AI settings skipped'); }
+      try { require('./ai').restoreBackup(aiData, parts.skip('ai')); } catch (err) { parts.lost('ai', err); }
     }
 
     // Key vault of gc.remote — replaced only when the backup has it (the plugin's data holds the handles).
     if (Array.isArray(remoteVault)) {
-      try { require('./remote/vault').restoreBackup(remoteVault); } catch (err) { logger.warn({ err: err.message }, 'backup restore: remote vault skipped'); }
+      try { require('./remote/vault').restoreBackup(remoteVault, parts.skip('remote_vault')); } catch (err) { parts.lost('remote_vault', err); }
     }
     if (Array.isArray(remoteHostKeys)) {
-      try { require('./remote/hostKeys').restoreBackup(remoteHostKeys); } catch (err) { logger.warn({ err: err.message }, 'backup restore: remote host keys skipped'); }
+      try { require('./remote/hostKeys').restoreBackup(remoteHostKeys, parts.skip('remote_host_keys')); } catch (err) { parts.lost('remote_host_keys', err); }
     }
     if (Array.isArray(coreKeyLines)) {
-      try { require('./gatewaySsh/lines').restoreBackup(olderRows(db, 'core_key_lines', coreKeyLines)); } catch (err) { logger.warn({ err: err.message }, 'backup restore: core key lines skipped'); }
+      try { require('./gatewaySsh/lines').restoreBackup(olderRows(db, 'core_key_lines', coreKeyLines), parts.skip('core_key_lines')); } catch (err) { parts.lost('core_key_lines', err); }
     }
 
     // Restore rdp_routes (re-map gateway_peer_id)
@@ -1443,20 +1481,23 @@ async function restoreBackup(backup) {
         row.user_ids = remapIdList(row.user_ids, remapUsers);
         dynamicInsert(db, 'rdp_routes', ['gateway_peer_name'], row);
       } catch (e) {
-        logger.warn({ err: e.message, name: rr.name }, 'rdp_route restore skipped');
+        parts.lost('rdp_routes', e, rr.name);
       }
     }
 
     // Restore api_tokens (re-map peer_id, user_id)
     for (const t of apiTokens) {
       if (kept.hasToken(t)) continue;
+      if (t.peer_name && !peerIdMap.get(t.peer_name)) { parts.lost('api_tokens', 'its device is not there', t.name); continue; }
+      // it was for one person, and would be for nobody in particular
+      if (t.user_name && !userIdByName.get(t.user_name)) { parts.lost('api_tokens', 'its person is not there', t.name); continue; }
       try {
         const row = { ...t };
         row.peer_id = t.peer_name ? (peerIdMap.get(t.peer_name) || null) : null;
         row.user_id = t.user_name ? (userIdByName.get(t.user_name) || null) : null;
         dynamicInsert(db, 'api_tokens', ['peer_name', 'user_name'], row);
       } catch (e) {
-        logger.warn({ err: e.message, name: t.name }, 'api_token restore skipped');
+        parts.must('api_tokens', e, t.name);
       }
     }
 
@@ -1464,26 +1505,28 @@ async function restoreBackup(backup) {
     const locationIdByName = new Map();
     for (const l of (Array.isArray(gatewayLocations) ? gatewayLocations : [])) {
       try {
-        if (!l || !l.name || locationIdByName.has(l.name)) continue;
+        if (!l || !l.name) { parts.lost('gateway_locations', 'no name'); continue; }
+        if (locationIdByName.has(l.name)) continue;
         const now = Date.now();
         const r = db.prepare(`INSERT INTO gateway_locations (name, street, postal_code, city, country, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?)`).run(String(l.name), l.street || null, l.postal_code || null, l.city || null, l.country || null,
           Number(l.created_at) || now, Number(l.updated_at) || now);
         locationIdByName.set(l.name, Number(r.lastInsertRowid));
       } catch (e) {
-        logger.warn({ err: e.message, name: l && l.name }, 'gateway_location restore skipped');
+        parts.lost('gateway_locations', e, l && l.name);
       }
     }
     for (const gm of gatewayMeta) {
       try {
         const pid = gm.peer_name ? peerIdMap.get(gm.peer_name) : null;
-        if (!pid) continue;
+        if (!pid) { parts.lost('gateway_meta', 'the gateway is not there', gm.peer_name); continue; }
         const row = { ...gm, peer_id: pid, location_id: gm.location_name ? (locationIdByName.get(gm.location_name) || null) : null };
         // waiting keys of "Schlüssel erneuern" never come back with a restore (older backups may carry them)
         for (const k of Object.keys(row)) if (k.startsWith('rekey_')) delete row[k];
         dynamicInsert(db, 'gateway_meta', ['peer_name', 'location_name'], row);
       } catch (e) {
-        logger.warn({ err: e.message, peer: gm.peer_name }, 'gateway_meta restore skipped');
+        // one that stays gets its row of today (backupKeep.js done)
+        if (!kept.sameId(peerIdMap.get(gm.peer_name))) parts.must('gateway_meta', e, gm.peer_name);
       }
     }
 
@@ -1497,7 +1540,7 @@ async function restoreBackup(backup) {
     for (const s of settings) {
       if (RESTORE_SKIP_SETTINGS.has(s.key)) continue;
       if (!s.key || !SAFE_KEY_RE.test(s.key)) {
-        logger.warn({ key: s.key }, 'Skipping invalid settings key during restore');
+        parts.lost('settings', 'not a valid key', s.key);
         continue;
       }
       insertSetting.run(s.key, s.value);
@@ -1529,9 +1572,9 @@ async function restoreBackup(backup) {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const ra of routeAuth) {
-        if (!ra.route_domain) continue;
+        if (!ra.route_domain) { parts.lost('route_auth', 'its entry has no domain'); continue; }
         const routeId = routeIdByDomain.get(ra.route_domain);
-        if (!routeId) continue;
+        if (!routeId) { parts.lost('route_auth', 'its entry is not there', ra.route_domain); continue; }
         insertRouteAuth.run(
           routeId,
           ra.auth_type || 'password',
@@ -1552,9 +1595,11 @@ async function restoreBackup(backup) {
 
     // Tables of the former built-in integrations (kept until imported into
     // their plugins): replaced only when the backup carries them.
-    builtinRows = require('./builtinBackup').restoreAll(db, builtinIntegrations, { userIdByName });
+    builtinRows = require('./builtinBackup').restoreAll(db, builtinIntegrations, { userIdByName, skip: parts.skip('builtin') });
     if (backup.data.empty_lists !== 'nobody') require('./emptyLists').asBefore(db, emptyBefore);
     require('./deviceAccess').endedDone(peers.filter((p) => p.access_ended_done === true).map((p) => Number(peerIdMap.get(p.name))).filter(Boolean));
+    // what is blocked by hand: in force once all of it is through (restoreSecurity)
+    try { require('./ipBlock').restoreBackup((backup.data.security || {}).ip_blocks_manual, { publish: false, skip: parts.skip('ip_blocks') }); } catch (err) { parts.must('ip_blocks', err); }
     require('./caddySync').release(today);
     settlePlans();
     settleMcp();
@@ -1563,7 +1608,8 @@ async function restoreBackup(backup) {
   });
 
   restore();
-  restoreSecurity(backup.data.security);
+  state.applied = true;
+  restoreSecurity(backup.data.security, parts);
   // Rows of the former Remote Desktops are back (the old stock, plugins/legacy.js `remote`): the plugin
   // „Fernzugriff“ may not have them — the dashboard offers "jetzt übernehmen" until it has.
   if (rdpRoutes.length > 0) {
@@ -1640,7 +1686,7 @@ async function restoreBackup(backup) {
   let pluginResult = { restored: 0, skipped: [], removed: [] };
   if (backup.version >= 5 && Array.isArray(backup.data.plugins)) {
     try { pluginResult = await require('./plugins/backup').restoreAll(backup.data.plugins, { removeOthers: true }); } catch (err) {
-      logger.warn({ error: err.message }, 'plugin restore failed');
+      parts.lost('plugins', err);
     }
   }
 
@@ -1650,7 +1696,7 @@ async function restoreBackup(backup) {
     try {
       const byName = new Map(getDb().prepare('SELECT id, username FROM users').all().map((u) => [u.username, u.id]));
       bridgesResult = await require('./bridges/backup').restorePart(backup.data.bridges, { userIdByName: (n) => byName.get(n) });
-    } catch (err) { logger.warn({ error: err.message }, 'messenger bridges restore failed'); bridgesResult = { state: 'failed' }; }
+    } catch (err) { parts.lost('bridges', err); bridgesResult = { state: 'failed' }; }
   }
 
   // Everything a device fetches may differ now — tell the open app streams.
@@ -1684,6 +1730,8 @@ async function restoreBackup(backup) {
     ...looked,
     ...rulesLooked,
     targets: targetsLooked,
+    copy: safety && safety.name,
+    missing: [...parts.list(), ...(pluginResult.skipped.length ? [{ what: 'plugins', names: pluginResult.skipped.map((p) => p.id), count: pluginResult.skipped.length }] : [])],
   };
 }
 

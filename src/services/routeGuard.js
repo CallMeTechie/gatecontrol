@@ -318,17 +318,17 @@ function exportBackup() {
   } catch { return []; }
 }
 
-function restoreBackup(list) {
+function restoreBackup(list, skip = () => {}) {
   if (!Array.isArray(list)) return 0;
   let n = 0;
   for (const a of list) {
-    if (!a || typeof a.domain !== 'string') continue;
+    if (!a || typeof a.domain !== 'string') { skip('not valid'); continue; }
     const r = db().prepare("SELECT id FROM routes WHERE domain = ? AND route_type = 'http'").get(a.domain);
-    if (!r) continue;
+    if (!r) { skip('the entry is not there', a.domain); continue; }
     try {
       db().prepare('INSERT OR REPLACE INTO route_guard_acks (route_id, kind, at, by_user) VALUES (?, ?, ?, NULL)').run(r.id, String(a.kind).slice(0, 32), Number(a.at) || Date.now());
       n++;
-    } catch (err) { logger.debug({ err: err.message }, 'route guard: confirmation not restored'); }
+    } catch (err) { skip(err, a.domain); }
   }
   return n;
 }

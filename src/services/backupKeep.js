@@ -253,7 +253,7 @@ function look(data) {
     return accessAfter(t, { sure: (key && users.file.find((u) => personKey(u, false) === key)) || null, same: (same && users.file.find((u) => u.username === same)) || null, named,
       device: !!f && !!named && (ownerOf(f, peers.same.get(f)) === named || inFile.some((y) => y.peer_name === f.name && y.user_name === named.username)), locked: !today || !today.enabled, open: active });
   };
-  if (list(d.users).length) for (const t of accessesToday(db, peers, inFile)) {
+  if (list(d.users).length) for (const t of accessesToday(db, peers, d.api_tokens)) {
     const a = nowHers(t);
     if (a.ends) ending.push(t.name); else if (a.nobody) owners.push(fileOf.get(t.peer_id).name);
   }
@@ -267,11 +267,11 @@ function look(data) {
     locked: [...new Set(locked)], accounts: { passkeys: count('admin_passkeys'), connected: count('cloud_connections') }, people: missing(db, users),
   };
 }
-/** Accesses of today that stay: of devices that stay, and without a device those that are in the file as well */
+/** Accesses of today that stay: of devices that stay, and without a device those that are in the file as well; all of them when the file is from before it knew accesses */
 function accessesToday(db, peers, inFile) {
   const stay = new Set([...peers.same.values()].map((t) => t.id));
-  const loose = new Set(inFile.filter((t) => !t.peer_name).map((t) => t.token_hash));
-  return db.prepare('SELECT * FROM api_tokens').all().filter((t) => (t.peer_id ? stay.has(t.peer_id) : loose.has(t.token_hash)));
+  const loose = new Set(list(inFile).filter((t) => !t.peer_name).map((t) => t.token_hash));
+  return db.prepare('SELECT * FROM api_tokens').all().filter((t) => (t.peer_id ? stay.has(t.peer_id) : !Array.isArray(inFile) || loose.has(t.token_hash)));
 }
 /**
  * Who had a device then, by the file, and who has it today: surely the same person? Each device that stays and is not →
@@ -358,7 +358,7 @@ function keep(db, data) {
   const ofToday = TODAY.map((k) => db.prepare('SELECT * FROM settings WHERE key = ?').get(k)).filter(Boolean);
   const inFile = list(data.api_tokens);
   const links = byAccess(db, data);
-  const tokens = accessesToday(db, found.peers, inFile);
+  const tokens = accessesToday(db, found.peers, data.api_tokens);
   const stayNames = new Set([...found.peers.same.keys()].map((f) => f.name));
   for (const [table, s] of Object.entries(found)) {
     for (const [f, t] of s.same) { byRow.set(f, t.id); was.set(`${table} ${t.id}`, t); }
