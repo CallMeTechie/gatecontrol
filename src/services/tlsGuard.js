@@ -24,6 +24,7 @@ const settings = require('./settings');
 const domains = require('./domains');
 const eventBus = require('./eventBus');
 const { withCaddySync } = require('./routesSync');
+const rowsUndo = require('./rowsUndo');
 const { isPublicDomain } = require('./caddyTlsAutomation');
 
 const WATCH_INTERVAL_MS = 5000;
@@ -261,17 +262,6 @@ function writeRow(host, patch) {
   return getRow(h);
 }
 
-/** Restore a snapshot (null = no row existed). Used by the sync rollbacks. */
-function restoreRow(host, snapshot) {
-  const db = getDb();
-  const h = normHost(host);
-  if (!snapshot) { db.prepare('DELETE FROM tls_status WHERE host = ?').run(h); return; }
-  const patch = Object.fromEntries(COLS.map(k => [k, snapshot[k] === undefined ? null : snapshot[k]]));
-  db.prepare("INSERT OR IGNORE INTO tls_status (host, state) VALUES (?, 'pending')").run(h);
-  db.prepare(`UPDATE tls_status SET ${COLS.map(k => `${k} = @${k}`).join(', ')}, updated_at = @updated_at WHERE host = @host`)
-    .run({ ...patch, updated_at: snapshot.updated_at || nowIso(), host: h });
-}
-
 /** Drop the status rows of hostnames that no longer exist (removed aliases). */
 function forgetHosts(hosts) {
   const list = [...new Set((hosts || []).map(normHost).filter(Boolean))];
@@ -360,8 +350,10 @@ async function guardHost(hostIn) {
 /** Pause a host (attempt cap) and push the new skip list to Caddy. */
 async function pauseHost(hostIn, reason = 'attempts') {
   const host = normHost(hostIn);
+  const undo = rowsUndo.begin(getDb(), { rows: { tls_status: ['host', [host]] } });
   const { row, before } = setPaused(host, reason);
-  await withCaddySync(syncToCaddy, () => { restoreRow(host, before); publish(host, before); }, 'tls pause');
+  undo.written();
+  await withCaddySync(syncToCaddy, () => { undo.back(); publish(host, before); }, 'tls pause');
   vpnCertChanged(host, 'paused');
   return row;
 }
@@ -397,13 +389,14 @@ async function retryHost(hostIn) {
     err.result = result;
     throw err;
   }
-  const before = getRow(host);
+  const undo = rowsUndo.begin(getDb(), { rows: { tls_status: ['host', [host]] } });
   const row = writeRow(host, {
     state: result.code === 'not_public' ? 'internal' : 'pending',
     attempts: 0, last_error: null, last_error_code: null, next_retry_at: null,
     paused_at: null, paused_reason: null, preflight_json: JSON.stringify(result),
   });
-  await withCaddySync(syncToCaddy, () => restoreRow(host, before), 'tls retry');
+  undo.written();
+  await withCaddySync(syncToCaddy, () => undo.back(), 'tls retry');
   activityLog('tls_retry', `Certificate request for ${host} re-enabled`, 'info', { host });
   publish(host, row);
   return statusFor([host])[0];
