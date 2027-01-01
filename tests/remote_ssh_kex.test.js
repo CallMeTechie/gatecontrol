@@ -161,8 +161,12 @@ describe('SSH: key exchange', () => {
     const own = d.conns[0]._protocol._hostKeys;
     assert.ok(own['ssh-ed25519'], 'ssh2 keeps the host keys of a server here');
     d.conns[0]._protocol._hostKeys = { ...own, 'ssh-ed25519': utils.parseKey(hostKey()) };
-    d.conns[0].rekey();
-    await closed;
+    const warn = mock.method(logger, 'warn', () => {});
+    try {
+      d.conns[0].rekey();
+      await closed;
+      assert.deepEqual(warn.mock.calls.map((x) => x.arguments), [['ssh: another host key on an open connection, ended']]);
+    } finally { warn.mock.restore(); }
     assert.equal(asked.length, 1);
   });
 

@@ -162,7 +162,11 @@ function connectSsh({ host, port, secret, verify, onClient, authHandler, readyTi
         // A later key exchange on the open connection (the server asks for one after some data or time): the key accepted
         // at its start, nothing else — and answered at once. While ssh2 waits for an answer it takes the exchange for
         // finished as soon as the server is, and what goes out then breaks the connection ("Connection corrupted").
-        if (accepted) return accepted.equals(key);
+        if (accepted) {
+          const same = accepted.equals(key);
+          if (!same) logger.warn('ssh: another host key on an open connection, ended');
+          return same;
+        }
         const fp = fingerprint(key);
         const own = Buffer.from(key);
         Promise.resolve().then(() => verify(fp)).then((ok) => { if (ok === true) accepted = own; cb(ok === true); }, (e) => { hostFail = e; cb(false); });
