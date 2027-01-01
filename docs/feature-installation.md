@@ -42,6 +42,13 @@ Version enthält es also jede Sicherung.
 
 Fehlt das Feld oder hat es ein anderes Format, schließt eine App nichts daraus. Dann entscheiden Nummer und Name.
 
+## Nummern von Konten und Gruppen
+
+Auf demselben Server zählen sie nach dem Einspielen einer Sicherung einfach weiter. Kommt die Sicherung von einem anderen Server,
+beginnen neue Nummern weit oberhalb (Sekunden seit 2020, `services/backupNumbers.js`): Der andere kann nach der Sicherung noch
+Konten und Gruppen angelegt haben, deren Nummern in Apps und auf Speicherzielen stehen. Vorhandene behalten ihre. „Von einem
+anderen Server“ heißt: eine andere Kennung in der Datei, oder ohne Kennung niemand darin, den es heute hier gibt.
+
 ## Regeln
 
 - Nur für Geräte mit Zugang (Schlüssel des Geräts). Eine Anmeldung im Browser bekommt das Feld nicht.
