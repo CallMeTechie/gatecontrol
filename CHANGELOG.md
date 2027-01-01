@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.412.0] — 2027-01-01
+
+### Features
+- die eine Zeile aktualisiert den Agenten auf verbundenen Rechnern (#809)
+
+---
+
+## [1.411.0] — 2027-01-01
+
+### Features
+- Plugins erfahren, wer ihre KI-Anfragen bekommt (#814)
+
+---
+
 ## [1.410.2] — 2027-01-01
 
 ### Fixes
