@@ -158,7 +158,7 @@ function phoscon(id) {
   const ways = require('./phoscon').waysTo(id);
   return {
     address: route ? route.domain : wizard().suggestDeconzDomain(row), there: !!route, on: !route || route.enabled === 1, opens: !!route && route.enabled !== 1 && route.external_enabled === 1,
-    outside: ways.filter(({ row: r }) => r.enabled === 1 && r.external_enabled === 1).map(({ row: r, unclear }) => ({ id: r.id, address: r.domain || `Port ${r.l4_listen_port}`, unclear })), sum: place.sum(ways.map(({ row: r }) => ({ route: place.strip('routes', r), rest: place.onRoute(r.id) }))),
+    outside: ways.filter(({ row: r }) => r.enabled === 1 && r.external_enabled === 1).map(({ row: r, unclear }) => ({ id: r.id, address: plain.shown(r.domain || `Port ${r.l4_listen_port}`), unclear })), sum: place.sum(ways.map(({ row: r }) => ({ route: place.strip('routes', r), rest: place.onRoute(r.id) }))),
   };
 }
 /** It takes new apps for a minute: not while somebody outside gets there, and only deCONZ knows this. */
@@ -168,12 +168,14 @@ function mayOpen(id, now, ctx) {
   const { outside } = now.phoscon;
   if (!outside.length) return;
   // which ones: only for an access that may look at the addresses
-  const named = (list) => (require('./leads').canRead(ctx) ? { routes: list.map(({ id: route, address }) => ({ id: route, address })) } : {});
+  const listed = require('./leads').canRead(ctx);
+  const which = listed ? 'These lead' : 'Something leads';
+  const named = (list) => (listed ? { routes: list.map(({ id: route, address }) => ({ id: route, address })) } : {});
   const sure = outside.filter((x) => x.unclear === null);
-  if (sure.length) throw new McpError('params', { field: 'gateway', reason: 'reachable_from_internet', ...named(sure), say: 'Phoscon of this gateway is open to the internet over these. They have to be set to „VPN only“ first (routes.visible).' });
+  if (sure.length) throw new McpError('params', { field: 'gateway', reason: 'reachable_from_internet', ...named(sure), say: `Phoscon of this gateway is open to the internet${listed ? ' over these' : ''}. What leads there has to be set to „VPN only“ first (routes.visible).` });
   const byName = outside.filter((x) => x.unclear === 'name');
-  if (byName.length) throw new McpError('params', { field: 'gateway', reason: 'may_lead_to_phoscon', ...named(byName), say: 'These lead to a name on the port of Phoscon, and GateControl cannot look the name up: they could lead to Phoscon. Nothing has to be closed. Put the IP address of the device there instead of the name (routes.point), then try again.' });
-  throw new McpError('params', { field: 'gateway', reason: 'may_lead_to_phoscon', ...named(outside), say: 'These lead to the address this gateway has at home, but through another gateway, and GateControl cannot tell whether that is another house. They could lead to Phoscon. The person can do this step in GateControl themselves.' });
+  if (byName.length) throw new McpError('params', { field: 'gateway', reason: 'may_lead_to_phoscon', ...named(byName), say: `${which} to a name on the port of Phoscon, and GateControl cannot look the name up: it could be Phoscon. Nothing has to be closed. Put the IP address of the device there instead of the name (routes.point), then try again.` });
+  throw new McpError('params', { field: 'gateway', reason: 'may_lead_to_phoscon', ...named(outside), say: `${which} to the address this gateway has at home, but through another gateway, and GateControl cannot tell whether that is another house. It could be Phoscon. The person can do this step in GateControl themselves.` });
 }
 const unreachable = (x) => !x || !x.extra || x.extra.reason === 'gateway_unreachable';
 /** Refused before anything was touched, by the assistant (gatewayWizard.js). */

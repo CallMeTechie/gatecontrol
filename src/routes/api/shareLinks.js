@@ -5,7 +5,7 @@ const { getDb } = require('../../db/connection');
 const logger = require('../../utils/logger');
 const { requireFeature } = require('../../middleware/license');
 const shareLinks = require('../../services/shareLinks');
-const { syncToCaddy } = require('../../services/routes');
+const caddySync = require('../../services/caddySync');
 
 // Mounted at /api/v1/routes/:id/share-links (mergeParams for :id)
 const router = Router({ mergeParams: true });
@@ -43,8 +43,8 @@ router.post('/', requireFeature('share_links'), (req, res) => {
     });
 
     if (gated) {
-      try { await syncToCaddy(); }
-      catch (e) { logger.warn({ e: e.message }, 'caddy sync after share gate failed'); }
+      // stored in any case: tried on until the web server has it, and the answer says so
+      await caddySync.syncUntilDone('share gate');
     }
 
     const url = `https://${route.domain}/route-auth/share/${token}`;
@@ -68,7 +68,7 @@ router.delete('/:linkId', requireFeature('share_links'), (req, res) => {
 router.post('/disable', requireFeature('share_links'), (req, res) => {
   (async () => {
     const removedGate = shareLinks.disableSharing(Number(req.params.id));
-    if (removedGate) { try { await syncToCaddy(); } catch (e) { logger.warn({ e: e.message }, 'caddy sync after disable'); } }
+    if (removedGate) await caddySync.syncUntilDone('share links off');
     res.json({ ok: true });
   })().catch((err) => res.status(500).json({ ok: false, error: req.t('common.error') }));
 });

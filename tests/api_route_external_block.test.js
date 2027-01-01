@@ -71,15 +71,15 @@ test('PUT route-block-default invalid redirect_url → 400', async () => {
   assert.equal(res.status, 400, JSON.stringify(res.body));
 });
 
-test('PUT route-block-default: requestCaddySync fires on change, not on identical repeat', async () => {
+test('PUT route-block-default: syncUntilDone fires on change, not on identical repeat', async () => {
   // Approach (a): spy on the caddySync module object (late-bound in network.js).
   // network.js now holds `const caddySync = require(...)` and calls
-  // `caddySync.requestCaddySync()` at call-time, so replacing the property here
+  // `caddySync.syncUntilDone()` at call-time, so replacing the property here
   // affects the live wired behavior.
   const caddySyncMod = require('../src/services/caddySync');
   let syncCount = 0;
-  const originalSync = caddySyncMod.requestCaddySync;
-  caddySyncMod.requestCaddySync = async () => { syncCount++; };
+  const originalSync = caddySyncMod.syncUntilDone;
+  caddySyncMod.syncUntilDone = async () => { syncCount++; return true; };
   try {
     // First PUT: value differs from DB default ('') → changed=true → sync fires
     const r1 = await agent.put('/api/v1/settings/route-block-default').set('X-CSRF-Token', csrf)
@@ -97,6 +97,6 @@ test('PUT route-block-default: requestCaddySync fires on change, not on identica
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(syncCount, 1, 'sync must NOT fire on a no-op (identical) PUT');
   } finally {
-    caddySyncMod.requestCaddySync = originalSync;
+    caddySyncMod.syncUntilDone = originalSync;
   }
 });
