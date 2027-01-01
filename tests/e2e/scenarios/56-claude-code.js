@@ -345,6 +345,17 @@ module.exports = (ctx) => {
         await page.click('.clc-askbuttons button:has-text("Jetzt zurückstellen")');
         step('claude: gateway on trial: put back, and says that the gateway has not confirmed it yet', await has('Der alte Stand gilt wieder') && await has('pi-keller hat den alten Stand noch nicht bestätigt'));
         await pics('51-gateway-zurueck');
+        // the backup line jumps in while it is on trial: nothing goes back by itself
+        const emergency = await change('home.backup_line', { gateway: ids.gateway, on: true, router: '192.168.9.1' }, 'Damit die Alarme auch ohne Anschluss ankommen.');
+        await page.goto(`${B}/claude-code/${emergency.request}`);
+        await page.click('.clc-askbuttons .btn-primary');
+        await has('Funktioniert alles?', '.clc-clock h3') || await has('Das Gateway übernimmt die Änderung', '.clc-clock h3');
+        await world({ claude: { trial: 'line' } });
+        step('claude: gateway on trial: on the backup line it waits for the main line, and putting back by hand warns', await has('Zurückgestellt wird, sobald der Hauptanschluss wieder läuft', 'h3') && await has('ist es weg, bis der Hauptanschluss wieder läuft') && await visible(page, '.clc-askbuttons button:has-text("Trotzdem jetzt zurückstellen")'));
+        await pics('57-wartet-auf-hauptanschluss');
+        await world({ claude: { trial: 'line_over' } });
+        await world({ claude: { trial: 'over' } });
+        step('claude: gateway on trial: the main line is back, so is the old state', await has('Der alte Stand gilt wieder'));
         await page.goto(`${B}/peers/${claude.id}/claude`);
 
         // ── Stopping ──

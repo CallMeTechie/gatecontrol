@@ -57,6 +57,7 @@ Code: `src/services/netTrialGateway.js`. Auf Probe geht nur, was dort unter `KIN
 - **Zurückgestellt** heißt: Auf dem Server gilt der alte Stand. Hat ein Gateway ihn noch nicht bestätigt, nennt die Seite es. Es holt ihn, sobald es den Server wieder erreicht.
 - **Sicherung:** Einstellungen der Gateways stehen nicht in ihr. Wird eine eingespielt, schreibt der Server vorher den alten Stand zurück.
 - **Notleitung:** Solange das Gateway darüber läuft, lehnt `home.backup_line` jede Änderung ab (`on_backup_line`). Sonst schnitte sie das Gateway ab, und der alte Stand käme dort nicht an.
+- **Springt die Notleitung während der Probe ein**, stellt der Server nicht zurück, solange das Gateway darüber läuft, auch nicht nach einem Neustart (`waits: 'main_line'`). Geht der alte Ersatzrouter nicht, wäre es sonst weg, bis der Hauptanschluss wieder läuft. Die Seite sagt das; „Passt so“ geht weiter, und „Trotzdem jetzt zurückstellen“ warnt vorher (`anyway`). So lange beginnt keine andere Probe. Wird eine Sicherung eingespielt, bleibt die neue Notleitung stehen.
 
 ## 2. Ablauf
 
