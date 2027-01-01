@@ -556,7 +556,8 @@
       });
       d.foot.appendChild(cancel);
       d.foot.appendChild(go);
-      input.focus();
+      // what stands at the top is read first, also on a phone
+      input.focus({ preventScroll: true });
       return d.promise;
     }).catch(function (e) { return fail(e.message); });
   }
