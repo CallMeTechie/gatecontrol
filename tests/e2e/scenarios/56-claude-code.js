@@ -106,10 +106,15 @@ module.exports = (ctx) => {
 
         // ── Claude Code calls ──
         const from = { 'Content-Type': 'application/json', 'X-Forwarded-For': claude.ip };
-        const key = (await (await fetch(`${B}/api/v1/client/mcp/token`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${claude.token}` }, body: JSON.stringify({ account: 'demo' }) })).json()).token;
+        // holds 15 minutes (mcp/keys.js), this scenario may take longer: fetched again in time, as the agent does
+        let held = null;
+        const key = async () => {
+          if (!held || Date.now() - held.at > 8 * 60000) held = { at: Date.now(), key: (await (await fetch(`${B}/api/v1/client/mcp/token`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${claude.token}` }, body: JSON.stringify({ account: 'demo' }) })).json()).token };
+          return held.key;
+        };
         const read = async (fn) => {
           const body = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'gc_read', arguments: { function: fn }, _meta: { [`${META}protocolVersion`]: '2026-07-28', [`${META}clientCapabilities`]: {} } } };
-          const r = await (await fetch(`${B}/mcp`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${key}`, 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': 'gc_read' }, body: JSON.stringify(body) })).json();
+          const r = await (await fetch(`${B}/mcp`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${await key()}`, 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': 'gc_read' }, body: JSON.stringify(body) })).json();
           return !!r.result && !r.result.isError;
         };
         step('claude: Claude Code looks something up', await read('peers.list') && await read('routes.list') && await read('peers.list'));
@@ -130,7 +135,8 @@ module.exports = (ctx) => {
         // ── It asks ──
         const use = async (name, args) => {
           const body = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: { [`${META}protocolVersion`]: '2026-07-28', [`${META}clientCapabilities`]: {} } } };
-          const r = await (await fetch(`${B}/mcp`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${key}`, 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': name }, body: JSON.stringify(body) })).json();
+          const r = await (await fetch(`${B}/mcp`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${await key()}`, 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': name }, body: JSON.stringify(body) })).json();
+          if (!r.result) throw new Error(`${name}: ${JSON.stringify(r).slice(0, 300)}`);
           return JSON.parse(r.result.content[0].text);
         };
         let made2 = 0;
