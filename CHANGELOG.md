@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.395.2] — 2027-01-01
+
+### Fixes
+- Zwei Gateways im selben Heimnetz vergeben nicht mehr unbemerkt beide Adressen (#774)
+
+---
+
 ## [1.395.1] — 2027-01-01
 
 ### Fixes
