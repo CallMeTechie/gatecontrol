@@ -18,19 +18,29 @@ const LOOSE = Object.freeze({ access_rules: { column: 'target_id', where: "targe
 const q = (name) => `"${String(name).replace(/"/g, '""')}"`;
 const same = (a, b) => (Buffer.isBuffer(a) && Buffer.isBuffer(b) ? a.equals(b) : a === b);
 
+// every table is asked for its foreign keys: once per schema, not at every change
+const known = new WeakMap(); // database → { version, links }
 /** → [{ table, parent, from, to }], parents before their children. A table can hang on several. */
 function linksOf(db) {
+  const version = db.pragma('schema_version', { simple: true });
+  const has = known.get(db);
+  if (has && has.version === version) return has.links;
+  const links = readLinks(db);
+  known.set(db, { version, links });
+  return links;
+}
+function readLinks(db) {
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((t) => t.name);
   const all = tables.flatMap((table) => db.pragma(`foreign_key_list(${q(table)})`).map((f) => ({ table, parent: f.table, from: f.from, to: f.to || 'id' })));
   const out = [];
-  const known = new Set(['routes', 'service_bundles']);
+  const reached = new Set(['routes', 'service_bundles']);
   for (let more = true; more;) {
     more = false;
     for (const l of all) {
       // the addresses of a host are named by the change itself: not everything of a host is part of every change
-      if (!known.has(l.parent) || out.includes(l) || l.parent === l.table || Object.values(ROOTS).includes(l.table)) continue;
+      if (!reached.has(l.parent) || out.includes(l) || l.parent === l.table || Object.values(ROOTS).includes(l.table)) continue;
       out.push(l);
-      if (!known.has(l.table)) known.add(l.table);
+      reached.add(l.table);
       more = true;
     }
   }
