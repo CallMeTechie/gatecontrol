@@ -5073,6 +5073,16 @@ count; opening the file has 30 s). Statements with
 tables are refused. The plugin process can write only the sibling `files/`
 folder, never the database file.
 
+**Numbers after a restore.** Apps, widgets and other plugins keep the numbers of a plugin's entries. So whenever the database comes from a
+backup, is an older file somebody copied back, or begins anew, GateControl raises every `AUTOINCREMENT` counter in it to the seconds since
+2020 before the plugin starts (never lower than it is, at most 900,000,000; `src/services/plugins/counters.js`). In no other case. A
+plugin has to take numbers of nine digits. If a counter cannot be raised the plugin does not start, its log says so, and it
+is tried again every minute and at every start. Tables that come, or are built anew, with a later migration go on there as well. Tables whose numbers a plugin gives itself are left alone.
+
+A table that devices read on from their last number can have a table `<name>_gaps (lo INTEGER, hi INTEGER)` beside it: GateControl writes
+there which numbers were skipped (`lo` excluded, `hi` included). A device that asks from inside a gap was ahead of the backup (Drive:
+`GET changes` → `reset`).
+
 **Answers and slow statements** (since 1.253.5): `gc.db.query` returns at
 most 5000 rows and about 16 MB — past either limit the answer has
 `truncated: true` (the host's main thread copies the answer out of the worker
