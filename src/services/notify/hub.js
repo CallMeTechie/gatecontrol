@@ -488,7 +488,7 @@ function emitMcp(type, { userId, requestId, accessId, grantId, n = 0, factor, wh
   }, { route: { users: [num(userId)], unmutable: true } });
 }
 
-const TRIAL_NOTES = Object.freeze({ started: 'high', returned: 'high', changed: 'normal', stuck: 'high' });
+const TRIAL_NOTES = Object.freeze({ started: 'high', returned: 'high', changed: 'normal', stuck: 'high', waits: 'high' });
 /**
  * A network change on trial (services/netTrial.js), to the person who confirmed it, past every rule: whoever does not hear
  * of it cannot say „Passt so“. The text names no setting. → { id, devices } or null

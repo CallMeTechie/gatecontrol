@@ -136,7 +136,7 @@ async function control(b) {
     db().prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(lost);
     db().prepare("INSERT INTO activity_log (event_type, message, details, source, severity, created_at) VALUES ('peer_disabled', 'x', ?, 'admin', 'info', datetime('now', '-9 days'))").run(JSON.stringify({ peerId: lost, userId: db().prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get().id }));
     const house = (await require('../../src/services/gateways').createGateway({ name: 'pi-keller' })).peer.id;
-    db().prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio', 'netwatch', 'inetq', 'print', 'dns'], radio: { stack: 'deconz' } } }), house);
+    db().prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio', 'netwatch', 'inetq', 'print', 'dns', 'failover-uplink'], radio: { stack: 'deconz' } } }), house);
     db().prepare("INSERT INTO netwatch_devices (peer_id, mac, hostname, status, first_seen, last_seen, created_at) VALUES (?, '02:00:00:00:00:41', 'android-7f3a', 'new', 1, 1, 1)").run(house);
     const publish = require('../../src/services/assistant/plans/actions/publish');
     publish.reachable = async () => {}; // no DNS here
@@ -208,6 +208,9 @@ async function control(b) {
     const phone = db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id;
     db().prepare("UPDATE peers SET client_platform = 'android', dns = NULL WHERE id = ?").run(phone);
     if (b.claude.trial === 'fetched') trials.fetched(phone, 'config');
+    if (b.claude.trial === 'gateway') { const house = db().prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id; db().prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ? WHERE peer_id = ?').run(Date.now(), house); trials.gatewayHas(house); }
+    if (b.claude.trial === 'line') { const house = db().prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id; db().prepare("INSERT INTO uplink_events (peer_id, uid, kind, at, created_at) VALUES (?, 'e2e-line', 'failover', ?, ?)").run(house, Date.now(), Date.now()); trials.gatewayHas(house); db().prepare('UPDATE net_trials SET up = up - 200000, started_at = started_at - 200000').run(); await trials._look(); }
+    if (b.claude.trial === 'line_over') db().prepare("DELETE FROM uplink_events WHERE uid = 'e2e-line'").run();
     if (b.claude.trial === 'over') { db().prepare('UPDATE net_trials SET up = up - 200000, started_at = started_at - 200000').run(); await trials._look(); }
     if (b.claude.trial === 'allowed') { require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, api_tokens: true, route_auth: true, custom_dns: true }); const store = require('../../src/services/mcp/store'); for (const a of store.accesses()) store.setAccess(a.id, { enabled: true, areas: { ...JSON.parse(a.areas), server: 'ask' } }); }
   }

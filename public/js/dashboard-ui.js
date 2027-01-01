@@ -315,6 +315,7 @@
   // ─── Headline ────────────────────────────────────────────────────────────
   const SUMMARY_KINDS = [
     ['net_trial_stuck', 'dashboard.sum_net_trial'],
+    ['net_trial_waits', 'dashboard.sum_net_trial'],
     ['dhcp_nobody', 'dashboard.sum_dhcp_nobody'],
     ['gateway_offline', 'dashboard.sum_gateway_offline'],
     ['entry_down', 'dashboard.sum_entry_down'],

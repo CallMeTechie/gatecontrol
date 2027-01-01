@@ -71,6 +71,17 @@ beforeEach(async () => {
 
 const warnings = async (r) => (await texts(r)).warnings;
 const KIDS = { name: 'Kinder', lists: ['ads', 'adult'], safeSearch: true, deny: ['boese.example.com'], schedules: [{ days: [1, 2, 3, 4, 5], from: '20:00', to: '07:00', block: 'all' }] };
+/** Confirmed, tried out at the gateway and kept with „Passt so“. */
+const kept = async (r) => {
+  const trials = require('../src/services/netTrial');
+  assert.equal(r.state, 'waiting', JSON.stringify(r));
+  await w.approve(kim, await seen(r.request));
+  for (let i = 0; i < 200 && !(trials.running() || {}).until; i += 1) await new Promise((ok) => { setTimeout(ok, 10); });
+  trials.gatewayHas(gw);
+  trials.keep(trials.running().id, { userId: kim.id, ip: '203.0.113.9' });
+  await w.requests._idle();
+  return gc('gc_wait', { request: r.request });
+};
 const human = (name) => Number(w.db.prepare("INSERT INTO users (username, display_name, password_hash, role, enabled) VALUES (?, ?, 'x', 'user', 1)").run(`u${++g}`, name).lastInsertRowid);
 /** The filter of this gateway as it is, for „everything as before“. */
 const all = () => JSON.stringify(dns.get(gw));
@@ -95,13 +106,17 @@ describe('the filter', () => {
     dns.createProfile(gw, { ...KIDS, users: [mia] });
     require('../src/services/homeInternet').pause(mia, new Date(Date.now() + 3600000).toISOString());
     const r = await change('home.dns_switch', { on: false });
-    assert.deepEqual(await warnings(r), ['dns_off_names', 'dns_off_lists', 'dns_off_profiles', 'dns_off_pauses']);
+    assert.deepEqual(await warnings(r), ['trial_first', 'trial_gateway', 'dns_off_names', 'dns_off_lists', 'dns_off_profiles', 'dns_off_pauses']);
     const l = await lines(r);
     for (const x of ['profile_ends Kinder', 'pause_ends Mia', 'no_longer_blocked mcp.word.dns_what ads,malware']) assert.ok(l.includes(x), `${x}: ${l}`);
     drop();
     const both = await gc('gc_change', { steps: [{ function: 'home.dns_switch', params: { gateway: gw, on: false } }, { function: 'home.dns_exceptions', params: { gateway: gw, add: 'a.example.com' } }], request_key: `key-${String(++n).padStart(8, '0')}` });
-    assert.equal(both.error, 'apart');
-    await thereAndBack('home.dns_switch', { on: false }, (s) => assert.equal(s.enabled, false));
+    assert.equal(both.error, 'alone');
+    const was = all();
+    const d = await kept(await change('home.dns_switch', { on: false }));
+    assert.deepEqual([d.state, dns.get(gw).enabled], ['done', false], JSON.stringify(d));
+    assert.equal((await kept(await undo(d))).state, 'done');
+    assert.equal(all(), was, 'everything as before');
     assert.equal((await change('home.dns_switch', { on: true })).error, 'no_change');
   });
 
