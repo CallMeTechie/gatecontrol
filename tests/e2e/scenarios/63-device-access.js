@@ -135,11 +135,12 @@ module.exports = (ctx) => {
       await page.goto(BASE + '/settings/gefahr');
       await page.setInputFiles('#st-rs-file', { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 5, created_at: '2026-01-01T00:00:00.000Z', data: { peers: [{ name: 'e2e-old', public_key: 'e2e-old-key', allowed_ips: '10.8.0.240/32', enabled: 1 }], routes: [], settings: [], webhooks: [] } })) });
       await until(page, () => !document.getElementById('st-rs-go').hidden);
+      step('… and that a gateway which is not in it goes, with the settings at home', /(not in the backup and is removed|steht nicht in der Sicherung)/.test(await page.textContent('#st-rs-preview')));
       step('… whose time rules find nobody in it is named', await page.$eval('.st-rules-line', (e) => /nas/i.test(e.textContent)).catch(() => false));
       await page.locator('#st-rs-preview').scrollIntoViewIfNeeded();
       await shot(page, 'device-access-backup-preview');
       await page.click('#st-rs-go');
-      step('putting in a backup says that devices locked since get in again', /(locked or deleted since|gesperrte oder gelöschte Geräte)/.test(await asks(page)));
+      step('putting in a backup says that devices deleted since get in again', /(deleted since then get back|gelöschte Geräte kommen)/.test(await asks(page)));
       await shot(page, 'device-access-backup');
       await page.keyboard.press('Escape');
       withDb((db) => db.prepare('DELETE FROM access_rules WHERE id = ?').run(rule));
