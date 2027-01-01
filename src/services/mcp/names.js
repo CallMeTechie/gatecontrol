@@ -55,4 +55,11 @@ function inVpn(name) {
   return getDb().prepare('SELECT name, hostname FROM peers').all().some((p) => [p.name, p.hostname].some((n) => n && (mine.includes(fold(n)) || (key(n) !== null && mine.includes(key(n))))));
 }
 
-module.exports = { deviceOf, inHome, inVpn, looksLikeAddress, twin, fold, DAYS };
+/** The other way round: is a device of a home network called like this? */
+function atHome(name) {
+  const key = require('../remote/candidates').nameKey;
+  const mine = [fold(name), key(name)].filter(Boolean);
+  return getDb().prepare('SELECT DISTINCT name, hostname FROM netwatch_devices').all().some((d) => [d.name, d.hostname].some((n) => n && (mine.includes(fold(n)) || (key(n) !== null && mine.includes(key(n))))));
+}
+
+module.exports = { deviceOf, inHome, inVpn, atHome, looksLikeAddress, twin, fold, DAYS };

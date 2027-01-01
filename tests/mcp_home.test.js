@@ -306,6 +306,39 @@ describe('nothing is claimed that is not certain', () => {
     assert.deepEqual(sent, []);
   });
 
+  it('counts every way by what it leads to: another gateway, the address in the VPN, names, copies, paths, ranges', async () => {
+    can();
+    w.db.prepare("UPDATE gateway_meta SET lan_ip = '192.168.1.20' WHERE peer_id = ?").run(gw);
+    const other = (await gateways.createGateway({ name: `pi-${++g}` })).peer.id;
+    const nets = (id, cidr) => w.db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio'], lan_subnets: [{ cidr }] } }), id);
+    const vpn = w.db.prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(gw).allowed_ips.split('/')[0];
+    const via = (id, host, port = 8090, more = {}) => ({ target_kind: 'gateway', target_peer_id: id, target_lan_host: host, target_lan_port: port, ...more });
+    const at = async (o) => {
+      w.db.prepare('DELETE FROM routes').run();
+      drop();
+      const r = { domain: `w${++g}.example.com`, target_ip: '10.8.0.99', target_port: 80, route_type: 'http', enabled: 1, external_enabled: 1, ...o };
+      w.db.prepare(`INSERT INTO routes (${Object.keys(r).join(',')}) VALUES (${Object.keys(r).map(() => '?').join(',')})`).run(...Object.values(r));
+      const x = await change('home.open_for_alexa');
+      return x.reason || x.state;
+    };
+    const ways = {
+      'its address at home, through another gateway': via(other, '192.168.1.20'), 'a name through it': via(gw, 'raspberrypi.local'), 'its VPN address through another gateway': via(other, vpn),
+      'its VPN address': { target_ip: vpn, target_port: 8090 }, 'the gateway as a device': { peer_id: gw, target_port: 8090 },
+      'a range': { route_type: 'l4', domain: null, l4_protocol: 'tcp', l4_listen_port: '8080-8100', peer_id: gw, target_port: 8080 },
+      'a copy': { peer_id: pc, mirror_enabled: 1, mirror_targets: JSON.stringify([{ peer_id: gw, port: 8090 }]) }, 'one of several': { peer_id: pc, backends: JSON.stringify([{ peer_id: pc, port: 80 }, { peer_id: gw, port: 8090 }]) },
+      'a path': via(gw, '192.168.1.77', 80, { paths: JSON.stringify([{ prefix: '/x', target_host: '127.0.0.1', target_port: 8090, strip_prefix: true }]) }),
+    };
+    for (const [name, o] of Object.entries(ways)) assert.equal(await at(o), 'reachable_from_internet', name);
+    for (const [name, o] of Object.entries({ 'another port': via(gw, '127.0.0.1', 8091), 'the other gateway itself': via(other, '127.0.0.1'), 'another device': via(gw, '192.168.1.77'), 'only in the VPN': via(gw, '127.0.0.1', 8090, { external_enabled: 0 }) })) assert.equal(await at(o), 'waiting', name);
+    // another house, where the gateway has the same address, or other networks
+    w.db.prepare("UPDATE gateway_meta SET lan_ip = '192.168.1.20' WHERE peer_id = ?").run(other);
+    assert.equal(await at(via(other, '192.168.1.20')), 'waiting');
+    nets(gw, '192.168.1.0/24');
+    nets(other, '192.168.7.0/24');
+    assert.equal(await at(via(other, 'phoscon.local')), 'waiting');
+    w.db.prepare('DELETE FROM routes').run();
+  });
+
   it('an address that is switched off is called that; every change of it while the request waits ends it', async (t) => {
     can();
     smart(t);
@@ -348,6 +381,8 @@ describe('nothing is claimed that is not certain', () => {
     const m = t.mock.method(wizard, 'linkSmarthome', async () => { throw new wizard.WizardError('smarthome_failed', 502); });
     assert.equal((await yes(await change('home.connect_smarthome'))).state, 'needs_attention', 'Zigbee was open already');
     m.mock.restore();
+    t.mock.method(wizard, 'connectSmarthome', async () => { throw new wizard.WizardError('limit_http_routes', 403, { feature: 'http_routes' }); });
+    assert.equal((await yes(await change('home.connect_smarthome'))).state, 'failed', 'the licence said no before anything was done');
     features.set(gw, { radio: { stack: 'zigbee2mqtt' } });
     for (const f of open) assert.equal((await change(f)).reason, 'not_deconz');
   });
@@ -357,7 +392,8 @@ describe('nothing is claimed that is not certain', () => {
     answer = null;
     for (const f of ['home.scan', 'home.measure_wifi']) for (const again of [false, true]) assert.equal((await change(f)).state, 'failed', `${f} ${again}`);
     for (const again of [false, true]) assert.equal((await yes(await change('home.search_lamps'))).state, 'failed', String(again));
-    assert.equal((await yes(await change('home.open_for_alexa'))).state, 'needs_attention');
+    require('../src/services/homeCache').set(gw, { enabled: true });
+    for (const f of ['home.open_for_alexa', 'home.reconnect_zigbee', 'home.clear_cache']) assert.equal((await yes(await change(f))).state, 'needs_attention', f);
     answer = { status: 503, body: { error: 'not_running' } };
     assert.equal((await yes(await change('home.open_for_alexa'))).state, 'failed');
     answer = { status: 202, body: {} };
@@ -451,6 +487,22 @@ describe('who is meant', () => {
     assert.equal((await change('home.rename_device', { device: d, name: 'Kamera Tor' })).state, 'done');
   });
 
+  it('a device in the VPN gets a name of one at home: asks as well', async () => {
+    areas({ home: 'alone', devices: 'alone', personal: 'ask' });
+    device({ name: 'Bürolampe', hostname: 'lampe-7' });
+    const other = w.peer(`laptop${++g}`, `10.8.0.${100 + (g % 100)}`);
+    const rename = (name) => gc('gc_change', { steps: [{ function: 'peers.rename', params: { id: other, name } }], request_key: `key-${String(++n).padStart(8, '0')}` });
+    for (const name of ['lampe-7', 'Lampe 7']) {
+      const r = await rename(name);
+      assert.equal(r.state, 'waiting', name);
+      assert.deepEqual((await texts(r)).warnings, ['name_like_home']);
+      drop();
+    }
+    assert.equal((await rename('ganz-anders')).state, 'done');
+    const h = await gc('gc_change', { steps: [{ function: 'peers.hostname', params: { id: other, hostname: 'lampe-7' } }], request_key: `key-${String(++n).padStart(8, '0')}` });
+    assert.deepEqual((await texts(h)).warnings, ['name_like_home']);
+  });
+
   it('forgetting says which profile and pause go with the device, and holds only while they are the same', async () => {
     const dns = require('../src/services/homeDns');
     dns.setGeneral(gw, { enabled: true });
@@ -500,7 +552,12 @@ describe('who is meant', () => {
     for (const id of [plain, owned, 999999]) for (const [f, more] of [['home.rename_device', { name: 'Radio' }], ['home.forget_device', {}]]) all.push(await change(f, { device: id, ...more }));
     for (const kind of ['attack', 'sensor']) all.push(await change('home.alarm_seen', { kind }));
     assert.equal(new Set(all.map((x) => JSON.stringify(x))).size, 1, JSON.stringify(all));
-    assert.deepEqual([all[0].error, all[0].needs], ['refused', 'personal']);
+    assert.equal(all[0].error, 'not_available_yet');
+    for (const f of ['home.rename_device', 'home.forget_device', 'home.alarm_seen']) {
+      assert.equal((await gc('gc_describe', { function: f })).stage, 'not_available_yet', f);
+      assert.equal((await gc('gc_find', { words: f.replace(/[._]/g, ' ') })).functions.find((x) => x.function === f).stage, 'not_available_yet', f);
+    }
+    assert.equal((await gc('gc_describe', { function: 'home.rename_sensor' })).stage, 'ask');
     device({ name: 'Bad' });
     w.db.prepare("INSERT INTO gateway_ble_sensors (peer_id, mac, format, accepted, label, reported_at) VALUES (?, ?, 'bthome', 1, 'Keller', 1)").run(gw, MAC);
     for (const name of ['Bad', 'Garten']) assert.equal((await change('home.rename_sensor', { sensor: MAC, name })).state, 'waiting', name);

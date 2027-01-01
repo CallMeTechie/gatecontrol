@@ -39,9 +39,12 @@ const later = (e) => ({
     return online(p.gateway) ? out : { ...out, arrived: false, say: 'The gateway is offline. This reaches it only when it is back; tell the person.' };
   },
 });
-/** Who is at home stays closed: without that right every answer is the same, whether the device is there or not. The way back of what was done stays open. */
+/**
+ * Who is at home stays closed: without that right every answer is the same, whether the device is there or not. The way back
+ * of what was done stays open. With `right` in the entry, so that it is not offered before.
+ */
 function mayKnow(p, ctx) {
-  if (ctx && ctx.access && !ctx.undo && require('../../accesses').areasOf(ctx.access).personal === 'off') throw new McpError('refused', { needs: 'personal' });
+  if (ctx && ctx.access && !ctx.undo && require('../../accesses').areasOf(ctx.access).personal === 'off') throw new McpError('not_available_yet');
   return p;
 }
 const line = (id) => ['gateway', { device: names.deviceOf(id) }];
@@ -118,15 +121,6 @@ function twice(g, name, mac) {
   const all = [...getDb().prepare(`SELECT mac, COALESCE(NULLIF(name, ''), hostname) AS name FROM netwatch_devices WHERE peer_id IN (${marks(ids)})`).all(...ids), ...getDb().prepare(`SELECT mac, COALESCE(NULLIF(label, ''), adv_name) AS name FROM gateway_ble_sensors WHERE peer_id IN (${marks(ids)})`).all(...ids)];
   return all.some((x) => x.mac !== mac && x.name && names.fold(x.name) === names.fold(name));
 }
-/** What the DNS filter does with a device because of whom it belongs to, or because somebody put it into a profile: gone with it. */
-function kept(g, now) {
-  const dns = require('../../../homeDns');
-  const ids = homeOf(g);
-  const rows = getDb().prepare(`SELECT id, mac, owner_user_id FROM netwatch_devices WHERE mac = ? AND peer_id IN (${marks(ids)})`).all(now.mac, ...ids);
-  const profiles = ids.map((id) => { const s = dns.get(id); const pid = dns.assignment(id, s, rows).get(now.mac); return pid ? s.profiles.find((x) => x.id === pid).name : null; }).filter(Boolean);
-  const pauses = now.entries.map((x) => (x.owner === null ? null : require('../../../homeInternet').current(x.owner).pause)).filter(Boolean);
-  return { profiles: [...new Set(profiles)].sort(), pause: pauses.length ? Math.max(...pauses) : null };
-}
 function sensor({ gateway: g, sensor: mac }) {
   const at = gateway(g);
   const s = getDb().prepare('SELECT label, adv_name, accepted, encrypted FROM gateway_ble_sensors WHERE peer_id = ? AND mac = ?').get(g, mac);
@@ -156,24 +150,12 @@ const cacheOf = (id) => { const s = require('../../../homeCache').get(id); retur
 const gigabytes = (bytes) => Math.round(bytes / GB * 10) / 10;
 
 const wizard = () => require('../../../gatewayWizard');
-/** Every web address and port that leads to deCONZ on this gateway, also one the assistant would not use: while it takes new apps, all of them count. */
-function waysTo(id) {
-  const ports = new Set([require('../../../homeRadio').DECONZ_PORT, require('../../../homeRadio').deconzPort(id)]);
-  const row = wizard().gatewayRow(id);
-  const lan = row && row.lan_ip ? String(row.lan_ip).toLowerCase() : null;
-  const itself = (h) => { const x = String(h || '').toLowerCase().replace(/^\[(.*)\]$/, '$1'); return /^(?:127\.|0\.0\.0\.0$|::1$|localhost$)/.test(x) || (lan !== null && x === lan); };
-  const pools = getDb().prepare('SELECT pool_id FROM gateway_pool_members WHERE peer_id = ?').all(id).map((x) => x.pool_id);
-  const several = (v) => { try { const l = JSON.parse(v || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } };
-  return getDb().prepare('SELECT * FROM routes ORDER BY id').all().filter((r) => (r.target_kind === 'gateway'
-    ? (r.target_peer_id === id || pools.includes(r.target_pool_id)) && itself(r.target_lan_host) && ports.has(Number(r.target_lan_port || r.target_port))
-    : (r.peer_id === id && ports.has(Number(r.target_port))) || several(r.backends).some((t) => t && t.peer_id === id && ports.has(Number(t.port)))));
-}
 /** The address Phoscon has or gets, and everything that decides who reaches it. */
 function phoscon(id) {
   const row = wizard().gatewayRow(id);
   if (!row) throw new McpError('not_found', { field: 'gateway' });
   const route = wizard().findDeconzRoute(id, row.lan_ip);
-  const ways = waysTo(id);
+  const ways = require('./phoscon').waysTo(id);
   return {
     address: route ? route.domain : wizard().suggestDeconzDomain(row), there: !!route, on: !route || route.enabled === 1, opens: !!route && route.enabled !== 1 && route.external_enabled === 1,
     outside: ways.filter((r) => r.enabled === 1 && r.external_enabled === 1).map((r) => r.id), sum: place.sum(ways.map((r) => ({ route: place.strip('routes', r), rest: place.onRoute(r.id) }))),
@@ -231,7 +213,7 @@ module.exports = {
     de: 'Notleitung testen', en: 'Test the backup line', out: started('home.uplink, in a minute'),
   })),
   'home.reconnect_zigbee': ask({
-    route: 'POST /gateways/:id/radio/zigbee/retry', word: 'home_zigbee_again', cap: 'radio', every: 60, warnings: ['zigbee_key'],
+    route: 'POST /gateways/:id/radio/zigbee/retry', word: 'home_zigbee_again', cap: 'radio', every: 60, warnings: ['zigbee_key'], unseen: unreachable,
     de: 'Gateway neu mit dem Zigbee-Dienst verbinden', en: 'Connect the gateway to the Zigbee service again', out: started('home.radio'),
   }),
   'home.search_lamps': ask({
@@ -259,7 +241,7 @@ module.exports = {
   },
   'home.rename_device': {
     route: 'PUT /gateways/:id/netwatch/devices/:deviceId', partial: true, area: 'home', effect: 'change', always: false, why: 'The name is shown and put back at once. It is more than that where a device in the VPN has the same name (the remote access takes both for one), where another one at home has it, and at a device that is new, watched, belongs to somebody or stands differently at another gateway: there it asks.',
-    de: 'Gerät im Heimnetz umbenennen', en: 'Rename a device in the home network', params: { gateway: GW, device: DEVICE, name: { ...NAME, max: 80 } }, clean: mayKnow,
+    de: 'Gerät im Heimnetz umbenennen', en: 'Rename a device in the home network', params: { gateway: GW, device: DEVICE, name: { ...NAME, max: 80 } }, right: 'personal', clean: mayKnow,
     state: device,
     plan(p, now, ctx) {
       const { next, back: could } = named(p, now, 80, ctx);
@@ -281,7 +263,7 @@ module.exports = {
   },
   'home.rename_sensor': {
     route: 'PUT /gateways/:id/radio/sensors/:mac', partial: true, area: 'home', effect: 'change', always: false, why: 'The name of a sensor is only shown and is put back at once; it asks when something else at home has it.',
-    de: 'Bluetooth-Sensor umbenennen', en: 'Rename a Bluetooth sensor', params: { gateway: GW, sensor: SENSOR, name: { ...NAME, max: 60 } }, clean: cleanSensor,
+    de: 'Bluetooth-Sensor umbenennen', en: 'Rename a Bluetooth sensor', params: { gateway: GW, sensor: SENSOR, name: { ...NAME, max: 60 } }, aloneWith: 'personal', clean: cleanSensor,
     state: sensor,
     plan(p, now, ctx) {
       if (!now.taken) throw no('sensor', 'not_taken_over');
@@ -301,11 +283,11 @@ module.exports = {
   },
   'home.forget_device': {
     route: 'DELETE /gateways/:id/netwatch/devices/:deviceId', area: 'home', effect: 'hard', deletes: true,
-    de: 'Gerät im Heimnetz vergessen', en: 'Forget a device in the home network', params: { gateway: GW, device: DEVICE }, clean: mayKnow,
-    state(p) { const d = device(p); return { ...d, ...kept(p.gateway, d) }; },
+    de: 'Gerät im Heimnetz vergessen', en: 'Forget a device in the home network', params: { gateway: GW, device: DEVICE }, right: 'personal', clean: mayKnow,
+    state: (p) => ({ ...device(p), loses: require('../../../netwatch').losesWith(p.gateway, p.device) }),
     plan: (p, now) => ({
       target: `lan:${now.mac}`, did: ['home_device_forgotten', { name: called(now, now.mac) }], lines: [line(p.gateway), ['home_device', deviceNamed(now)], ['mac', now.mac], ...entryLines(now)],
-      warnings: ['device_comes_back', ...(now.entries.some((x) => x.owner !== null) ? ['device_of_somebody'] : []), ...now.profiles.map((name) => ['device_loses_profile', { name }]), ...(now.pause ? ['device_loses_pause'] : []), 'no_way_back'],
+      warnings: ['device_comes_back', ...(now.entries.some((x) => x.owner !== null) ? ['device_of_somebody'] : []), ...now.loses.profiles.map((name) => ['device_loses_profile', { name }]), ...(now.loses.paused ? ['device_loses_pause'] : []), 'no_way_back'],
     }),
     call: (p) => ({ params: { id: p.gateway, deviceId: p.device } }), out: () => ({ forgotten: true }),
   },
@@ -361,14 +343,14 @@ module.exports = {
     call: (p) => ({ params: { id: p.gateway }, body: { ...(p.on === undefined ? {} : { enabled: p.on }), ...(p.gigabytes === undefined ? {} : { maxBytes: p.gigabytes * GB }) } }), out: () => ({ changed: true }),
   }),
   'home.clear_cache': {
-    route: 'POST /gateways/:id/cache/clear', area: 'home', effect: 'hard', deletes: true,
+    route: 'POST /gateways/:id/cache/clear', area: 'home', effect: 'hard', deletes: true, unseen: unreachable,
     de: 'Heim-Zwischenspeicher leeren', en: 'Empty the home cache', params: { gateway: GW },
     state: ({ gateway: id }) => ({ ...gateway(id), ready: cacheOf(id).on }),
     plan(p, now) { is(now); if (!now.ready) throw no('gateway', 'switched_off_there'); return { target: `cache:${p.gateway}`, did: ['home_cache_emptied', { device: now.name }], lines: [line(p.gateway)], warnings: ['cache_fills_again', 'no_way_back'] }; },
     call: (p) => ({ params: { id: p.gateway } }), out: () => ({ emptied: true }),
   },
   'home.connect_smarthome': {
-    route: 'POST /gateways/:id/smarthome', area: 'home', effect: 'hard', slow: () => true, patience: 150000, unseen: (x) => !x || !x.extra || !BEFORE.test(x.extra.reason || ''),
+    route: 'POST /gateways/:id/smarthome', area: 'home', effect: 'hard', slow: () => true, patience: 150000, unseen: (x) => !x || (x.code !== 'license_limit' && !BEFORE.test((x.extra && x.extra.reason) || '')),
     de: 'Zigbee eines Gateways mit Smart Home verbinden', en: 'Connect the Zigbee of a gateway to Smart Home', params: { gateway: GW },
     state: ({ gateway: id }) => ({ ...gateway(id), phoscon: phoscon(id) }),
     plan(p, now) {
@@ -384,7 +366,7 @@ module.exports = {
   },
   'home.alarm_seen': {
     route: 'POST /gateways/:id/wlan/ack', area: 'home', effect: 'hard',
-    de: 'WLAN-Alarm als gesehen markieren', en: 'Mark a Wi-Fi alarm as seen', params: { gateway: GW, kind: { type: 'choice', of: ['attack', 'sensor'], say: 'attack: devices were cut off; sensor: the radio sensor is down' } }, clean: mayKnow,
+    de: 'WLAN-Alarm als gesehen markieren', en: 'Mark a Wi-Fi alarm as seen', params: { gateway: GW, kind: { type: 'choice', of: ['attack', 'sensor'], say: 'attack: devices were cut off; sensor: the radio sensor is down' } }, right: 'personal', clean: mayKnow,
     state(p) {
       const at = p.kind === 'sensor' ? p.gateway : require('../../../wlanGuard').watcherOf(p.gateway);
       return { ...gateway(p.gateway), alarm: getDb().prepare('SELECT id, started_at AS since FROM wlan_incidents WHERE peer_id = ? AND kind = ? AND ended_at IS NULL AND acked_at IS NULL ORDER BY id DESC').get(at, p.kind) || null };

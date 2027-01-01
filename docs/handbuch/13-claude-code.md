@@ -52,8 +52,8 @@ Es fragt auch immer, bevor es ein Gerät ein- oder ausschaltet, seinen Namen im 
 ändert oder die Liste der Standorte bearbeitet. Deine eigenen Geräte und den Rechner,
 auf dem es arbeitet, kann es gar nicht ausschalten.
 
-Im Heimnetz sucht, misst und benennt Claude allein, wenn du es erlaubst. Es fragt
-immer, bevor es etwas ein- oder ausschaltet, etwas vergisst oder leert, die
+Im Heimnetz sucht und misst Claude allein, wenn du es erlaubst. Es fragt immer, bevor es
+einen Sensor umbenennt, etwas ein- oder ausschaltet, etwas vergisst oder leert, die
 Internetleitung misst oder Zigbee für neue Apps öffnet. Welche Geräte zu Hause sind,
 sieht es dabei nicht. Deshalb kann es einzelne Geräte dort noch nicht umbenennen oder
 vergessen und keinen WLAN-Alarm als gesehen markieren.

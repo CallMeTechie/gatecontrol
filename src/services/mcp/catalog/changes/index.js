@@ -32,6 +32,9 @@
 //   unseen(error)            it did not work, and state() cannot show what it left behind (error null: nobody knows why):
 //                            true → „bitte nachsehen“ instead of „as before“
 //   outcome(result)          → { did?, sum? } other words for the log, when less came of it than `did` says
+//   right                    an area that has to be on as well („personal“: it would say who is at home). Until then it is
+//                            listed as not available yet, and every call answers the same (clean)
+//   aloneWith                the same only for running alone: without it, it asks
 //   deletes, rev             ../../brake.js; ../../functions.js loosened()
 //   out(body)                → what the model gets, named by hand
 //
