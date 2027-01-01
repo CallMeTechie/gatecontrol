@@ -1235,6 +1235,19 @@ async function restoreBackup(backup) {
       })()
     );
 
+    // Whose device it is stands there by number. A file without the numbers of its people says it another
+    // way (backupKeep.js namesOfNumbers); a number nobody can place is nobody's.
+    const remapUsers = userRefs ? userIdMap : Array.isArray(users) && users.length ? kept.numbers(userIdByName) : null;
+    if (remapUsers) {
+      const own = db.prepare('UPDATE peers SET user_id = ?, last_user_id = ? WHERE id = ?');
+      for (const p of peers) {
+        const id = peerIdMap.get(p.name);
+        if (!id || (p.user_id == null && !p.last_user_id)) continue;
+        const now = (n) => (n == null ? null : remapUsers.get(Number(n)) || null);
+        own.run(now(p.user_id), p.last_user_id === undefined ? null : now(p.last_user_id) || 0, id);
+      }
+    }
+
     // from before peers.last_user_id: only the present person is known, as in migration 193
     if (peers.length && !peers.some((p) => 'last_user_id' in p)) db.prepare('UPDATE peers SET last_user_id = COALESCE((SELECT id FROM users WHERE id = peers.user_id AND system_account IS NULL), 0)').run();
 
@@ -1244,7 +1257,6 @@ async function restoreBackup(backup) {
     if (Array.isArray(groupRows)) {
       restoreGroups(db, { groups: groupRows, members: groupMembers, invites: groupInvites }, userIdByName);
     }
-    const remapUsers = userRefs ? userIdMap : null;
 
     // Directory connections, links and conflicts — replaced only when the
     // backup has them (older backups: the connections stay).

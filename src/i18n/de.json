@@ -5554,6 +5554,7 @@
   "st.bk.opens": "Wieder aus dem Internet erreichbar: {{names}}.",
   "st.bk.bares": "Danach mit weniger Schutz aus dem Internet erreichbar: {{names}}. Heute verlangen diese Einträge zum Beispiel eine Anmeldung, in der Sicherung nicht.",
   "st.bk.accesses": "Diese Zugänge ohne Gerät gibt es heute nicht, sie gelten danach wieder: {{names}}.",
+  "st.bk.owners": "{{names}}: gehört danach niemandem oder jemand anderem als heute. Die App auf dem Gerät bleibt verbunden. Prüfe danach, wem das Gerät gehört.",
   "st.bk.no_admin": "Diese Sicherung lässt sich so nicht einspielen: Danach gäbe es keinen Administrator, der sich anmelden kann. Wer in der Sicherung Administrator ist, ist heute gesperrt oder fehlt. Entsperre zuerst einen davon oder nimm eine neuere Sicherung. Es wurde nichts geändert.",
   "st.bk.done_accounts": "Hatte jemand Fremdes Zugang? Dann sieh die Passkeys und verbundenen Konten deiner Benutzer durch. Sie sind geblieben, wie sie waren.",
   "st.bk.rules_lost": "{{names}}: hat heute Zeitregeln, ist in der Sicherung aber nicht sicher wiederzuerkennen. Prüfe die Zeiten nach dem Einspielen, auch unter dem früheren Namen.",
