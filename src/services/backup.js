@@ -254,6 +254,7 @@ function exportTables(db) {
     color: g.color,
     description: g.description,
     created_at: g.created_at,
+    client_policy: g.client_policy,
   }));
 
   // ── peers (all columns; resolve group_id → group_name) ──────
@@ -265,6 +266,7 @@ function exportTables(db) {
     entry.group_name = p.group_id
       ? (db.prepare('SELECT name FROM peer_groups WHERE id = ?').get(p.group_id)?.name || null)
       : null;
+    entry.access_rules = require('./backupRules').rulesOf(db, 'peer', p.id);
     delete entry.id;
     delete entry.group_id;
     delete entry.announce_by;
@@ -275,6 +277,12 @@ function exportTables(db) {
   const routeCols = columnsOf(db, 'routes');
   const rawRoutes = db.prepare('SELECT * FROM routes').all();
   const peerNameById = new Map(rawPeers.map(p => [p.id, p.name]));
+  // groups of gateways, and the names beside the numbers of other rows (backupTargets.js)
+  const targets = require('./backupTargets');
+  const gatewayPools = targets.pools(db);
+  const poolNameById = new Map(gatewayPools.map((p) => [p.pool_ref, p.name]));
+  const zoneById = new Map(db.prepare('SELECT id, domain FROM domains').all().map((d) => [d.id, d.domain]));
+  const byNumber = [(id) => peerNameById.get(id), (id) => poolNameById.get(id)];
   const routes = rawRoutes.map(r => {
     const entry = pickColumns(r, routeCols);
     entry.peer_name = r.peer_id ? (peerNameById.get(r.peer_id) || null) : null;
@@ -289,6 +297,8 @@ function exportTables(db) {
     try {
       entry.group_refs = db.prepare('SELECT group_id FROM route_group_acl WHERE route_id = ? ORDER BY group_id').all(r.id).map(g => g.group_id);
     } catch { entry.group_refs = []; }
+    Object.assign(entry, targets.names(r, ...byNumber));
+    entry.access_rules = require('./backupRules').rulesOf(db, 'route', r.id);
     delete entry.id;
     delete entry.peer_id;
     delete entry.target_peer_id;
@@ -309,6 +319,7 @@ function exportTables(db) {
       rdpRoutes = rawRdp.map(rr => {
         const entry = pickColumns(rr, rdpCols);
         entry.gateway_peer_name = rr.gateway_peer_id ? (peerNameById.get(rr.gateway_peer_id) || null) : null;
+        entry.target_pool_name = poolNameById.get(rr.gateway_pool_id) || null;
         delete entry.id;
         delete entry.gateway_peer_id;
         // L4-link is re-created by the service layer on sync — don't persist the fk
@@ -328,6 +339,7 @@ function exportTables(db) {
       serviceBundles = db.prepare('SELECT * FROM service_bundles').all().map(sb => {
         const entry = pickColumns(sb, sbCols);
         entry.bundle_ref = sb.id;
+        entry.zone = sb.domain_id == null ? null : zoneById.get(sb.domain_id) || null;
         delete entry.id;
         return entry;
       });
@@ -519,6 +531,9 @@ function exportTables(db) {
       tags,
       gateway_locations: gatewayLocations,
       gateway_meta: gatewayMeta,
+      gateway_pools: gatewayPools,
+      domains: require('./backupZones').domains(db, ...byNumber),
+      egress_routes: require('./backupZones').ways(db, ...byNumber),
       settings,
       webhooks,
       route_auth: routeAuth,
@@ -886,6 +901,9 @@ function validateBackup(backup) {
     if (r.l4_listen_port && !parsePortRange(String(r.l4_listen_port))) errors.push(`Route #${i + 1}: invalid listen port`);
   }
 
+  errors.push(...require('./backupRules').validate(backup.data));
+  errors.push(...require('./backupTargets').validate(backup.data));
+  errors.push(...require('./backupZones').validate(backup.data));
   errors.push(...require('./plugins/backup').validate(backup.data.plugins));
   errors.push(...require('./builtinBackup').validate(backup.data.builtin_integrations));
   errors.push(...require('./bridges/backup').validate(backup.data.bridges));
@@ -907,6 +925,13 @@ function validateBackup(backup) {
 /**
  * Get summary of backup contents
  */
+/** Entries without a target in this file, and those that stay with the gateway that stood in (backupTargets.js) */
+function targetsLook(data) { return { ...require('./backupTargets').look(data, require('./backupKeep').known(data)), ways: require('./backupZones').look(data, require('./backupKeep').known(data)) }; }
+function rulesLook(data) {
+  const { lost, without } = require('./backupRules').look(data, require('./backupKeep').known(data));
+  return { rules_lost: lost, rules_without: without };
+}
+
 function getBackupSummary(backup) {
   const d = backup.data || {};
   return {
@@ -939,8 +964,11 @@ function getBackupSummary(backup) {
     plugin_aware: backup.version >= 5 && Array.isArray(d.plugins),
     // the messenger bridges' state: { snapshot, at, bytes, rooms } or null
     bridges: require('./bridges/backup').summaryOf(d.bridges),
-    // devices and entries whose time rules find nobody in this file (backupRules.js)
-    rules_lost: require('./backupRules').look(d),
+    // what stays as it is today, and what does not come back (backupKeep.js)
+    ...require('./backupKeep').look(d),
+    targets: targetsLook(d),
+    // devices and entries whose time rules may find nobody in this file, and a file that has none (backupRules.js)
+    ...rulesLook(d),
   };
 }
 
@@ -1095,10 +1123,18 @@ async function restoreBackup(backup) {
   // the off-site targets stay; the peer / route of their "Verbindung" is found again by name / domain
   let offsiteVia = [];
   try { offsiteVia = require('./offsite').viaSnapshot(db); } catch (err) { logger.warn({ err: err.message }, 'backup restore: off-site connections not noted'); }
-  const rulesLost = require('./backupRules').look(backup.data);
+  const looked = require('./backupKeep').look(backup.data);
+  const rulesLooked = rulesLook(backup.data);
+  const targetsLooked = targetsLook(backup.data);
+  let zones = null;
+  // nobody could sign in to put it right
+  if (looked.no_admin) throw Object.assign(new Error('Backup restore refused: no active administrator would be left'), { code: 'no_admin' });
   const restore = db.transaction(() => {
     // the times in which devices and entries may be reached go along to their new numbers (backupRules.js)
-    const settleRules = require('./backupRules').keep(db);
+    const timeRules = require('./backupRules').keep(db);
+    const known = require('./backupKeep').known(backup.data);
+    const numbers = require('./backupTargets').today(db, backup.data, known);
+    zones = require('./backupZones').start(db, backup.data);
     // Plans of the assistant: no open one survives, the emergency stop does (docs/feature-ki-assistent-plaene.md)
     const settlePlans = require('./assistant/plans').beforeRestore();
     // addresses in the VPN of today: not for a new device until the web server has the restored lists
@@ -1110,6 +1146,8 @@ async function restoreBackup(backup) {
     require('./netTrial').dropAll();
     // results of quick actions still to come: for accounts and plugins of before (docs/plugins.md "Results that come later")
     require('./plugins/actionResults').dropAll();
+    // what is surely the same today keeps its row, and with it what hangs on it (backupKeep.js)
+    const kept = require('./backupKeep').keep(db, backup.data);
     // Clear existing data in dependency order
     db.prepare('DELETE FROM route_peer_acl').run();
     db.prepare('DELETE FROM route_auth_otp').run();
@@ -1118,12 +1156,13 @@ async function restoreBackup(backup) {
     try { db.prepare('DELETE FROM rdp_sessions').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing rdp_sessions failed (table may be absent)'); }
     try { db.prepare('DELETE FROM rdp_routes').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing rdp_routes failed (table may be absent)'); }
     try { db.prepare('DELETE FROM service_bundles').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing service_bundles failed (table may be absent)'); }
-    try { db.prepare('DELETE FROM api_tokens').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing api_tokens failed (table may be absent)'); }
+    // … but those of devices that stay: they have what they have today
+    kept.clearTokens();
     try { db.prepare('DELETE FROM gateway_meta').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing gateway_meta failed (table may be absent)'); }
     try { db.prepare('DELETE FROM gateway_locations').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing gateway_locations failed (table may be absent)'); }
-    db.prepare('DELETE FROM routes').run();
-    db.prepare('DELETE FROM peers').run();
-    db.prepare('DELETE FROM peer_groups').run();
+    kept.clear('routes');
+    kept.clear('peers');
+    kept.clear('peer_groups');
     db.prepare('DELETE FROM settings').run();
     db.prepare('DELETE FROM webhooks').run();
     try { db.prepare('DELETE FROM tags').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing tags failed (table may be absent)'); }
@@ -1133,7 +1172,7 @@ async function restoreBackup(backup) {
     if (Array.isArray(users) && users.length > 0) {
       // the assistant's history is in no backup, and the number of an account may mean somebody else now
       require('./assistant/store').wipe();
-      try { db.prepare('DELETE FROM users').run(); } catch (err) { logger.warn({ err: err.message }, 'backup restore: clearing users failed'); }
+      kept.clear('users');
     }
 
     // Restore peer_groups
@@ -1144,7 +1183,9 @@ async function restoreBackup(backup) {
       );
       for (const g of peerGroups) {
         const result = insertGroup.run(g.name, g.color || '#6b7280', g.description || null, g.created_at || null);
-        groupIdMap.set(g.name, result.lastInsertRowid);
+        // what its devices are told by it; a file from before that says nothing (backupKeep.js)
+        if (typeof g.client_policy === 'string') db.prepare('UPDATE peer_groups SET client_policy = ? WHERE id = ?').run(g.client_policy, result.lastInsertRowid);
+        groupIdMap.set(g.name, kept.settle('peer_groups', g, result.lastInsertRowid));
       }
     }
 
@@ -1160,7 +1201,9 @@ async function restoreBackup(backup) {
       row.new_keys = row.new_keys ? 1 : 0;
       row.announce_by = null; // a restored device is no new one (newDeviceNotice.js)
       const result = dynamicInsert(db, 'peers', ['group_name', 'private_key', 'preshared_key'], row);
-      peerIdMap.set(p.name, result.lastInsertRowid);
+      const id = kept.settle('peers', p, result.lastInsertRowid);
+      peerIdMap.set(p.name, id);
+      timeRules.row('peer', id, p.access_rules);
     }
 
     // Restore users — with their original id when the backup has it
@@ -1169,7 +1212,9 @@ async function restoreBackup(backup) {
     const userIdMap = new Map();
     let userRefs = false;
     if (Array.isArray(users) && users.length > 0) {
-      for (const u of olderRows(db, 'users', users.map((x) => (x && typeof x === 'object' ? { ...x, role: x.role || 'user' } : x)))) { // never an administrator by default
+      for (const given of users) {
+        const [u] = olderRows(db, 'users', [given && typeof given === 'object' ? { ...given, role: given.role || 'user' } : given]); // never an administrator by default
+        if (!u) continue;
         if (!u.username || !u.password_hash) continue;
         const ref = Number.isSafeInteger(u.user_ref) && u.user_ref > 0 ? u.user_ref : null;
         let result;
@@ -1182,7 +1227,8 @@ async function restoreBackup(backup) {
           } catch { result = null; }
         }
         if (!result) result = dynamicInsert(db, 'users', [], u);
-        if (ref) userIdMap.set(ref, Number(result.lastInsertRowid));
+        const id = kept.settle('users', given, result.lastInsertRowid);
+        if (ref) userIdMap.set(ref, id);
       }
     }
     const userIdByName = new Map(
@@ -1191,6 +1237,21 @@ async function restoreBackup(backup) {
         catch { return []; }
       })()
     );
+
+    // Whose device it is stands there by number. A file without the numbers of its people says it another
+    // way (backupKeep.js namesOfNumbers); a number nobody can place is nobody's.
+    const remapUsers = userRefs ? userIdMap : Array.isArray(users) && users.length ? kept.numbers(userIdByName) : null;
+    if (remapUsers) {
+      for (const p of peers) {
+        const id = peerIdMap.get(p.name);
+        if (!id || (p.user_id == null && !p.last_user_id)) continue;
+        const now = (n) => (n == null ? null : remapUsers.get(Number(n)) || null);
+        require('./deviceGrants').fromFile(id, now(p.user_id), p.last_user_id === undefined ? null : now(p.last_user_id) || 0);
+      }
+    }
+
+    // … and without any people in the file a number is nobody's; a device that stays has hers of today (backupKeep.js done)
+    else for (const p of peers) { const id = peerIdMap.get(p.name); if (id && !kept.sameId(id) && (p.user_id != null || p.last_user_id)) require('./deviceGrants').fromFile(id, null, 0); }
 
     // from before peers.last_user_id: only the present person is known, as in migration 193
     if (peers.length && !peers.some((p) => 'last_user_id' in p)) db.prepare('UPDATE peers SET last_user_id = COALESCE((SELECT id FROM users WHERE id = peers.user_id AND system_account IS NULL), 0)').run();
@@ -1201,7 +1262,6 @@ async function restoreBackup(backup) {
     if (Array.isArray(groupRows)) {
       restoreGroups(db, { groups: groupRows, members: groupMembers, invites: groupInvites }, userIdByName);
     }
-    const remapUsers = userRefs ? userIdMap : null;
 
     // Directory connections, links and conflicts — replaced only when the
     // backup has them (older backups: the connections stay).
@@ -1289,11 +1349,14 @@ async function restoreBackup(backup) {
       try { dynamicInsert(db, 'tags', [], t); } catch (e) { logger.warn({ err: e.message, tag: t.name }, 'tag restore skipped'); }
     }
 
+    // groups of gateways, then the domains, for both are named by what follows
+    const targets = require('./backupTargets').restore(db, backup.data, { peerIdMap, sameId: kept.sameId, before: numbers, insert: (table, row) => dynamicInsert(db, table, [], row) });
+    zones.domains({ peerIdMap, poolId: targets.poolId });
     // Restore service_bundles, mapping the exported bundle_ref → new id
     const bundleIdMap = new Map();
     for (const sb of serviceBundles) {
       try {
-        const row = { ...sb };
+        const row = { ...sb, domain_id: zones.zoneOf(sb) };
         const result = dynamicInsert(db, 'service_bundles', ['bundle_ref'], row);
         if (sb.bundle_ref != null) bundleIdMap.set(sb.bundle_ref, result.lastInsertRowid);
       } catch (e) {
@@ -1314,6 +1377,7 @@ async function restoreBackup(backup) {
       if (row.target_pool_id != null) row.target_peer_id = null;
       if (row.bundle_id != null) row.bundle_id = bundleIdMap.get(row.bundle_id) || null;
       if (row.enabled === undefined) row.enabled = 1;
+      targets.route(r, row);
       row.circuit_breaker_status = 'closed';
       // acl_people (docs/groups.md "Zugriff per Gruppe"): a backup from before
       // the switch gets the rule of migration 111 (ACL on + persons → 0, only
@@ -1323,7 +1387,8 @@ async function restoreBackup(backup) {
         : (r.acl_people === 0 || r.acl_people === false || r.acl_people === '0' ? 0 : 1);
       row.user_ids = remapIdList(row.user_ids, remapUsers);
       const excluded = ['peer_name', 'target_peer_name', 'acl_peer_names', 'group_refs'];
-      const result = dynamicInsert(db, 'routes', excluded, row);
+      const result = { lastInsertRowid: kept.settle('routes', r, dynamicInsert(db, 'routes', excluded, row).lastInsertRowid) };
+      timeRules.row('route', result.lastInsertRowid, r.access_rules);
       if (Array.isArray(r.group_refs) && r.group_refs.length) {
         const insGroupAcl = db.prepare('INSERT OR IGNORE INTO route_group_acl (route_id, group_id) VALUES (?, ?)');
         const groupExists = db.prepare('SELECT 1 FROM groups WHERE id = ?');
@@ -1374,7 +1439,7 @@ async function restoreBackup(backup) {
       try {
         const row = { ...rr };
         row.gateway_peer_id = rr.gateway_peer_name ? (peerIdMap.get(rr.gateway_peer_name) || null) : null;
-        if (row.gateway_pool_id != null) row.gateway_peer_id = null; // pool wins (migration 159)
+        if (row.gateway_pool_id != null) { row.gateway_peer_id = null; row.gateway_pool_id = targets.rdpPool(rr); } // pool wins (migration 159)
         row.user_ids = remapIdList(row.user_ids, remapUsers);
         dynamicInsert(db, 'rdp_routes', ['gateway_peer_name'], row);
       } catch (e) {
@@ -1384,6 +1449,7 @@ async function restoreBackup(backup) {
 
     // Restore api_tokens (re-map peer_id, user_id)
     for (const t of apiTokens) {
+      if (kept.hasToken(t)) continue;
       try {
         const row = { ...t };
         row.peer_id = t.peer_name ? (peerIdMap.get(t.peer_name) || null) : null;
@@ -1480,7 +1546,9 @@ async function restoreBackup(backup) {
       }
     }
 
-    settleRules();
+    kept.done({ userIdByName });
+    timeRules.done();
+    zones.ways({ peerIdMap, poolId: targets.poolId });
 
     // Tables of the former built-in integrations (kept until imported into
     // their plugins): replaced only when the backup carries them.
@@ -1544,6 +1612,9 @@ async function restoreBackup(backup) {
   require('./unusedRedirects').report();
   require('./emptyLists').report();
   require('./deviceAccess').reportEnded();
+  if (zones.changed()) { try { require('./domainZones').reconcile(); } catch (err) { logger.warn({ err: err.message }, 'backup restore: the domains are looked through at the next start'); } }
+  // other numbers now
+  require('./accessReconciler').renumbered();
 
   // The restored settings may name another zone for the device names.
   try {
@@ -1610,7 +1681,9 @@ async function restoreBackup(backup) {
     plugins_skipped: pluginResult.skipped,
     plugins_removed: pluginResult.removed,
     bridges: bridgesResult,
-    rules_lost: rulesLost,
+    ...looked,
+    ...rulesLooked,
+    targets: targetsLooked,
   };
 }
 
