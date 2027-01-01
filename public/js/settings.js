@@ -3123,7 +3123,8 @@
     const names = (l) => (l || []).join(', ');
     const has = (l) => Array.isArray(l) && l.length > 0;
     const out = [];
-    if (has(h.keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(h.keeps) }) });
+    if (has(s.home_saved)) out.push({ text: t('st.bk.home_saved') + (has(h.keeps) ? ' ' + t('st.bk.home_keeps_now', { names: names(h.keeps) }) : '') });
+    else if (has(h.keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(h.keeps) }) });
     if (has(s.locked)) out.push({ text: t('st.bk.home_locked', { names: names(s.locked) }) });
     for (const k of ['admins', 'opens', 'bares', 'accesses', 'owners', 'releases', 'ends', 'factors', 'unlocked']) if (has(s[k])) out.push({ warn: true, text: t('st.bk.' + k, { names: names(s[k]) }) });
     if (has(s.people)) out.push({ warn: true, text: t('st.bk.home_people', { names: names(s.people) }) });

@@ -60,6 +60,15 @@ describe('the copy before a restore', () => {
 });
 
 describe('one restore after the other', () => {
+  it('the clock was set back: the copy this restore made stays all the same', async (t) => {
+    const file = await copy();
+    for (let i = 0; i < 4; i++) await backup.restoreBackup(JSON.parse(JSON.stringify(file)));
+    const real = copies.snapshotBeforeRestore;
+    let made;
+    t.mock.method(copies, 'snapshotBeforeRestore', async (d, o) => { const r = await real(d, { ...o, now: new Date(Date.now() - 30 * 86400000) }); made = r.name; return r; });
+    await backup.restoreBackup(file);
+    assert.deepEqual([files().some((f) => f.name === made), files().length], [true, 3]);
+  });
   it('the second is refused until the first is through with everything; no copy is written over another', async (t) => {
     const file = await copy();
     let go;

@@ -499,7 +499,10 @@ function exportTables(db, miss) {
 
   // ── settings / webhooks / route_auth (unchanged) ────────────
   // of a network change on trial the values before it: nobody has said yet that it works (services/netTrial.js)
-  const settings = require('./netTrial').untried(db.prepare('SELECT key, value FROM settings').all());
+  // … and without what only holds on this server right now: questions about the home that are open or were answered (backupKeep.js TODAY),
+  // which would hold the address of a DNS provider in the clear as well
+  const ofToday = require('./backupKeep').TODAY;
+  const settings = require('./netTrial').untried(db.prepare('SELECT key, value FROM settings').all()).filter((s) => !ofToday.includes(s.key));
 
   const rawWebhooks = db.prepare('SELECT * FROM webhooks').all();
   const webhooks = rawWebhooks.map(w => ({
@@ -564,6 +567,8 @@ function exportTables(db, miss) {
       gateway_pools: gatewayPools,
       domains: require('./backupZones').domains(db, ...byNumber),
       egress_routes: require('./backupZones').ways(db, ...byNumber),
+      // what is set up at home on the gateways (backupHome.js); a restore does not use it yet
+      home: part('home', () => require('./backupHome').exportHome(db)),
       settings,
       webhooks,
       route_auth: routeAuth,
@@ -1009,6 +1014,8 @@ function getBackupSummary(backup) {
     // what stays as it is today, and what does not come back (backupKeep.js)
     ...require('./backupKeep').look(d),
     targets: targetsLook(d),
+    // gateways whose settings at home are in this file (backupHome.js); the rest of `home` says what becomes of those of today
+    home_saved: require('./backupHome').savedFor(d),
     // devices and entries whose time rules may find nobody in this file, and a file that has none (backupRules.js)
     ...rulesLook(d),
   };
