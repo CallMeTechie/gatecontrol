@@ -723,6 +723,8 @@ das erste Mal gebraucht wird.
 - **Ein Text, der einmal nicht dem Konto gehörte,** geht immer über root, beim Speichern und als Kopie. Was beim Speichern am Pfad liegt, kann inzwischen eine andere Datei
   sein, untergeschoben, um an den Inhalt zu kommen. Wem der Text beim Öffnen gehörte, merkt sich deshalb der Server (`_wasOpened`), die Seite wird nicht gefragt. Weiß er es nicht
   mehr oder lagen dort nacheinander Texte verschiedener Besitzer, gehört die Kopie root und ist nur für root lesbar.
+- **Ersetzen über root:** Besitzer und Rechte stammen von genau der Datei, die ersetzt wird: bei einem Text von der, deren Inhalt mit dem Stempel übereinstimmt (ein Blick, eine
+  geöffnete Datei), sonst von der, die schon beim Beginn da war. Liegt dort inzwischen eine andere oder keine mehr, oder kam erst währenddessen eine dazu, wird nichts ersetzt (`stale`, `changed`).
 - **Kein sicherer Papierkorb beim Konto:** Neues geht, Ersetzen nicht (`no_own_trash`). Der von root wird dafür nie genommen.
 - **Endet der Kanal mittendrin,** endet der Upload mit `account_lost`. Die alte Datei ist noch da, oder das Protokoll nennt ihren Platz im Papierkorb des Kontos
   (`replace_broken`). Beim nächsten „Als Administrator“ holt ein neuer Kanal dieses Kontos sie zurück, nie root.

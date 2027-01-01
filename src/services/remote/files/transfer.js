@@ -124,7 +124,8 @@ class Upload extends Staged {
       if (old && (!this.replace || old.type !== 'file')) throw new SftpError('exists');
       // as root the new one gets owner and rights of the old one: it is the one that was there when it began, or nothing is replaced.
       // A text has its stamp for that, which may be a newer one by now
-      if (old && this.first && this.stamp === null && this.trash.root && ['uid', 'gid', 'mode'].some((k) => old[k] !== this.first[k])) throw new SftpError('changed');
+      // (gone, or only come meanwhile, is another one as well; in the bin it lies when this was broken off in the middle)
+      if (this.replace && this.stamp === null && this.trash.root && !this.old && (!old !== !this.first || (old && ['uid', 'gid', 'mode'].some((k) => old[k] !== this.first[k])))) throw new SftpError('changed');
       let now = null;
       if (this.stamp !== null) {
         // before anything is moved. now: what the next saving compares with, read while it is still the account's own
