@@ -108,15 +108,18 @@ describe('its end', () => {
     assert.ok(fn);
     const a = connect();
     w.functions._setForTest([{ ...fn, state: (p) => ({ is: w.place[p.at] }), prepare: async (p, ctx) => ({ ...await fn.prepare(p, ctx), undo: { function: 'set', params: { at: p.at, to: w.place[p.at] } } }) }]);
-    const r = await w.propose(a, [['set', 'a', 7]]);
-    await w.approve(kim, r);
-    await w.rest(r.id);
-    await kim.put(`${B}/accesses/${a.id}`, { enabled: false }).expect(200);
-    const back = (await kim.post(`${B}/requests/${r.id}/undo`).expect(201)).body.request;
-    assert.deepEqual([back.byPerson, back.access.cloud, back.can.approve], [true, true, true]);
-    await w.approve(kim, back);
-    await w.rest(back.id);
-    assert.equal(w.place.a, 1);
+    for (const off of [{ areas: { devices: 'off' } }, { enabled: false }]) {
+      const r = await w.propose(a, [['set', 'a', 7]]);
+      await w.approve(kim, r);
+      await w.rest(r.id);
+      await kim.put(`${B}/accesses/${a.id}`, off).expect(200);
+      const back = (await kim.post(`${B}/requests/${r.id}/undo`).expect(201)).body.request;
+      assert.deepEqual([back.byPerson, back.access.cloud, back.can.approve], [true, true, true]);
+      await w.approve(kim, back);
+      assert.equal((await w.rest(back.id)).state, 'done', JSON.stringify(off));
+      assert.equal(w.place.a, 1);
+      w.db.prepare('UPDATE mcp_accesses SET areas = ? WHERE id = ?').run(a.areas, a.id);
+    }
   });
 
   it('after 30 days, for good, and what it asked goes with it', async () => {
@@ -151,6 +154,27 @@ describe('its end', () => {
     assert.ok(row(b.id).revoked_at && !row(c.id).revoked_at);
     w.db.prepare("UPDATE users SET email = 'neu@example.com' WHERE id = ?").run(kim.id);
     assert.equal(accesses.problemOf(row(c.id)), 'identity');
+    const r = await w.propose(connect({ devices: 'ask' }), [['set', 'a', 4]]);
+    connect();
+    assert.equal(store.request(r.id).state, 'canceled', 'what the one before asked goes with it');
+  });
+
+  it('loosening it does not bring it back when what it stands on is gone', async () => {
+    for (const broken of ["UPDATE users SET email = 'neu2@example.com' WHERE username = 'kim'", 'UPDATE mcp_accesses SET expires_at = 1', 'UPDATE mcp_accesses SET expires_at = 9e15', "UPDATE mcp_accesses SET expires_at = 'x'"]) {
+      const a = connect({ devices: 'ask' });
+      w.db.prepare(broken).run();
+      assert.ok(['identity', 'over'].includes(accesses.problemOf(row(a.id))), broken);
+      await kim.get(B).expect(200);
+      w.db.prepare('UPDATE mcp_accesses SET enabled = 1 WHERE id = ?').run(a.id);
+      for (const body of [{ areas: { home: 'ask' } }, { sees: ['state'] }]) for (const [method, path] of [['post', `${B}/accesses/${a.id}/confirm`], ['put', `${B}/accesses/${a.id}`]]) assert.ok(['no_access', 'invalid'].includes((await kim[method](path, body)).body.code), broken);
+      assert.ok(accesses.problemOf(row(a.id)), broken);
+    }
+  });
+
+  it('none is made while everything is stopped', async () => {
+    accesses.setStopped({ by: 'x', at: 1 });
+    assert.equal(await code(() => connect()), 'stopped');
+    assert.equal(w.db.prepare("SELECT COUNT(*) AS n FROM mcp_accesses WHERE kind = 'cloud'").get().n, 0);
   });
 
   it('stricter at once, looser only with its passkey', async () => {

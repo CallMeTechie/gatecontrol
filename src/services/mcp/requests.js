@@ -318,7 +318,7 @@ async function go(id) {
     let asShown;
     const params = store.paramsOf(s);
     try {
-      now = await prepared(access, { function: s.function, params }, id, !!r.undo_of);
+      now = await prepared(access, { function: s.function, params }, id, !!r.undo_of, r.by_person === 1);
       // everything the person saw or that decides: a function that forgets a name in `before` still shows it in its texts
       asShown = now.effect === s.effect && now.target === s.target && store.canonical(now.before) === s.before && store.same(now.params, params) && store.same(now.texts, store.parse(s.texts));
     } catch (e) {
@@ -515,8 +515,9 @@ async function stillBefore(s, access, error = null) {
     const fn = functions.get(s.function);
     if (fn.unseen && fn.unseen(error)) return false;
     const params = store.paramsOf(s);
-    const undo = !!(store.request(s.request_id) || {}).undo_of;
-    const is = fn.state ? await fn.state(params, { access, userId: access.owner_user_id, requestId: s.request_id, undo }) : (await prepared(access, { function: s.function, params }, s.request_id, undo)).before;
+    const r = store.request(s.request_id) || {};
+    const undo = !!r.undo_of;
+    const is = fn.state ? await fn.state(params, { access, userId: access.owner_user_id, requestId: s.request_id, undo }) : (await prepared(access, { function: s.function, params }, s.request_id, undo, r.by_person === 1)).before;
     return store.canonical(is) === s.before;
   } catch { return false; }
 }
