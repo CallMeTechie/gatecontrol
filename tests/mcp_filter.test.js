@@ -65,6 +65,8 @@ beforeEach(async () => {
   sent = [];
   answer = { status: 202, body: {} };
   areas({ home: 'alone', personal: 'ask' });
+  require('../src/services/mcp/grants').endAll('person');
+  require('../src/services/mcp/grants').start(w.store.access(access.id), 'home', 60);
 });
 
 const warnings = async (r) => (await texts(r)).warnings;
@@ -424,20 +426,17 @@ describe('TVs', () => {
     assert.equal(new Set(out.map((x) => JSON.stringify(x))).size, 1, JSON.stringify(out));
   });
 
-  it('a sign-in on a TV ends; one of the person themselves does not', async () => {
+  it('nobody hears whether somebody is signed in on a TV, also with the right to see who is at home', async () => {
     const box = tv(human('Lea'), 'tv-lea');
     household().makeHousehold(box);
     const now = Date.now();
     const signIn = (user) => w.db.prepare("INSERT INTO household_sessions (token_id, user_id, hash, via, created_at, expires_at, last_used_at) VALUES (?, ?, ?, 'pin', ?, ?, ?)").run(box, user, `s${++g}`, now, now + 3600000, now);
-    assert.equal((await plain('home.tv_sign_out', { tv: box })).error, 'no_change');
-    signIn(kim.id);
-    assert.equal((await plain('home.tv_sign_out', { tv: box })).error, 'refused');
-    w.db.prepare('DELETE FROM household_sessions').run();
-    signIn(human('Nora'));
-    const r = await plain('home.tv_sign_out', { tv: box });
-    assert.ok((await lines(r)).includes('signed_in Nora'));
-    assert.equal((await yes(r)).state, 'done');
-    assert.ok(w.db.prepare('SELECT ended_at FROM household_sessions WHERE token_id = ?').get(box).ended_at);
+    const all = [await plain('home.tv_sign_out', { tv: 999999 }), await plain('home.tv_sign_out', { tv: box })];
+    for (const user of [kim.id, human('Nora')]) { w.db.prepare('DELETE FROM household_sessions').run(); signIn(user); all.push(await plain('home.tv_sign_out', { tv: box })); }
+    assert.equal(new Set(all.map((x) => JSON.stringify(x))).size, 1, JSON.stringify(all));
+    assert.equal(all[0].error, 'not_available_yet');
+    assert.equal((await gc('gc_describe', { function: 'home.tv_sign_out' })).stage, 'not_available_yet');
+    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM household_sessions WHERE ended_at IS NULL').get().n, 1);
   });
 });
 

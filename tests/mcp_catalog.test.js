@@ -246,7 +246,11 @@ describe('looking something up', () => {
     assert.ok(planted > 45, `${planted} baits`);
     assert.ok(freeText(kim) > 150);
     const who = { accessId: 1, userId: kim.id };
-    const own = { 'GET /gateways/:id': gateway, 'GET /edge/gateways/:id': gateway, 'GET /routes/:id': route, 'GET /users/:id': kim.id };
+    // what is personal answers with what is hers
+    w.db.prepare("UPDATE notifications SET source = 'system', event_type = 'system_start' WHERE id = 1").run();
+    w.db.prepare("INSERT OR REPLACE INTO notification_deliveries (notification_id, token_id, user_id, state, queued_at) VALUES (1, 1, ?, 'sent', ?)").run(kim.id, new Date().toISOString());
+    const hers = w.peer('handy-kim-eigen', '10.8.0.93', kim.id);
+    const own = { 'GET /peers/:id/traffic': hers, 'GET /gateways/:id': gateway, 'GET /edge/gateways/:id': gateway, 'GET /routes/:id': route, 'GET /users/:id': kim.id };
     const idFor = (r) => (Object.entries(own).find(([p]) => r.startsWith(p)) || [null, 1])[1];
     // what lies outside: the answers of a gateway, a directory, a backup target and the catalogue, with baits of their own
     const RUN = 'https://a.example.com/x?token=KOEDER-out password=KOEDER-out2';
@@ -306,7 +310,7 @@ describe('looking something up', () => {
     };
     t.mock.method(dispatch, 'call', async (...a) => { const r = await call(...a); return { ...r, body: into(r.body) }; });
     for (const e of catalog.all().values()) {
-      const told = /.{0,60}KOEDER.{0,30}/.exec(await ask(e));
+      const told = /.{0,60}KOEDER.{0,30}/.exec(await ask(e.from ? { ...e, from: async (...x) => into(await e.from(...x)) } : e));
       if (told) leaks.push(`${e.id}: ${told[0]}`);
     }
     t.diagnostic(`${put} texts of real answers got one put in`);
@@ -333,11 +337,11 @@ describe('looking something up', () => {
     const mona = await w.person('mona');
     const who = { accessId: 1, userId: mona.id };
     w.db.prepare("INSERT INTO plugin_logs (plugin_id, level, message, created_at) VALUES ('gatecontrol-x', 'warn', 'GET /reset?code=5f3a9c kaputt token=Zp55qq', ?)").run(Date.now());
-    require('../src/services/activity').log('x_test', 'reset https://a.example.com/r?code=5f3a9c', { details: { password: 'inDetails9' } });
+    require('../src/services/activity').log('logs_exported', 'reset https://a.example.com/r?code=5f3a9c', { details: { password: 'inDetails9', userId: mona.id } });
     const found = async (id, q) => { const { result } = await read.run(catalog.get(id), { q }, who); return result[catalog.get(id).find].length; };
     assert.equal(await found('logs.all', 'PROVIDER said'), 1);
     assert.equal(await found('logs.all', 'kaputt'), 0, 'the text of a plugin is not in it');
-    assert.equal(await found('logs.activity', 'X_TEST'), 1);
+    assert.equal(await found('logs.activity', 'LOGS_EXPORTED'), 1);
     for (const id of ['logs.all', 'logs.activity', 'logs.server']) for (const q of ['code=5', '5f3a9c', 'Zp55', 'inDetails9', 'details', '"level"']) assert.equal(await found(id, q), 0, `${id} ${q}`);
     // what is sent on is a number, a time, a cursor or a word out of a list or a shown field, never free text
     for (const e of catalog.all().values()) for (const [k, t] of Object.entries(e.query)) {
@@ -422,6 +426,36 @@ describe('looking something up', () => {
     assert.deepEqual(line, { value: { entries: [{ msg: 'x', fields: { err: 'y', peerId: 3 } }] }, hidden: ['entries[].fields.accessToken', 'entries[].fields.ip', 'entries[].fields.username'] });
   });
 
+  it('the logs of plugins nobody looked at go out without their text, and only what went wrong', async () => {
+    const read = require('../src/services/mcp/read');
+    const { LOG_OPEN } = require('../src/services/mcp/catalog/fields');
+    const ute = await w.person('ute');
+    const look = async (id, params) => (await read.run(catalog.get(id), params, { accessId: 1, userId: ute.id })).result;
+    // a closed list: what is not on it is closed, whatever it is called
+    const { LOG_TELLS } = require('../src/services/mcp/catalog/fields');
+    assert.ok(LOG_TELLS.length && LOG_TELLS.every((x) => !LOG_OPEN.includes(x)));
+    assert.ok(LOG_OPEN.every((x) => !/mail|messenger|vault|notizen|drive|gatedrop|schule|familie|alltag/.test(x)));
+    require('../src/services/license')._overrideForTest({ api_tokens: true, vpn_peers: -1, gateway_peers: 40 });
+    const gateway = (await require('../src/services/gateways').createGateway({ name: 'haus-protokoll' })).peer.id;
+    const edge = require('../src/services/edge/store');
+    edge.addLog(gateway, null, 'system', 'info', 'disconnected');
+    const closed = ['gatecontrol-door', 'gatecontrol-synology', 'gatecontrol-mail', 'gatecontrol-vault', 'gatecontrol-hello2', 'fremd'];
+    const registry = require('../src/services/plugins/registry');
+    for (const id of [...closed, 'gatecontrol-dns']) {
+      if (!registry.get(id)) { const c = w.db.prepare('PRAGMA table_info(plugins)').all().filter((x) => x.notnull && x.dflt_value === null && !x.pk); w.db.prepare(`INSERT INTO plugins (id${c.map((x) => `, ${x.name}`).join('')}) VALUES (?${', ?'.repeat(c.length)})`).run(id, ...c.map((x) => (/INT/i.test(x.type) ? 1 : (/manifest|json|permissions/i.test(x.name) ? '{}' : '1.0.0')))); }
+      registry.addLog(id, 'info', 'KOEDER-info');
+      edge.addLog(gateway, id, 'log', 'info', 'KOEDER-info');
+      registry.addLog(id, 'warn', 'KOEDER-Zeile');
+      registry.addLog(id, 'info', 'KOEDER-info');
+      edge.addLog(gateway, id, 'log', 'warn', 'KOEDER-Zeile');
+      const open = id === 'gatecontrol-dns';
+      for (const line of [(await look('plugins.logs', { id })).logs[0], (await look('edge.logs', { id: gateway, plugin: id })).entries[0]]) {
+        assert.deepEqual([line.message, line.text_of_plugin, line.level], open ? ['KOEDER-Zeile', undefined, 'warn'] : [undefined, true, 'warn'], id);
+      }
+    }
+    assert.ok((await look('edge.logs', { id: gateway })).entries.some((x) => x.message === 'disconnected'), 'what GateControl writes itself');
+  });
+
   it('asks the stage of the access first', async () => {
     const read = require('../src/services/mcp/read');
     const lena = await w.person('lena');
@@ -432,6 +466,7 @@ describe('looking something up', () => {
     await assert.rejects(read.read(a.id, 'peers.get', { id: 99999 }), { code: 'not_found' });
     w.store.setAccess(a.id, { enabled: true, areas: { ...require('../src/services/mcp/stage').defaults(), read: 'ask', personal: 'ask' } });
     for (const id of ['peers.list', 'notices.history']) await assert.rejects(read.read(a.id, id, {}), { code: 'ask' });
+    await assert.rejects(read.read(a.id, 'people.sessions', { id: lena.id }), { code: 'not_given' });
     w.store.setAccess(a.id, { enabled: false, areas: require('../src/services/mcp/stage').defaults() });
     await assert.rejects(read.read(a.id, 'peers.list', {}), { code: 'no_access' });
   });

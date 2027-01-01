@@ -47,7 +47,7 @@ before(async () => {
 });
 after(() => { require('../src/services/mcp').halt(); w.teardown(); });
 beforeEach(() => {
-  for (const t of ['mcp_requests', 'mcp_web', 'mcp_actions', 'routes']) w.db.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ['mcp_requests', 'mcp_web', 'mcp_actions', 'routes', 'mcp_freed_names']) w.db.prepare(`DELETE FROM ${t}`).run();
   w.db.prepare('UPDATE mcp_accesses SET enabled = 1, revoked_at = NULL, brake_at = NULL, brake_from = NULL WHERE id = ?').run(access.id);
   w.store.setBasis(access.id, ...basis());
   settings.set('mcp.stopped', '');
@@ -581,6 +581,8 @@ describe('„Allein“', () => {
     const view = async () => (await kim.get(B).expect(200)).body.accesses.find((a) => a.id === access.id);
     let v = await view();
     assert.deepEqual([v.areas.devices, v.areas.vpn_own, v.renewed.sort()], ['ask', 'ask', ['devices', 'vpn_own']]);
+    assert.ok(v.added.devices.includes('peers.rename') && v.added.vpn_own.includes('routes.create'));
+    for (const l of ['de', 'en']) for (const f of Object.values(require('./fixtures/mcp-alone.json')).flatMap((x) => x.functions || [])) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.fn.${f.split('@')[0]}`], `${l} ${f}: the page names it`);
     assert.equal((await change([['peers.rename', { id: p, name: 'neuer-zwei' }]])).state, 'waiting');
     assert.equal((await kim.put(`${B}/accesses/${access.id}`, { areas: { devices: 'alone' } })).body.code, 'confirm_required');
     await kim.confirmed('put', `${B}/accesses/${access.id}`, `${B}/accesses/${access.id}/confirm`, { areas: { devices: 'alone' } });

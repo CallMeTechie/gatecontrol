@@ -34,6 +34,7 @@
   <main class="main">
     {% if flash.success %}<div class="flash flash-success">{{ flash.success }}</div>{% endif %}
     {% if flash.error %}<div class="flash flash-error">{{ flash.error }}</div>{% endif %}
+    {% if user and user.role == 'admin' and claudeTime %}<div class="clb" id="claude-band" role="region" aria-label="{{ t('mcp.band.title') }}" data-running="{{ claudeTime }}" data-title="{{ t('mcp.band.title') }}" data-on="{{ t('mcp.band.on') }}" data-minute="{{ t('mcp.band.minute') }}" data-minutes="{{ t('mcp.band.minutes') }}" data-hours="{{ t('mcp.band.hours') }}" data-end="{{ t('mcp.band.end') }}" hidden></div>{% endif %}
     {% block content %}{% endblock %}
   </main>
   {% if asOn %}{% include theme + "/partials/assistant.njk" %}{% endif %}
@@ -688,6 +689,7 @@
 <script src="/js/account-confirm.js?v={{ appVersion }}"></script>
 <script src="/js/app.js?v={{ appVersion }}"></script>
 <script src="/js/command-palette.js?v={{ appVersion }}"></script>
+{% if user and user.role == 'admin' and claudeTime %}<script src="/js/claude-band.js?v={{ appVersion }}"></script>{% endif %}
 {% if user and user.role == 'admin' %}<script src="/js/events.js?v={{ appVersion }}"></script>{% endif %}
 <script src="/js/license-hint.js?v={{ appVersion }}"></script>
 {% if asOn %}

@@ -94,12 +94,14 @@ module.exports = {
       if (p.login && !email) throw new McpError('params', { field: 'login', reason: 'not_possible' });
       const own = web.under(p.address, now.domain);
       const room = web.room(ctx.access.id, p.address);
+      const known = !open && web.wasOthers(p.address);
+      const odd = !open && own && !web.plain(p.address, now.domain) && web.listed(p.address);
       return {
-        target: `address:${p.address}`, effect: open ? 'outward' : 'vpn_own', single: open, always: !open && !(own && room),
+        target: `address:${p.address}`, effect: open ? 'outward' : 'vpn_own', single: open, always: !open && !(own && room && !known && !odd),
         did: [open ? 'web_made_open' : 'web_made', { address: twoWays(p.address) }],
         lines: [['address', twoWays(p.address)], ['leads_to', { device: names.deviceOf(ctx.access.peer_id), rest: `${now.ip}:${p.port}` }], ['who', { word: open ? 'who_internet' : 'who_vpn' }],
           ...(open ? [email ? ['login', { word: 'login_mail', to: email }] : ['login', { word: 'login_none' }, 'warn']] : []), ['ends', p.hours ? { word: p.hours === 1 ? 'hour' : 'hours', n: p.hours } : { word: 'never' }]],
-        warnings: [...(open && !email ? ['open_to_all'] : []), ...(web.listed(p.address) ? ['name_listed'] : []), ...(!open && !own ? ['not_own_domain'] : []), ...(room ? [] : ['many'])],
+        warnings: [...(open && !email ? ['open_to_all'] : []), ...(web.listed(p.address) ? ['name_listed'] : []), ...(!open && !own ? ['not_own_domain'] : []), ...(known ? ['name_was_other'] : []), ...(odd ? ['name_not_plain'] : []), ...(room ? [] : ['many'])],
         undo: { function: 'routes.close', params: { address: p.address } },
       };
     },
@@ -147,11 +149,11 @@ module.exports = {
     },
   },
   'routes.switch': {
-    route: 'POST /routes/bulk', partial: true, area: 'outward', effect: 'change', always: false, why: 'On and off is everyday work and taken back at once; on for everybody counts as opening to the internet.',
+    route: 'POST /routes/bulk', partial: true, area: 'outward', effect: 'change', timed: 'Only an address this access made for its own computer, in the VPN, as Claude left it.',
     de: 'Webadresse ein- oder ausschalten', en: 'Switch a web address on or off',
     params: { id: { type: 'id', say: 'Number of the route from routes.list' }, on: { type: 'boolean', say: 'true: on, false: off' } },
     state: ({ id }) => routeState(id),
-    plan(p, now) {
+    plan(p, now, ctx) {
       if (now.managed) throw new McpError('managed', { by: 'CON10ER' });
       if (now.enabled === p.on) throw new McpError('no_change');
       // the person confirms, and takes back, over the very address that would be gone
@@ -159,7 +161,10 @@ module.exports = {
       if (!p.on && ways.carriesUs(ways.row(p.id), {})) throw new McpError('own_way');
       const next = { ...now, enabled: p.on };
       const open = isPublic(next);
+      const w = web.mine(p.id);
+      const to = now.targets.length === 1 && !now.mirrors.length ? now.targets[0].device : null;
       return {
+        timed: !!w && w.access_id === ctx.access.id && web.untouched(w) && !now.external && to === ctx.access.peer_id,
         target: `route:${p.id}`, claims: now.domain ? [`address:${now.domain.toLowerCase()}`] : [], effect: open ? 'outward' : 'change', single: open, // the same place by its other name
         did: [p.on ? (open ? 'web_opened' : 'web_on') : 'web_off', { address: nameOf(now) }],
         lines: [...linesOf(now), ...(p.on ? [...whoOf(now), ['login', { word: `login_${now.login || 'none'}` }, ...(open && !now.login ? ['warn'] : [])]] : [])],

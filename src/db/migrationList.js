@@ -5406,6 +5406,57 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_client_service_keys_token ON client_service_keys(token_id);`,
     detect: (db) => tableExists(db, 'client_service_keys'),
   },
+  {
+    version: 196,
+    name: 'mcp_grants',
+    // What Claude Code may for a while (docs/feature-mcp.md „Persönliches“, „Zugriff auf Zeit“): one kind of what is personal
+    // ('activity', …) or 'full'. Over from ends_at on, and earlier. backup: the file made before, kept a week longer.
+    // minutes of a request: how long the person said; grant_id: it ran during this access for a while. mcp_device_since: from when on a device is with its person at its
+    // address; what was before may be somebody else's. mcp_freed_names: names of addresses that are free again (until one
+    // has the name once more), none that Claude had made. missing: what the backup does not hold and the person agreed to. In no backup and in no copy.
+    sql: `
+      CREATE TABLE IF NOT EXISTS mcp_grants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        minutes INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        ends_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        reason TEXT,
+        told_at INTEGER,
+        backup TEXT,
+        backup_at INTEGER,
+        missing TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_grants_live ON mcp_grants(access_id, kind) WHERE ended_at IS NULL;
+      ALTER TABLE mcp_requests ADD COLUMN minutes INTEGER;
+      ALTER TABLE mcp_requests ADD COLUMN grant_id INTEGER;
+      CREATE TABLE IF NOT EXISTS mcp_device_since (peer_id INTEGER PRIMARY KEY, since INTEGER NOT NULL);
+      INSERT OR IGNORE INTO mcp_device_since (peer_id, since) SELECT id, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM peers;
+      CREATE TABLE IF NOT EXISTS mcp_freed_names (name TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS mcp_freed_gone AFTER DELETE ON routes WHEN OLD.domain IS NOT NULL AND OLD.claude_ref IS NULL
+        BEGIN INSERT INTO mcp_freed_names (name, at) VALUES (lower(OLD.domain), CAST(strftime('%s','now') AS INTEGER) * 1000) ON CONFLICT(name) DO UPDATE SET at = excluded.at; END;
+      CREATE TRIGGER IF NOT EXISTS mcp_freed_moved AFTER UPDATE OF domain ON routes WHEN OLD.domain IS NOT NULL AND OLD.claude_ref IS NULL AND OLD.domain IS NOT NEW.domain
+        BEGIN INSERT INTO mcp_freed_names (name, at) VALUES (lower(OLD.domain), CAST(strftime('%s','now') AS INTEGER) * 1000) ON CONFLICT(name) DO UPDATE SET at = excluded.at; DELETE FROM mcp_freed_names WHERE name = lower(NEW.domain); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_freed_taken AFTER INSERT ON routes WHEN NEW.domain IS NOT NULL
+        BEGIN DELETE FROM mcp_freed_names WHERE name = lower(NEW.domain); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_freed_alias AFTER UPDATE OF aliases ON service_bundles WHEN OLD.aliases IS NOT NEW.aliases
+        BEGIN INSERT INTO mcp_freed_names (name, at) SELECT 'alias:' || lower(value), CAST(strftime('%s','now') AS INTEGER) * 1000 FROM json_each(CASE WHEN json_valid(OLD.aliases) THEN OLD.aliases ELSE '[]' END) WHERE type = 'text' ON CONFLICT(name) DO UPDATE SET at = excluded.at; DELETE FROM mcp_freed_names WHERE name IN (SELECT 'alias:' || lower(value) FROM json_each(CASE WHEN json_valid(NEW.aliases) THEN NEW.aliases ELSE '[]' END) WHERE type = 'text'); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_freed_alias_gone AFTER DELETE ON service_bundles WHEN OLD.aliases IS NOT NULL
+        BEGIN INSERT INTO mcp_freed_names (name, at) SELECT 'alias:' || lower(value), CAST(strftime('%s','now') AS INTEGER) * 1000 FROM json_each(CASE WHEN json_valid(OLD.aliases) THEN OLD.aliases ELSE '[]' END) WHERE type = 'text' ON CONFLICT(name) DO UPDATE SET at = excluded.at; END;
+      CREATE TRIGGER IF NOT EXISTS mcp_freed_alias_taken AFTER INSERT ON service_bundles WHEN NEW.aliases IS NOT NULL
+        BEGIN DELETE FROM mcp_freed_names WHERE name IN (SELECT 'alias:' || lower(value) FROM json_each(CASE WHEN json_valid(NEW.aliases) THEN NEW.aliases ELSE '[]' END) WHERE type = 'text'); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_since_new AFTER INSERT ON peers
+        BEGIN INSERT INTO mcp_device_since (peer_id, since) VALUES (NEW.id, CAST(strftime('%s','now') AS INTEGER) * 1000) ON CONFLICT(peer_id) DO UPDATE SET since = excluded.since; END;
+      CREATE TRIGGER IF NOT EXISTS mcp_since_moved AFTER UPDATE OF user_id, allowed_ips ON peers
+        WHEN OLD.user_id IS NOT NEW.user_id OR OLD.allowed_ips IS NOT NEW.allowed_ips
+        BEGIN INSERT INTO mcp_device_since (peer_id, since) VALUES (NEW.id, CAST(strftime('%s','now') AS INTEGER) * 1000) ON CONFLICT(peer_id) DO UPDATE SET since = excluded.since; END;
+      CREATE TRIGGER IF NOT EXISTS mcp_since_gone AFTER DELETE ON peers
+        BEGIN DELETE FROM mcp_device_since WHERE peer_id = OLD.id; END;`,
+    detect: (db) => tableExists(db, 'mcp_grants') && tableExists(db, 'mcp_device_since') && tableExists(db, 'mcp_freed_names') && hasColumn(db, 'mcp_requests', 'grant_id'),
+  },
 ];
 
 module.exports = { migrations };

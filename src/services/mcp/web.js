@@ -26,6 +26,19 @@ function clean(v) {
 }
 const under = (name, domain) => !!domain && name.endsWith(`.${domain}`) && name.length > domain.length + 1;
 
+/**
+ * A plain word or two: the name may get a certificate of its own, and then stands in public lists for good. So nothing that looks
+ * like a code, a number or a sentence goes there without the person.
+ */
+const LABEL = /^[a-z]{2,20}(?:-[a-z]{2,20})?\d{0,2}$/;
+const plain = (name, domain) => { const rest = name.slice(0, -(domain.length + 1)).split('.'); return rest.length <= 2 && rest.join('.').length <= 30 && rest.every((l) => LABEL.test(l)); };
+const FREED_MS = 30 * DAY;
+/** Was it lately the name of something else? Whoever knows it would land somewhere else now. What Claude itself had made does not count. */
+function wasOthers(name, now = Date.now()) {
+  const first = name.split('.')[0];
+  return getDb().prepare("SELECT 1 FROM mcp_freed_names WHERE at > ? AND name IN (?, ?) LIMIT 1").get(now - FREED_MS, name, `alias:${first}`) !== undefined;
+}
+
 /** The domain an access may use alone: 'werkstatt.example.com' stands for every name below it. Throws invalid. */
 function domainFor(v) {
   if (v === null || v === '') return null;
@@ -218,4 +231,4 @@ function relink(rows) {
 }
 const rows = () => getDb().prepare('SELECT * FROM mcp_web').all();
 
-module.exports = { loginEmail, clean, under, domainFor, mine, openOf, openFor, closeAll, markFor, seal, untouched, isOver, due, keep, handOver, busyWith, listed, room, begin, link, forget, NOTE, closed, sweep, rows, relink, OPEN_MAX, DAY_MAX, WEEK_MAX, SAME_MAX };
+module.exports = { plain, wasOthers, loginEmail, clean, under, domainFor, mine, openOf, openFor, closeAll, markFor, seal, untouched, isOver, due, keep, handOver, busyWith, listed, room, begin, link, forget, NOTE, closed, sweep, rows, relink, OPEN_MAX, DAY_MAX, WEEK_MAX, SAME_MAX };

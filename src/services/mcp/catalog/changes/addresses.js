@@ -366,7 +366,9 @@ module.exports = {
     route: 'POST /routes/:id/check', area: 'outward', effect: 'change', always: false, why: 'Only asks the service behind an address that is there whether it answers.',
     de: 'Prüfen, ob eine Webadresse antwortet', en: 'Check whether a web address answers', params: { id: ID },
     state: ({ id }) => routeState(id),
-    plan({ id }, now) {
+    plan({ id }, now, ctx) {
+      // whether it answers says whether the device is there, allowed or not
+      if (require('../../presence').others(ctx.userId).routes.has(id)) throw new McpError('not_shown');
       // GateControl asks a device of the VPN; into a home network it does not look this way and would call it gone
       if (row(id).target_kind === 'gateway') throw no('id', 'not_through_gateway');
       return { target: `route:${id}`, claims: placeName(now), did: ['web_checked', { address: nameOf(now) }], lines: [['address', titleOf(now)], ...linesOf(now).filter(([k]) => k === 'leads_to')], warnings: row(id).circuit_breaker_enabled ? ['check_counts'] : [] };

@@ -43,14 +43,24 @@ function mayLook(p, ctx) {
   if (ctx && ctx.access && !ctx.undo && require('../../accesses').areasOf(ctx.access).read === 'off') throw new McpError('refused');
   return p;
 }
+/** Has the person allowed to see who is at home, for now? (../../grants.js) */
+const atHome = (ctx) => require('../../grants').live(ctx.access.id, 'home') !== null;
 /** May Claude know without asking how it is now? Else „it is like that already“ would tell. */
-const knows = (ctx) => !ctx || !ctx.access || require('../../accesses').areasOf(ctx.access).personal !== 'off';
+const knows = (ctx) => !ctx || !ctx.access || atHome(ctx);
 /**
  * Who is at home stays closed: without that right every answer is the same, whether the device is there or not. The way back
  * of what was done stays open. With `right` in the entry, so that it is not offered before.
  */
 function mayKnow(p, ctx) {
-  if (ctx && ctx.access && !ctx.undo && require('../../accesses').areasOf(ctx.access).personal === 'off') throw new McpError('not_available_yet');
+  // once laid out the person decides; they may have allowed it for a shorter time than they take
+  if (!ctx || !ctx.access || ctx.undo || ctx.requestId) return p;
+  if (require('../../accesses').areasOf(ctx.access).personal === 'off') throw new McpError('not_available_yet');
+  if (!atHome(ctx)) throw new McpError('personal_first');
+  return p;
+}
+/** Nobody can allow this yet (`closed` in the entry): each answer is the same, whatever holds there. */
+function stays(p, ctx) {
+  if (ctx && ctx.access && !ctx.undo && !ctx.requestId) throw new McpError('not_available_yet');
   return p;
 }
 const line = (id) => ['gateway', { device: names.deviceOf(id) }];
@@ -58,4 +68,4 @@ const line = (id) => ['gateway', { device: names.deviceOf(id) }];
 const homeOf = (g) => [...new Set([...require('../../../netwatch').homeIds(g).map(Number), Number(g)])].sort((a, b) => a - b);
 const marks = (l) => l.map(() => '?').join(',');
 
-module.exports = { GW, no, gateway, features, is, supports, online, later, awayOnTrial, mayKnow, mayLook, knows, line, homeOf, marks };
+module.exports = { GW, no, gateway, features, is, supports, online, later, awayOnTrial, mayKnow, stays, mayLook, knows, atHome, line, homeOf, marks };
