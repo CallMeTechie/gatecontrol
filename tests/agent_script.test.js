@@ -27,6 +27,16 @@ after(() => { config.app.baseUrl = before0; teardown(); });
 
 const get = (p, host = HOST) => supertest(app).get(p).set('Host', host);
 
+describe('agent()', () => {
+  it('the version of the script and the line without a code, or nothing without an https address', () => {
+    const a = agentScript.agent();
+    const pinned = /^version='([^']+)'$/m.exec(fs.readFileSync(agentScript.FILE, 'utf8'))[1];
+    assert.deepEqual(a, { version: pinned, url: `https://${HOST}/agent.sh`, wget: `wget -qO- https://${HOST}/agent.sh | sh`, curl: `curl -fsSL https://${HOST}/agent.sh | sh` });
+    config.app.baseUrl = 'http://gate.example.test';
+    assert.equal(agentScript.agent(), null);
+  });
+});
+
 describe('GET /agent.sh', () => {
   it('is the file with the address of the settings, without a session, briefly cached', async () => {
     const r = await get('/agent.sh').expect(200);

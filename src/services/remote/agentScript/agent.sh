@@ -7,6 +7,9 @@
 # Without a code it does 1, 2 and the installation of gatecontrol-agent, and hands over to `gatecontrol-agent setup`: that shows a
 # code and a QR code, an administrator confirms in GateControl, and only then anything else is done.
 #
+# On a computer that is connected to this GateControl already, the line without a code updates the agent and changes nothing else: it
+# asks nothing, the sign-in and the shares stay.
+#
 # What it does with a code, in this order:
 #   1. checks the system (nothing is changed until all checks passed)
 #   2. downloads the package gatecontrol-agent and verifies it: "sums" below is the SHA-256 of the
@@ -218,7 +221,7 @@ download_agent() {
   if have gatecontrol-agent; then
     installed=$(gatecontrol-agent version | sed 's/.* //')
     if at_least "$installed" "$version"; then return 0; fi
-    [ -z "$console" ] || step "gatecontrol-agent $installed ist installiert und zu alt dafür, er wird aktualisiert" "gatecontrol-agent $installed is installed and too old for this, it is updated"
+    [ -z "$console" ] || [ -n "$known" ] || step "gatecontrol-agent $installed ist installiert und zu alt dafür, er wird aktualisiert" "gatecontrol-agent $installed is installed and too old for this, it is updated"
   fi
   step "Lade gatecontrol-agent $version" "Downloading gatecontrol-agent $version"
   for f in SHA256SUMS "$file"; do
@@ -505,6 +508,33 @@ share_all() {
   fi
 }
 
+# Connected to this GateControl already, and no code: only the agent is brought up to date.
+update_connected() {
+  if [ -n "$user$name$desktop" ] || [ -z "$tmux" ]; then
+    warn 'Der Rechner ist schon verbunden. Konto, Name und Desktop bleiben, wie sie sind.' 'This computer is connected already. Account, name and desktop stay as they are.'
+  fi
+  if [ -n "$package" ]; then
+    step "Aktualisiere gatecontrol-agent von $installed auf $version" "Updating gatecontrol-agent from $installed to $version"
+    install_packages "$package"
+    # (a service that somebody switched off stays off)
+    tries=0
+    while systemctl is-enabled --quiet gatecontrol-agent.service 2>/dev/null && ! gatecontrol-agent status >/dev/null 2>&1; do
+      tries=$((tries + 1))
+      [ "$tries" -lt 20 ] || die 'Der Agent ist installiert, sein Dienst antwortet aber nicht. Den Grund zeigt: journalctl -u gatecontrol-agent' \
+        'The agent is installed, but its service does not answer. For the reason see: journalctl -u gatecontrol-agent'
+      sleep 2
+    done
+    step "Fertig: gatecontrol-agent wurde von $installed auf $version aktualisiert. Anmeldung und Freigaben sind wie vorher." \
+      "Done: gatecontrol-agent was updated from $installed to $version. The sign-in and the shares are as before."
+    return
+  fi
+  # as new as this script or newer: the agent looks for itself
+  case $(gatecontrol-agent help) in
+    *' update '*) LC_ALL=$lang gatecontrol-agent update ;;
+    *) step "gatecontrol-agent $installed ist aktuell, der Rechner ist verbunden. Es gibt nichts zu tun." "gatecontrol-agent $installed is up to date and this computer is connected. There is nothing to do." ;;
+  esac
+}
+
 # Everything else is done by the agent: it shows the code, waits for the confirmation, and only then installs what is missing,
 # brings SSH up with keys only, signs in and shares (gatecontrol-linux-agent, docs/HANDBUCH.md).
 confirm_in_gatecontrol() {
@@ -537,6 +567,8 @@ main() {
   step 'Prüfe das System' 'Checking the system'
   check_system
   download_agent
+  # (setup.json: a set-up that was cut off goes on)
+  if [ -n "$console" ] && [ -n "$known" ] && [ ! -e "${agent_json%/*}/setup.json" ]; then update_connected; return; fi
   if [ -n "$console" ]; then confirm_in_gatecontrol; return; fi
   # SSH before signing in: the first report to GateControl has to carry the host key
   install_missing
