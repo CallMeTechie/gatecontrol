@@ -11,6 +11,7 @@ const { fork } = require('node:child_process');
 const EventEmitter = require('node:events');
 const registry = require('./registry');
 const hostApi = require('./hostApi');
+const messages = require('./messages');
 const { LIMITS, TIMEOUTS, RESTART_BACKOFF_MS, STABLE_AFTER_MS, codeDir, filesDir } = require('./constants');
 const logger = require('../../utils/logger');
 
@@ -31,6 +32,9 @@ const MAX_HOST_CALLS = 32;
 const LOG_LINES_PER_MIN = 120;
 const PING_EVERY_MS = 30000;
 const PING_DEAD_MS = 75000;
+// messages of an unexpected form within a minute: the first ones are written down, more than that many end the plugin process
+const ODD_LOGGED = 3;
+const ODD_MAX = 50;
 // the ping timer itself fired this much later than due: the host was blocked
 const HOST_LATE_MS = 1000;
 
@@ -87,6 +91,7 @@ class PluginProcess {
     this.startedAt = 0;
     this.lastError = null;
     this.logWindow = { start: 0, n: 0 };
+    this.odd = { start: 0, n: 0 };
   }
 
   log(level, message) {
@@ -129,6 +134,8 @@ class PluginProcess {
       return;
     }
     this.child = child;
+    this.odd = { start: 0, n: 0 };
+    messages.guardChannel(child, { onBroken: (why) => this.endFor(`its messages are ${why}`, child), onInternal: () => this.oddMessage(child) });
     const lines = (level) => {
       let buf = '';
       return (chunk) => {
@@ -145,7 +152,7 @@ class PluginProcess {
     child.stdout.on('data', lines('info'));
     child.stderr.on('data', lines('error'));
     // a message of the plugin (a host call, a result) and its synchronous handling: named in a stall (utils/loopStall.js)
-    child.on('message', (m) => loopStall().measure(() => `plugin ${this.id} ${m && m.t === 'host' ? callLabel(m) : String((m && m.t) || '')}`, () => this.onMessage(m)));
+    child.on('message', (m) => this.receive(m, child));
     child.on('error', (e) => { this.lastError = e.message; });
     child.on('exit', (code2, sig) => this.onExit(code2, sig, null, child));
     // more time while other plugins start too (host start: all at once, sharing the CPU) — counted when this one
@@ -197,10 +204,43 @@ class PluginProcess {
     child.send({ t: 'init', plugin: { id: p.id, version: p.version, entry, filesDir: files, features } });
   }
 
-  onMessage(m) {
-    if (!m || typeof m !== 'object') return;
+  /** A message as it came: nothing in it reaches the host unchecked (messages.js), and nothing that goes wrong with it leaves here. */
+  receive(raw, child = this.child) {
+    try {
+      const m = messages.read(raw);
+      if (!m) { this.oddMessage(child); return; }
+      // the last words of a process that has ended are written down; everything else of it is over
+      if (child !== this.child && m.t !== 'log' && m.t !== 'fatal') return;
+      loopStall().measure(() => `plugin ${this.id} ${m.t === 'host' ? callLabel(m) : m.t}`, () => this.onMessage(m, child));
+    } catch (e) {
+      try { logger.error({ plugin: this.id, err: e && e.message }, 'plugin message not handled'); } catch { /* nothing more to do */ }
+      this.oddMessage(child);
+    }
+  }
+
+  /** Dropped. Once in a while that is harmless; again and again something is wrong with the plugin. */
+  oddMessage(child = this.child) {
+    const now = Date.now();
+    if (now - this.odd.start > 60000) this.odd = { start: now, n: 0 };
+    const n = ++this.odd.n;
+    if (n <= ODD_LOGGED) this.log('warn', 'a message of the plugin process had an unexpected form and was dropped');
+    if (n === 1) logger.warn({ plugin: this.id }, 'plugin message of an unexpected form dropped');
+    if (n === ODD_MAX + 1) this.endFor('too many messages of an unexpected form', child);
+  }
+
+  /** End this plugin's process; the usual restart with its growing pause follows (onExit). */
+  endFor(why, child = this.child) {
+    if (!child || child !== this.child) return;
+    this.lastError = why;
+    this.log('error', `${why} — plugin process ended`);
+    try { child.kill('SIGKILL'); } catch { /* gone */ }
+  }
+
+  /** m: as messages.read gives it */
+  onMessage(m, child = this.child) {
     switch (m.t) {
       case 'ready':
+        if (this.state !== 'starting') return; // once per start
         clearTimeout(this.readyTimer);
         this.state = 'running';
         this.lastError = null;
@@ -209,16 +249,15 @@ class PluginProcess {
         events.emit('state', this.id, 'running');
         break;
       case 'fatal':
-        this.lastError = String(m.error || 'start failed').split('\n')[0].slice(0, 300);
-        this.log('error', 'start failed: ' + String(m.error || '').slice(0, 900));
+        this.lastError = (m.error || 'start failed').split('\n')[0].slice(0, 300);
+        this.log('error', 'start failed: ' + m.error.slice(0, 900));
         break;
       case 'log':
-        this.log(['debug', 'info', 'warn', 'error'].includes(m.level) ? m.level : 'info', String(m.message || ''));
+        this.log(m.level, m.message);
         break;
       // a connection failed and nobody in the plugin listens for 'error' (child/bootstrap.js connectionError): no address, no text
       case 'unheard': {
-        const kind = m.kind === 'websocket' ? 'websocket' : 'socket';
-        const code = /^[A-Z][A-Z0-9_]{1,49}$/.test(String(m.code || '')) ? m.code : 'ERR_NET';
+        const { kind, code } = m;
         const n = (this.plugin.manifest || {}).name;
         const name = String((n && (n.en || n.de)) || (typeof n === 'string' && n) || this.id).slice(0, 80);
         if (this.log('warn', `${name} (${this.id}): ${kind} failed (${code}) and was closed; the plugin does not listen for its 'error' event`)) logger.warn({ plugin: this.id, name, kind, code }, 'plugin connection failed, nobody listens for it');
@@ -233,32 +272,39 @@ class PluginProcess {
         if (!p) return;
         this.pending.delete(m.id);
         clearTimeout(p.timer);
-        if (m.ok) p.resolve(m.value); else p.reject(Object.assign(new Error(String(m.error || 'plugin error').slice(0, 300)), { code: 'ERR_PLUGIN' }));
+        if (m.ok) p.resolve(m.value); else p.reject(Object.assign(new Error(m.error), { code: 'ERR_PLUGIN' }));
         break;
       }
       case 'host':
-        this.onHostCall(m);
+        this.onHostCall(m, child);
         break;
       default:
     }
   }
 
-  onHostCall(m) {
+  onHostCall(m, child = this.child) {
     // child.send serialises the answer on this thread (a big list of a host call): measured
-    const send = (msg) => { if (this.child && this.child.connected) { try { this.child.send(msg); } catch { /* gone */ } } };
+    // … and only to the process that asked: a new one counts its calls from the start again
+    const send = (msg) => { if (child && this.child === child && child.connected) { try { child.send(msg); } catch { /* gone */ } } };
     const label = `plugin ${this.id} ${callLabel(m)}`;
     const reply = (msg) => loopStall().measure(() => `${label} (answer)`, () => send(msg));
-    const reqId = loopStall().beginRequest(label);
     if (this.hostCalls >= MAX_HOST_CALLS) {
       reply({ t: 'hostResult', id: m.id, ok: false, error: 'too many concurrent host calls', code: 'ERR_BUSY' });
       return;
     }
-    this.hostCalls++;
     // longer for the calls moving big files (target.upload, media.handOver — hostApi.callTimeout)
-    const limit = hostApi.callTimeout(String(m.api || ''), m.args || {}) || TIMEOUTS.hostCall;
+    let limit;
+    try { limit = hostApi.callTimeout(m.api, m.args) || TIMEOUTS.hostCall; } catch {
+      reply({ t: 'hostResult', id: m.id, ok: false, error: 'invalid arguments', code: 'ERR_INVALID' });
+      return;
+    }
+    const reqId = loopStall().beginRequest(label);
+    this.hostCalls++;
     const timeout = new Promise((_r, rej) => { const t = setTimeout(() => rej(Object.assign(new Error('host call timed out'), { code: 'ERR_TIMEOUT' })), limit); t.unref(); });
-    const ctx = { emit: (msg) => reply(msg) };
-    Promise.race([hostApi.handle(this.plugin, String(m.api || ''), m.args || {}, ctx), timeout])
+    // events of a connection this call opens: after its answer, in their order — before it nobody knows the connection
+    let early = [];
+    const ctx = { emit: (msg) => { if (early) early.push(msg); else reply(msg); } };
+    Promise.race([hostApi.handle(this.plugin, m.api, m.args, ctx), timeout])
       .then((value) => reply({ t: 'hostResult', id: m.id, ok: true, value: value === undefined ? null : value }),
         (e) => reply({ t: 'hostResult', id: m.id, ok: false, error: String((e && e.message) || e).slice(0, 300), code: (e && e.code) || null,
           ...(e && Number.isInteger(e.status) && e.code === 'ERR_HTTP' ? { status: e.status } : {}),
@@ -274,7 +320,15 @@ class PluginProcess {
           ...(e && e.code === 'ERR_IN_USE' && Array.isArray(e.usedBy) ? { usedBy: e.usedBy.slice(0, 50) } : {}),
           // when to ask again (gc.bridges.resolve / createDm ERR_RATE_LIMIT, gc.bridges version 4)
           ...(e && e.code === 'ERR_RATE_LIMIT' && Number.isSafeInteger(e.retryAfterS) && e.retryAfterS > 0 ? { retryAfterS: Math.min(e.retryAfterS, 86400) } : {}) }))
-      .finally(() => { this.hostCalls--; loopStall().endRequest(reqId); });
+      // an answer that cannot be put into words is one too
+      .catch(() => reply({ t: 'hostResult', id: m.id, ok: false, error: 'host call failed', code: null }))
+      .finally(() => {
+        this.hostCalls--;
+        loopStall().endRequest(reqId);
+        const list = early;
+        early = null;
+        for (const msg of list) reply(msg);
+      });
   }
 
   startTimers() {

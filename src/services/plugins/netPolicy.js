@@ -454,7 +454,9 @@ async function checkWebSocket(url, policy, opts = {}) {
 
 /**
  * Open a WebSocket to an address the caller has checked already: pinned (no
- * DNS between check and connect), no redirects, no compression.
+ * DNS between check and connect), no redirects, no compression. It comes
+ * paused: resume() once the listeners are there — what the server sent along
+ * with its answer would find none.
  * @returns {Promise<import('ws')>} the open socket
  */
 function wsConnect(target, { headers, protocols, timeoutMs = 10000, maxPayload = 1024 * 1024 } = {}) {
@@ -482,7 +484,7 @@ function wsConnect(target, { headers, protocols, timeoutMs = 10000, maxPayload =
       ws.terminate();
       reject(Object.assign(new Error(msg), { code: 'ERR_NET' }));
     };
-    ws.once('open', () => { ws.removeAllListeners('error'); ws.removeAllListeners('unexpected-response'); resolve(ws); });
+    ws.once('open', () => { ws.pause(); ws.removeAllListeners('error'); ws.removeAllListeners('unexpected-response'); resolve(ws); });
     ws.once('unexpected-response', (_req, res) => fail(`unexpected response ${res.statusCode}`));
     ws.once('error', (e) => fail(String((e && e.message) || e)));
   });

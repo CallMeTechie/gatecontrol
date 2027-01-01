@@ -5225,7 +5225,21 @@ they are allowed.
 
 A crashed process is restarted with backoff (1 s … 5 min), a process that
 stops answering pings is killed and restarted, every process is stopped on
-disable/uninstall and when the server shuts down. What the host holds for a
+disable/uninstall and when the server shuts down.
+
+Messages of a plugin process are looked at in one place
+(`src/services/plugins/messages.js`) before the host works with them: only the
+known kinds with their known fields, texts only as texts and up to a length. A
+message of another form is dropped and noted in the plugin's log (the first
+three a minute); more than 50 a minute, or a channel that cannot be read, end
+this one process, and it is restarted like after a crash.
+
+Events of a connection (`gc.http.websocket`, `gc.net.tcpTarget`,
+`gc.mail.imap.connect`) never come before the connection itself: what the
+other side sends at once follows in its order as soon as the code right after
+the `await` has run. Set the listeners there, before the next `await`.
+
+What the host holds for a
 process — TCP sockets, WebSockets and, since 1.216.0, IMAP sessions
 (`gc.mail`) — ends with that process; a new process connects again.
 
