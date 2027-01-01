@@ -48,10 +48,11 @@ const TABLES = Object.freeze({
   // plugins: their data comes from the file, and a number may mean something else in it
   goes: ['assistant_conversations', 'assistant_runs', 'client_enrollment_codes', 'device_locations', 'directory_runs', 'directory_sync_state', 'gateway_pairing_codes', 'household_sessions', 'kiosk_devices', 'kiosk_pair_codes', 'mcp_agents',
     'mcp_factors', 'peer_endpoints_seen', 'plugin_action_runs', 'plugin_public_link_events', 'plugin_public_link_files', 'plugin_public_link_uploads', 'plugin_public_links', 'portal_pin_failures', 'print_jobs', 'portal_tickets', 'print_ocr', 'print_scans', 'rdp_sessions', 'route_app_tickets', 'route_auth_otp', 'route_auth_sessions', 'support_bundles', 'user_invites'],
-  // in no file, and not touched: names others by their number, if at all
+  // in no file, and not touched: names others by their number, if at all. What Claude Code had for a while (mcp_grants) ends with a
+  // restore (services/mcp beforeRestore), its row stays to be read; mcp_device_since is kept by triggers
   alone: ['access_rules', 'activity_log', 'admin_totp_used', 'ai_requests', 'assistant_action_stats', 'assistant_experience', 'assistant_observations', 'assistant_orders', 'assistant_plan_events', 'assistant_plan_steps', 'assistant_plans',
     'assistant_reports', 'assistant_watch_events', 'assistant_watch_memory', 'assistant_watch_mutes', 'backup_targets', 'con10er_installations', 'gateway_pool_events', 'home_alarm_events',
-    'home_cache_blobs', 'ip_block_failures', 'ip_block_strikes', 'log_problems', 'log_saved_views', 'login_attempts', 'mcp_accesses', 'mcp_actions', 'mcp_marks', 'mcp_reads', 'mcp_request_steps', 'mcp_requests', 'mcp_tokens', 'mcp_web',
+    'home_cache_blobs', 'ip_block_failures', 'ip_block_strikes', 'log_problems', 'log_saved_views', 'login_attempts', 'mcp_accesses', 'mcp_actions', 'mcp_device_since', 'mcp_grants', 'mcp_marks', 'mcp_reads', 'mcp_request_steps', 'mcp_requests', 'mcp_tokens', 'mcp_web',
     'migration_history', 'net_trials', 'notification_deliveries', 'notifications', 'notify_action_calls', 'notify_device_prefs', 'notify_family_routes', 'notify_media', 'notify_rules', 'notify_subscriptions', 'notify_user_prefs',
     'plugin_legacy_imports', 'plugin_licenses', 'plugin_logs', 'plugin_media', 'plugin_media_areas', 'plugin_media_changes', 'plugin_media_gone', 'plugin_notice_acks', 'remote_listeners', 'remote_recordings',
     'remote_sessions', 'route_auth_totp_used', 'scan_findings', 'scan_hashes', 'sessions', 'tls_status', 'traffic_snapshots', 'vpn_dns', 'vpn_dns_log', 'vpn_dns_pauses', 'vpn_dns_peer_day', 'vpn_dns_stats_day',
@@ -467,7 +468,7 @@ const PEOPLE = Object.freeze({
     log_problems: ['updated_by'], log_saved_views: ['created_by'], mcp_requests: ['owner_user_id', 'decided_by'], plugin_media: ['owner_user_id'], remote_recordings: ['user_id'], remote_sessions: ['user_id'],
     scan_findings: ['owner_user_id', 'resolved_by'], vpn_dns_pauses: ['by_user_id'] },
   // not null, a log: 0 is nobody
-  zero: { mcp_actions: ['user_id'] },
+  zero: { mcp_actions: ['user_id'], mcp_grants: ['user_id'] },
 });
 function strangers(db, ids) {
   if (!ids.length) return;

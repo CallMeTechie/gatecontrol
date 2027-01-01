@@ -514,4 +514,15 @@ describe('access for a while', () => {
     for (const [path, ok] of [[`/claude-code/access/${access.id}/start`, 200], [`/claude-code/access/${access.id}/changes`, 200], [`/claude-code/access/${access.id}/other`, 302], ['/claude-code/access/9999/start', 302]]) assert.equal((await kim.get(path)).status, ok, path);
     assert.match((await kim.get(`/claude-code/access/${access.id}/start`)).headers['content-security-policy'], /frame-ancestors 'none'/);
   });
+
+  it('a backup that is really put in ends all of it', async () => {
+    const backup = require('../src/services/backup');
+    const both = [see('full'), see('home')];
+    const file = JSON.parse(JSON.stringify(await backup.createBackup()));
+    await backup.restoreBackup(file);
+    assert.deepEqual(both.map((g) => grants.row(g.id).reason).filter(Boolean).length, 2);
+    assert.ok(both.every((g) => grants.row(g.id).ended_at));
+    assert.deepEqual([grants.full(access.id), grants.live(access.id, 'home')], [false, null]);
+    assert.ok(Number(require('../src/services/settings').get('mcp.accounts_since', '0')) > 0);
+  });
 });
