@@ -725,6 +725,7 @@ function exportStorageTargets(db, peerNameById, miss) {
     return db.prepare('SELECT * FROM storage_targets ORDER BY id').all().map(t => {
       let config = {};
       try { config = JSON.parse(t.config_json || '{}'); } catch { config = {}; }
+      if (!config || typeof config !== 'object') config = {};
       if (config.via && config.via.kind === 'peer') config.via = { kind: 'peer', peer_name: peerNameById.get(config.via.peerId) || null, port: config.via.port || null };
       else if (config.via && config.via.kind === 'route') config.via = { kind: 'route', route_domain: routeDomain.get(config.via.routeId) || null };
       return { target_ref: t.id, kind: t.kind, label: t.label, config, secret_enc: t.secret_enc || null, retired_at: t.retired_at || null, created_at: t.created_at, updated_at: t.updated_at };
@@ -1242,6 +1243,8 @@ async function putIn(backup, state) {
     kept.clear('routes');
     kept.clear('peers');
     kept.clear('peer_groups');
+    // what lies at the off-site targets is what it is today, whatever the file says
+    const notes = db.prepare('SELECT key, value FROM settings').all().filter((s) => require('./offsite').NOTES.includes(s.key));
     db.prepare('DELETE FROM settings').run();
     db.prepare('DELETE FROM webhooks').run();
     parts.empty('tags', () => db.prepare('DELETE FROM tags').run());
@@ -1580,7 +1583,7 @@ async function putIn(backup, state) {
       VALUES (?, ?, datetime('now'))
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
     `);
-    for (const s of settings) {
+    for (const s of [...settings.filter((x) => !require('./offsite').NOTES.includes(x.key)), ...notes]) {
       if (RESTORE_SKIP_SETTINGS.has(s.key)) continue;
       if (!s.key || !SAFE_KEY_RE.test(s.key)) {
         parts.lost('settings', 'not a valid key', s.key);

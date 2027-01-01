@@ -250,6 +250,32 @@ describe('targets CRUD + validation', () => {
       assert.ok(dav.files.has('/dav/gc/gatecontrol-20200101-000000.gcbk.bak'), 'foreign look-alike kept');
     });
 
+    it('incomplete ones never push out the last complete one; before it was noted, and after the next complete one', async () => {
+      const offsite = require('../src/services/offsite');
+      const settings = require('../src/services/settings');
+      const keepFiles = new Map(dav.files);
+      const clean = () => { for (const f of [...dav.files.keys()]) if (/gatecontrol-\d{8}-\d{6}\.gcbk$/.test(f)) dav.files.delete(f); };
+      const put = async (day, bad) => {
+        const file = path.join(backupDir, `gatecontrol-209901${day}-000000.json`);
+        fs.writeFileSync(file, JSON.stringify({ version: 5, created_at: '2099-01-01T00:00:00.000Z', plugins_incomplete: bad ? [{ id: 'gc:tags', name: 'x', parts: [] }] : [], data: {} }, null, 2));
+        try { assert.equal((await offsite.uploadAfterBackup(file)).uploaded, 1); } finally { fs.rmSync(file); }
+      };
+      const there = () => [...dav.files.keys()].map((f) => (/gatecontrol-209901(\d\d)/.exec(f) || [])[1]).filter(Boolean).sort();
+      try {
+        for (const noted of [true, false]) {
+          clean();
+          await put('01', false);
+          if (!noted) settings.set('backup.offsite.complete', '{}');
+          for (const day of ['02', '03', '04', '05']) await put(day, true);
+          assert.deepEqual(there(), ['01', '04', '05'], `noted: ${noted}`);
+          await put('06', false);
+          await put('07', true);
+          await put('08', true);
+          assert.deepEqual(there(), ['06', '07', '08']);
+        }
+      } finally { clean(); for (const [k, v] of keepFiles) dav.files.set(k, v); }
+    });
+
     it('runBackup() triggers the upload hook by itself', async () => {
       const before = dav.files.size;
       await new Promise((r) => setTimeout(r, 1100));
