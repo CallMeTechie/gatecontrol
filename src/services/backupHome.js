@@ -68,7 +68,7 @@ function exportHome(db) {
 
 const MAC_RE = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
 const MAX_DEVICES = 2000;
-const MAX = { gateways: 200, homes: 200, profiles: 16, patterns: 200, members: 256 }; // more than these GateControl never writes
+const MAX = { gateways: 200, homes: 200, profiles: 16, schedules: 12, patterns: 200, members: 256 }; // more than these GateControl never writes
 const db = () => require('../db/connection').getDb();
 const dns = () => require('./homeDns');
 const lower = (x) => (typeof x === 'string' ? x.trim().toLowerCase() : '');
@@ -88,7 +88,7 @@ function filterIn(g) {
   const f = g.filter;
   if (!f || typeof f !== 'object' || Array.isArray(f)) return null;
   return { ...f, allowAll: words(f.allowAll, MAX.patterns), profiles: list(f.profiles).filter((p) => p && typeof p === 'object').slice(0, MAX.profiles)
-    .map((p) => ({ ...p, allow: words(p.allow, MAX.patterns), deny: words(p.deny, MAX.patterns), people: words(p.people, MAX.members), macs: words(p.macs, MAX.members).map(lower).filter((m) => MAC_RE.test(m)) })) };
+    .map((p) => ({ ...p, schedules: list(p.schedules).filter((x) => x && typeof x.from === 'string' && typeof x.to === 'string').slice(0, MAX.schedules), allow: words(p.allow, MAX.patterns), deny: words(p.deny, MAX.patterns), people: words(p.people, MAX.members), macs: words(p.macs, MAX.members).map(lower).filter((m) => MAC_RE.test(m)) })) };
 }
 /** What was decided about devices, on whichever of these gateways last */
 function devicesIn(entries) {
@@ -146,8 +146,11 @@ function ways(h) {
   return h.filter && new Set(h.home.map((id) => dns().get(id).enabled)).size > 1 ? h.home.map((id) => [[id], h.filter]) : [[h.home, h.filter]];
 }
 const rowOf = (home, mac) => db().prepare(`SELECT * FROM netwatch_devices WHERE mac = ? AND peer_id IN (${home.map(() => '?').join(',')}) ORDER BY decided_at IS NULL, decided_at DESC, id LIMIT 1`).get(mac, ...home) || null;
+const rowsAt = (home, mac) => db().prepare(`SELECT * FROM netwatch_devices WHERE mac = ? AND peer_id IN (${home.map(() => '?').join(',')}) ORDER BY peer_id`).all(mac, ...home);
 const idOf = (home) => (mac) => (rowOf(home, mac) || {}).id || null;
 const differs = (row, d, owner) => !row || (row.guest === 1) !== d.guest || (row.owner_user_id || null) !== (owner || null) || (!!d.name && row.name !== d.name) || (!d.guest && (row.status === 'watch') !== d.watch);
+/** On any of these gateways, or seen on none of them */
+const anyDiffers = (home, d, owner) => { const l = rowsAt(home, d.mac); return !l.length || l.some((r) => differs(r, d, owner)); };
 
 function look(data) {
   const parts = saved(data);
@@ -178,15 +181,15 @@ function look(data) {
     const each = ways(h).map(([ids, f]) => [ids, f && from(f, ids)]);
     const decided = devices.map((d) => ({ mac: d.mac, name: d.name, guest: d.guest ? 1 : 0, owner_user_id: user(d.person) }));
     const changes = [...new Map(each.flatMap(([ids, to]) => require('./homeChoice').compare(ids, { settings: to, devices: decided }, more, h.home)).map((x) => [JSON.stringify(x), x])).values()];
-    const rows = devices.map((d) => [d, rowOf(h.home, d.mac)]);
+    const rows = devices.map((d) => [d, rowsAt(h.home, d.mac)]);
     const had = new Set(now.flatMap((s) => s.profiles.slice(1)).map((p) => p.name.toLowerCase()));
     const ofDevices = (x) => x.key.startsWith('dev_');
     const shown = { key: h.key, names: h.names, unclear: h.unclear, url_lost: [...h.own.values()].some((f) => urlOf(f) === undefined), filter: changes.filter((x) => !ofDevices(x)), devices: changes.filter(ofDevices),
       profiles: [...new Set(each.flatMap(([, to]) => (to ? to.profiles.slice(1).map((p) => p.name) : [])))].filter((n) => !had.has(n.toLowerCase())),
-      renamed: rows.filter(([d, r]) => r && d.name && r.name !== d.name).length, added: rows.filter(([, r]) => !r).length,
-      same: each.every(([ids, to]) => !to || ids.every((id) => JSON.stringify(to) === JSON.stringify(dns().get(id)))) && rows.every(([d, r]) => !differs(r, d, user(d.person))) };
+      renamed: rows.filter(([d, l]) => d.name && l.some((r) => r.name !== d.name)).length, added: rows.filter(([, l]) => !l.length).length,
+      same: each.every(([ids, to]) => !to || ids.every((id) => JSON.stringify(to) === JSON.stringify(dns().get(id)))) && devices.every((d) => !anyDiffers(h.home, d, user(d.person))) };
     // what is shown, what the file has, and what it is compared with: all have to be the same when it is put in
-    return { ...shown, digest: digestOf([shown, [...h.own], h.devices, now, rows.map(([d, r]) => [d, r && [r.owner_user_id, r.guest, r.name, r.status]])]) };
+    return { ...shown, digest: digestOf([shown, [...h.own], h.devices, now, rows.map(([d, l]) => [d, [...new Set(l.map((r) => JSON.stringify([r.owner_user_id, r.guest, r.name, r.status])))]])]) };
   });
   const gateways = new Set(list(data.peers).filter((p) => p && p.peer_type === 'gateway').map((p) => p.name));
   const fresh = [...parts.keys()].filter((name) => gateways.has(name) && !staying.has(name));
@@ -197,12 +200,12 @@ function look(data) {
 const digestOf = (x) => require('node:crypto').createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0, 24);
 
 /** What a person decided about a device, as in the file. → false: it stays as it is */
-function putDevice(home, d, owner) {
+function putDevice(home, d, owner) { // home: the gateways it was chosen for, and no others
   const netwatch = require('./netwatch');
   // whose it was cannot be said any more
   if (d.person && !owner) return false;
+  if (!anyDiffers(home, d, owner)) return true;
   const row = rowOf(home, d.mac);
-  if (!differs(row, d, owner)) return true;
   const now = Date.now();
   if (!row) {
     netwatch.takeOver({ mac: d.mac, vendor: null, hostname: null, random_mac: 0, first_seen: now, last_seen: now, status: d.watch ? 'watch' : 'known', name: d.name, owner_user_id: owner, presence: 0, guest: d.guest ? 1 : 0, decided_at: d.at || null, notified_at: now }, home[0]);
@@ -210,7 +213,7 @@ function putDevice(home, d, owner) {
   }
   const counts = !!owner && row.owner_user_id === owner && row.presence === 1;
   const name = d.name ? { name: d.name } : {};
-  try { netwatch.update(row.peer_id, row.id, d.guest ? { ...name, guest: true } : { ...name, guest: false, ownerUserId: owner, status: d.watch ? 'watch' : 'known', presence: counts }); return true; } catch (e) {
+  try { netwatch.update(row.peer_id, row.id, d.guest ? { ...name, guest: true } : { ...name, guest: false, ownerUserId: owner, status: d.watch ? 'watch' : 'known', presence: counts }, { within: home }); return true; } catch (e) {
     logger.warn({ err: e.message, code: e.code }, 'backup restore: a device at home stays as it is');
     return false;
   }

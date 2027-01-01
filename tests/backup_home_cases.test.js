@@ -146,6 +146,41 @@ describe('a backup chosen for a home', () => {
     assert.deepEqual([where(a, CONSOLE), where(a, TABLET), dns.get(a).enabled], ['Kinder', 'Kinder', false]);
   });
 
+  it('gateways that come together by the file: whose a device is changes on the chosen one only', async () => {
+    const netwatch = require('../src/services/netwatch');
+    netwatch.takeOver(rowOf(a, TABLET), b);
+    netwatch.update(a, rowOf(a, TABLET).id, { ownerUserId: userId('anna') });
+    const file = await copy();
+    db.prepare('DELETE FROM gateway_pools').run();
+    for (const id of [a, b]) netwatch.update(id, rowOf(id, TABLET).id, { ownerUserId: userId('mia') });
+    const was = JSON.stringify([rowOf(b, TABLET), where(b, TABLET), dns.get(b)]);
+    await restore(file, picks(file, 'pi-keller'));
+    assert.deepEqual([rowOf(a, TABLET).owner_user_id, where(a, TABLET)], [userId('anna'), 'Default']);
+    assert.equal(JSON.stringify([rowOf(b, TABLET), where(b, TABLET), dns.get(b)]), was);
+    require('../src/services/gatewayOps').reconcileHomes();
+    assert.equal(rowOf(b, TABLET).owner_user_id, userId('mia'));
+    assert.ok(choice().open(b), 'asked');
+  });
+
+  it('it is open whose a device is: as the preview says it, on every gateway it was chosen for', async () => {
+    const netwatch = require('../src/services/netwatch');
+    const file = await copy();
+    db.prepare('DELETE FROM gateway_pool_members').run();
+    db.prepare("DELETE FROM settings WHERE key = 'home_choice'").run();
+    netwatch.takeOver(rowOf(a, TABLET), b);
+    netwatch.update(b, rowOf(b, TABLET).id, { ownerUserId: userId('anna') });
+    await wait();
+    // decided last, and as in the file: the other one is still another's
+    netwatch.update(a, rowOf(a, TABLET).id, { name: 'Tablet' });
+    together(a, b);
+    assert.ok(choice().open(a));
+    assert.ok(said(file).includes('Tablet gehört nicht mehr anna, sondern mia'), said(file).join('\n'));
+    assert.equal(home().look(file.data).homes[0].same, false);
+    await restore(file);
+    assert.deepEqual([a, b].map((id) => rowOf(id, TABLET).owner_user_id), [userId('mia'), userId('mia')]);
+    assert.ok(home().look(file.data).homes[0].same);
+  });
+
   it('something was changed since the preview: nothing goes in, and it is shown anew', async () => {
     const file = await copy();
     dns.setGeneral(a, { allowAll: ['neu.example.com'] });
@@ -212,6 +247,13 @@ describe('a backup chosen for a home', () => {
     const n = db.prepare('SELECT COUNT(*) AS n FROM netwatch_devices').get().n;
     assert.ok(n <= 2 + 2000 + 16 * 256, String(n));
     db.prepare('DELETE FROM netwatch_devices WHERE mac NOT IN (?, ?)').run(TABLET, CONSOLE);
+    // whatever stands anywhere in a filter or at a device
+    const places = (o, path = []) => (o && typeof o === 'object' ? Object.keys(o).flatMap((k) => [[...path, k], ...places(o[k], [...path, k])]) : []);
+    for (const path of places({ filter: g.filter, devices: g.devices })) for (const x of [{ toString: 1, valueOf: 1 }, [{ toString: 1 }]]) {
+      const odd = JSON.parse(JSON.stringify(file));
+      path.slice(0, -1).reduce((o, k) => o[k], odd.data.home.gateways.find((y) => y.gateway === 'pi-keller'))[path.at(-1)] = x;
+      assert.doesNotThrow(() => home().look(odd.data), path.join('.'));
+    }
     for (const x of [{ toString: 1, valueOf: 1 }, [{ toString: 1 }], [[]], 5, null, '__proto__', 'x']) {
       for (const put of [(d) => { d.devices.push({ mac: x }); }, (d) => { d.devices[0].name = x; }, (d) => { d.filter.profiles.push(x); }, (d) => { d.filter.profiles[1].macs = [x]; }, (d) => { d.filter.upstream = x; }, (d) => { d.filter.upstream.url_enc = x; }, (d) => { d.filter.allowAll = [x]; }]) {
         const odd = JSON.parse(JSON.stringify(file));
