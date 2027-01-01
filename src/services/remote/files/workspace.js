@@ -61,6 +61,7 @@ const limits = { mend: [300, 1000, 3000, 10000, 30000, 60000, 60000, 60000], gra
 const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
 const ALL_BY_ACCOUNT = false; // steps 3 and 4 (docs „Mit den Rechten des Kontos ändern“)
+const OPENED_MAX = 1000; // texts opened as root (_wasOpened)
 const KNOWN_MS = 30 * 1000; // /etc/passwd and the like, read as root (_wayFor)
 const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'special', 'login', 'is_link', 'no_rights', 'into_itself', 'same_place', 'too_many', 'changed', 'no_place', 'not_file']);
 
@@ -138,6 +139,7 @@ class Workspace {
     this.mending = null; // the timer of _mend()
     this.leaving = null; // the end of a root that is still being waited for
     this.owed = []; // uploads of a root that broke off, whose old file still lies in the bin
+    this.opened = new Map(); // as root: path of a text (latin1) → whose it was and its rights, each time it was opened (_wasOpened)
     this.lastActive = Date.now();
   }
 
@@ -886,6 +888,7 @@ class Workspace {
     this._still();
     this.audit('open', { path: show(r.path), size: r.size, ...(by.by ? { by: by.by } : {}) });
     const at = paths.split(r.path);
+    if (this.trash.root) this._wasOpened(r.path, r.rights);
     const danger = this.write ? this._dangerOf(list, r.path) : null;
     const gap = !!danger && await this._gapIn(by.s, at.dir, by.trash);
     return { text: r.text, latin1: r.latin1, stamp: r.stamp, mtime: r.mtime, locked: r.locked, rights: r.rights, danger, ...(gap ? { gap } : {}), dir: paths.idOf(at.dir), id: paths.idOf(at.name), ...(r.path.equals(asked) ? {} : { path: show(r.path) }) };
@@ -893,6 +896,20 @@ class Workspace {
 
   // the account connects again by itself (_mend)
   async _gapIn() { return false; }
+  /**
+   * As root a text comes back from the editor, and what lies at its path may be another file by then, put there to get at the text.
+   * So it is remembered here whose it was; the page is not asked. rights given: another opening. → the Set of all of them | undefined
+   */
+  _wasOpened(path, rights = null) {
+    const { opened } = this.area || this;
+    const k = path.toString('latin1');
+    const was = opened.get(k);
+    if (rights === null) return was;
+    opened.delete(k); // the last one opened is the last one forgotten
+    opened.set(k, (was || new Set()).add(rights));
+    if (opened.size > OPENED_MAX) opened.delete(opened.keys().next().value);
+    return opened.get(k);
+  }
   /**
    * Who reads the file `p` (a real path): as root one that belongs to the account of its folder is read by that account, so that
    * nothing is opened it may not see itself. Its channel cannot be had: looking goes on as root, with the care of openSame.
@@ -950,7 +967,14 @@ class Workspace {
     const s = await this._sftp();
     const d = pathOfId(dir);
     await here(s, [d]);
-    const by = await this._uploader(s, d, name, { taken, owner, like });
+    if (like && this.trash.root) {
+      // whose the text was is what was seen here, not what the page says. Not known any more, or texts of several were opened at this
+      // path: then only root may read the copy
+      const was = [...this._wasOpened(paths.join(d, like.name)) || []];
+      const { rights } = like;
+      if (!rights || !was.includes(text.rightsOf(rights)) || was.some((r) => (text.rightsIn(r) || {}).uid !== rights.uid)) Object.assign(like, { rights: null, unknown: true });
+    }
+    const by = await this._uploader(s, d, name, { taken, owner, like, stamp });
     const own = by.who ? null : await this._newOwner(s, d, owner);
     let u = null;
     for (let n = 1; !u; n++) {
@@ -972,15 +996,16 @@ class Workspace {
    * Who brings a file into the folder `d`: as root in the folder of an account that account, unless the file is to belong to somebody
    * else, or what it replaces or takes its rights from is not the account's (_doer).
    */
-  async _uploader(s, d, name, { taken, owner, like }) {
+  async _uploader(s, d, name, { taken, owner, like, stamp = null }) {
     const root = { s, trash: this.trash };
     if (!this.trash.root) return root;
     const at = (n) => s.lstat(paths.join(d, n)).catch((e) => { if (e.code !== 'not_found') throw e; return null; });
     const [old, model] = await Promise.all([taken === 'replace' ? at(name) : null, like ? at(like.name) : null]);
-    const uid = like && !model && like.rights ? like.rights.uid : null; // the one it was opened from is gone: whose it was
+    // a text: everything that was opened at its path was the account's. Its contents go out before the stamp is compared
+    const was = like || stamp !== null ? [...this._wasOpened(paths.join(d, like ? like.name : name)) || ['']].map((r) => (text.rightsIn(r) || { uid: 0 }).uid) : [];
     if (!old && !like && owner !== 'folder') return root;
     const by = await this._doer(s, d);
-    return by.who && [old && old.uid, model && model.uid, uid].every((x) => x == null || x === by.who.uid) ? by : root;
+    return by.who && [old && old.uid, model && model.uid, ...was].every((x) => x == null || x === by.who.uid) ? by : root;
   }
   /** Its part goes, over the channel it was made with: root does not touch it by its path in the folder of an account. */
   async _cancel(u, s) { return u.cancel((await this._channelOf(u, s)).s); }

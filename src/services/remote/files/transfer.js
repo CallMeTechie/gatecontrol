@@ -168,13 +168,13 @@ class Upload extends Staged {
 
   /**
    * A text saved under another name: whose the file it comes from is and what others may do with that one → the mode. It is
-   * gone, it is another one than was opened, or its owner cannot be kept: only the owner may read it (`tight`).
+   * gone, it is another one than was opened, nobody knows which one was opened (`unknown`, as root), or its owner cannot be kept: only the owner may read it (`tight`).
    */
   async _likeOld() {
     const s = this.sftp;
-    const { path, rights } = this.like;
+    const { path, rights, unknown = false } = this.like;
     const a = await s.lstat(path).catch(orNull);
-    const same = !!a && a.type === 'file' && (!rights || (a.uid === rights.uid && a.gid === rights.gid));
+    const same = !unknown && !!a && a.type === 'file' && (!rights || (a.uid === rights.uid && a.gid === rights.gid));
     const owner = same ? a : !a ? rights : null;
     let holds = false;
     if (owner && owner.uid != null) {
