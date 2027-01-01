@@ -11433,6 +11433,8 @@
   "mcp.ui.agent_none": "No Linux agent runs on this device",
   "mcp.ui.agent_old": "The agent on this computer is too old",
   "mcp.ui.agent_old_sub": "Version {{v}} cannot connect Claude Code yet. Install the newest package on {{computer}} over the one that is there, the connection stays. Then check again.",
+  "mcp.ui.agent_old_line": "Version {{v}} cannot connect Claude Code yet. Paste this line into a terminal on {{computer}}:",
+  "mcp.ui.agent_old_more": "It only updates the agent. You need no code, the sign-in and the shares stay.",
   "mcp.ui.agent_get": "Newest package",
   "mcp.ui.agent_waits": "The agent is checking in again",
   "mcp.ui.agent_waits_sub": "Version {{v}} on {{computer}} can connect Claude Code. This takes up to 5 minutes, this page looks again by itself.",
