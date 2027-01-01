@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.409.3] — 2027-01-01
+
+### Fixes
+- Nach einem Update des Linux-Agenten zeigt die Claude-Code-Seite ihn sofort als bereit (#807)
+
+---
+
 ## [1.409.2] — 2027-01-01
 
 ### Fixes
