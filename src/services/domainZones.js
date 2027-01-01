@@ -835,6 +835,8 @@ function reconcile() {
   });
 
   step('hostless_routes', () => {
+    // a host that is gone is none
+    db.prepare('UPDATE routes SET bundle_id = NULL WHERE bundle_id IS NOT NULL AND bundle_id NOT IN (SELECT id FROM service_bundles)').run();
     const rows = db.prepare(`SELECT id FROM routes WHERE bundle_id IS NULL
       AND id NOT IN (SELECT gateway_l4_route_id FROM rdp_routes WHERE gateway_l4_route_id IS NOT NULL)
       ORDER BY id`).all();

@@ -41,11 +41,26 @@ const listsWith = (id) => getDb().prepare('SELECT r.id, r.domain, r.label FROM r
 const peer = (id) => getDb().prepare('SELECT id, name, allowed_ips, peer_type, user_id, last_user_id FROM peers WHERE id = ?').get(id);
 function grantsOf(id) { const p = peer(id); return p ? names([...listsWith(p.id), ...filtersFor(ipOf(p))]) : []; }
 
+// What devices lost lately, for a change of a web address that is taken back afterwards (rowsUndo.js). In memory: such a change
+// does not outlive the process.
+const lately = []; // { n, id, ip }
+let count = 0;
+const mark = () => count;
+/** Everything lost since mark() also goes out of these web addresses. */
+function again(since, routeIds) {
+  for (const { id, ip } of lately.filter((x) => x.n > since)) {
+    for (const r of routeIds) getDb().prepare('DELETE FROM route_peer_acl WHERE peer_id = ? AND route_id = ?').run(id, r);
+    for (const r of filtersFor(ip).filter((x) => routeIds.includes(x.id))) getDb().prepare('UPDATE routes SET ip_filter_rules = ? WHERE id = ?').run(JSON.stringify(r.rest), r.id);
+  }
+}
+
 function drop(ids) {
   const out = [];
   for (const id of ids) {
     const p = peer(id);
     if (!p) continue;
+    lately.push({ n: ++count, id: p.id, ip: ipOf(p) });
+    if (lately.length > 1000) lately.shift();
     const [lists, filters] = [listsWith(p.id), filtersFor(ipOf(p))];
     if (!lists.length && !filters.length) continue;
     getDb().prepare('DELETE FROM route_peer_acl WHERE peer_id = ?').run(p.id);
@@ -138,4 +153,4 @@ async function settle(lost, { by = null } = {}) {
   return require('./caddySync').syncUntilDone('device_grants');
 }
 
-module.exports = { assign, give, deviceOf, withToken, losing, look, drop, grantsOf, shutBy, settle };
+module.exports = { mark, again, assign, give, deviceOf, withToken, losing, look, drop, grantsOf, shutBy, settle };
