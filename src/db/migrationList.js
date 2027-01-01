@@ -5524,7 +5524,7 @@ const migrations = [
         refresh_until INTEGER NOT NULL,
         seen_at INTEGER,
         spent_at INTEGER,
-        dead_at INTEGER
+        salt TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_mcp_cloud_tokens_prev ON mcp_cloud_tokens(prev);
       ALTER TABLE mcp_accesses ADD COLUMN cloud_path TEXT;`,

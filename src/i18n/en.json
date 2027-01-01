@@ -12239,7 +12239,7 @@
   "mcp.cloud.goes_to": "**What Claude sees here goes to Anthropic** and stands in your conversations afterwards. If Claude reads a page of somebody else with hidden instructions, it could pass some of it on.",
   "mcp.cloud.never": "Never included: e-mails, chats, places, camera pictures, who is at home, people and their sign-in, stored keys and passwords.",
   "mcp.cloud.agree": "Connect with passkey",
-  "mcp.cloud.not_you": "Did you not just start this in Claude yourself? Then reject it.",
+  "mcp.cloud.not_you": "**Did you just press “Connect” in Claude yourself?** If not, reject it. Otherwise you may be connecting the Claude of somebody else.",
   "mcp.cloud.over": "This request does not exist any more",
   "mcp.cloud.over_sub": "It ran out or belongs to somebody else. Start connecting in Claude once more.",
   "mcp.cloud.no_passkey_here": "This browser cannot use a passkey. Take another one, for example on your phone.",

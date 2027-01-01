@@ -30,26 +30,32 @@ const document = (kind) => (req, res) => {
   return r ? res.json(DOCUMENTS[kind](r, signIn.door().base)) : nothing(res);
 };
 router.use((req, res, next) => { res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); next(); });
+/** Who it is counted for: the access its key belongs to, else the address if it is somebody's (rateLimit.js). */
+router.use((req, res, next) => {
+  const path = (/^\/(?:\.well-known\/oauth-[a-z-]+\/)?mcp\/([a-z2-7]{26})$/.exec(req.path) || [])[1];
+  const m = /^Bearer (\S{1,200})$/i.exec(String(req.headers.authorization || ''));
+  const known = path && signIn.known(path);
+  req.cloudAccess = known && m ? signIn.accessOf(m[1], path) : null;
+  req.cloudCounts = req.cloudAccess ? `access:${req.cloudAccess.id}` : known ? `address:${path}` : null;
+  next();
+});
+const token = [express.urlencoded({ extended: false, limit: '8kb', parameterLimit: 20 }), (req, res, next) => { req.body = { ...(req.body || {}) }; req.cloudCounts = signIn.whose(req.body); next(); }, mcpCloudTokenLimiter];
+router.post('/oauth/token', token, (req, res) => {
+  const r = signIn.token(req.body);
+  return r.body ? res.status(r.status).json(r.body) : nothing(res);
+});
+router.post('/oauth/revoke', token, (req, res) => { signIn.revoke(req.body.token); return res.status(200).end(); });
 router.use(mcpCloudLimiter);
 router.get('/.well-known/oauth-protected-resource/mcp/:path', document('resource'));
 router.get('/.well-known/oauth-authorization-server/mcp/:path', document('server'));
-
-const form = express.urlencoded({ extended: false, limit: '8kb', parameterLimit: 20 });
-router.post('/oauth/token', mcpCloudTokenLimiter, form, (req, res) => {
-  const r = signIn.token({ ...(req.body || {}) });
-  return r.body ? res.status(r.status).json(r.body) : nothing(res);
-});
-router.post('/oauth/revoke', mcpCloudTokenLimiter, form, (req, res) => { signIn.revoke(req.body && req.body.token); return res.status(200).end(); });
 
 const json = express.json({ limit: '256kb' });
 router.post('/mcp/:path', (req, res, next) => {
   const r = signIn.known(req.params.path);
   if (!r) return nothing(res);
-  const m = /^Bearer (\S{1,200})$/i.exec(String(req.headers.authorization || ''));
-  req.cloudAccess = m ? signIn.accessOf(m[1], req.params.path) : null;
   // the body is read only after this: nobody without a key makes this server read one
   if (req.cloudAccess) return next();
-  return res.status(401).set('WWW-Authenticate', `Bearer resource_metadata="${signIn.door().base}/.well-known/oauth-protected-resource/mcp/${req.params.path}"${m ? ', error="invalid_token"' : ''}`)
+  return res.status(401).set('WWW-Authenticate', `Bearer resource_metadata="${signIn.door().base}/.well-known/oauth-protected-resource/mcp/${req.params.path}"${req.headers.authorization ? ', error="invalid_token"' : ''}`)
     .json({ jsonrpc: '2.0', error: { code: -32600, message: 'Unauthorized' } });
 }, json, async (req, res) => {
   const access = req.cloudAccess;
@@ -75,9 +81,9 @@ router.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   return res.status(theirs ? err.status : 500).end();
 });
 
-/** Under its own name only, and then nothing behind it is reached any more. */
+/** Under its own name only, and then nothing behind it is reached any more, also while everything is stopped. */
 module.exports = (req, res, next) => {
-  const d = signIn.door();
-  const names = [req.headers.host, req.headers['x-forwarded-host']].map((h) => String(h || '').toLowerCase().replace(/:\d+$/, ''));
-  return d && names.includes(d.domain) ? router(req, res, next) : next();
+  const d = signIn.domain();
+  const names = [req.headers.host, req.headers['x-forwarded-host']].map((h) => String(h || '').toLowerCase().replace(/:\d+$/, '').replace(/\.+$/, ''));
+  return d && names.includes(d) ? router(req, res, next) : next();
 };

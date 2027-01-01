@@ -78,8 +78,8 @@
       card(el('h3', { class: 'clc-title', text: T('mcp.cloud.may_see') }), ...rows),
       note('mcp.cloud.goes_to', 'warn', 'warn'),
       note('mcp.cloud.never', 'info'),
+      note('mcp.cloud.not_you', 'warn', 'warn'),
       el('div', { class: 'clc-askbuttons' }, [button('mcp.cloud.agree', () => once(() => agree(ask.sections.filter((s) => on.has(s)))), 'btn-primary', 'lock'), button('mcp.ui.reject', () => once(async () => { goOn(await call('POST', '/refuse', {})); return true; }), 'clc-red')]),
-      el('p', { class: 'clc-muted center', text: T('mcp.cloud.not_you') }),
     );
     const left = Date.parse(ask.expiresAt) - Date.now();
     setTimeout(over, Math.max(1000, Math.min(left, 11 * 60000)));

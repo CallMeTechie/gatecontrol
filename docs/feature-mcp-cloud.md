@@ -52,7 +52,7 @@ Der Bereich `read` bleibt für diesen Zugang aus. An seine Stelle treten fünf A
 
 Code: `services/mcp/cloudSignIn.js`, `routes/mcpCloud.js`, Seite `/settings/mcp/connect/<Nummer>` (`claude-connect.js`). Solange in `mcp_cloud` nichts eingeschaltet ist, gibt es nichts davon; einschalten lässt es sich noch nicht.
 
-**Eigener Name.** Unter ihm gibt es nur diese Wege, alles andere ist 404, auch GateControl selbst:
+**Eigener Name.** Unter ihm gibt es nur diese Wege, alles andere ist 404, auch GateControl selbst, und auch, solange alles gestoppt ist:
 
 | Weg | Inhalt |
 |---|---|
@@ -69,7 +69,9 @@ Code: `services/mcp/cloudSignIn.js`, `routes/mcpCloud.js`, Seite `/settings/mcp/
 - **Nur für die Person**, der die Adresse gehört. Andere, auch Administratoren, bekommen `not_found`.
 - **Code:** 60 Sekunden, einmal, mit PKCE (`S256`). Auch ein falscher Versuch verbraucht ihn. Kommt ein benutzter wieder, endet der Zugang.
 - **Schlüssel** (`gcc_`): 15 Minuten, nur unter der eigenen Kennung. Die übrige API und `/mcp` im VPN kennen ihn nicht.
-- **Auffrischung** (`gcr_`): bei jeder Benutzung ein neues Paar, 14 Tage ohne Benutzung, nie länger als der Zugang. Kommt ein verbrauchter wieder, geht der Zugang aus, und die Person hört davon (`reused`). Ausnahme: Ging die Antwort verloren, gibt es sie binnen 30 Sekunden einmal neu, solange das neue Paar unbenutzt ist.
+- **Auffrischung** (`gcr_`): bei jeder Benutzung ein neues Paar, 14 Tage ohne Benutzung, nie länger als der Zugang. Kommt ein verbrauchter wieder, geht der Zugang aus, und die Person hört davon (`reused`). Ausnahme: Ging die Antwort verloren oder fragten zwei zugleich, gibt es dieselbe Antwort noch einmal, nie ein zweites Paar: binnen 30 Sekunden, und sobald das neue Paar benutzt ist, binnen 5. Hätte sie ein anderer bekommen, hätten beide dieselben Schlüssel. Mit der nächsten Erneuerung fällt das auf, und der Zugang geht aus.
+- **Die Kennung** bleibt, solange die Person verbunden ist. Danach gibt es beim nächsten Öffnen eine neue.
+- **Gezählt** wird nach dem, was ein Aufruf mitbringt: je Zugang, je Kennung, und alles andere zusammen. Wer weder Schlüssel noch Kennung hat, verbraucht niemandem etwas.
 - Gespeichert werden nur Prüfsummen. Keine der Tabellen steht in einer Sicherung.
 
 **Alles ungültig** macht: ausschalten, entfernen (dann ist auch die Kennung weg), „Alles stoppen“, eine geänderte Anmeldung, und eine eingespielte Sicherung. Nach ihr ist auch der Eingang aus.
