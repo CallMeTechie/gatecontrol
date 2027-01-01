@@ -126,6 +126,27 @@ describe('what an address gives', () => {
     assert.equal((await mcp('port', { 'x-forwarded-for': '10.8.0.5', 'x-gc-sender': '10.8.0.5' })).status, 404);
   });
 
+  it('the way in for Claude in the cloud: not there while it is off; on, only for Claude, over the web server and under its own name', async () => {
+    const NAME = 'claude.example.com';
+    const CLAUDE = '160.79.104.10';
+    const user = Number(db.prepare("INSERT INTO users (username, password_hash, role) VALUES ('kim', 'x', 'admin')").run().lastInsertRowid);
+    const paths = (p) => ['/oauth/token', '/oauth/revoke', `/mcp/${p}`].map((x) => ['POST', x]).concat([['GET', `/.well-known/oauth-protected-resource/mcp/${p}`], ['GET', `/.well-known/oauth-authorization-server/mcp/${p}`]]);
+    const all = async (where, headers) => Promise.all(paths('a'.repeat(26)).map(async ([method, url]) => (await ask(where, url, { method, headers, ...(method === 'POST' ? { body: {} } : {}) })).status));
+    const way = { web: [SOCK, caddy(CLAUDE, { host: NAME })], port: ['port', { host: NAME, 'x-forwarded-for': CLAUDE, 'x-gc-sender': CLAUDE, 'x-forwarded-host': NAME }] };
+    db.prepare("INSERT INTO mcp_cloud_links (user_id, path, passkey_id, until) VALUES (?, ?, 1, ?)").run(user, 'a'.repeat(26), Date.now() + 60000);
+    // somebody's address, but nobody has switched it on
+    for (const [where, headers] of Object.values(way)) assert.ok((await all(where, headers)).every((s) => s >= 400 && s !== 401 || s === 302), JSON.stringify(await all(where, headers)));
+    db.prepare("INSERT INTO mcp_cloud (id, domain, on_at) VALUES (1, ?, 1)").run(NAME);
+    require('../src/services/license')._overrideForTest({ api_tokens: true });
+    try {
+      assert.deepEqual(await all(...way.web), [401, 200, 401, 200, 200]);
+      assert.deepEqual(await all(...way.port), [404, 404, 404, 404, 404], 'over the port nobody can say who is connected');
+      for (const from of ['203.0.113.9', '10.8.0.5', '127.0.0.1']) assert.deepEqual(await all(SOCK, caddy(from, { host: NAME, 'x-forwarded-for': CLAUDE })), [404, 404, 404, 404, 404], from);
+      assert.equal((await ask(SOCK, '/login', { headers: caddy(CLAUDE, { host: NAME }) })).status, 404);
+      assert.ok((await all(SOCK, caddy(CLAUDE))).every((s) => s !== 200), 'not under the name of GateControl');
+    } finally { db.prepare('DELETE FROM mcp_cloud').run(); db.prepare('DELETE FROM mcp_cloud_links').run(); }
+  });
+
   it('the home network: an address of the VPN only when it is one', async () => {
     const home = async (where, headers) => (await ask(where, '/api/v1/client/home-network', { headers: { ...headers, authorization: `Bearer ${token}` } })).json.via;
     assert.equal(await home(SOCK, caddy('10.8.0.5')), 'tunnel');

@@ -61,6 +61,8 @@ Code: `services/mcp/cloudSignIn.js`, `routes/mcpCloud.js`, Seite `/settings/mcp/
 | `GET /.well-known/oauth-authorization-server/mcp/<Kennung>` | Auskunft nach RFC 8414 |
 | `POST /oauth/token`, `POST /oauth/revoke` | Schlüssel holen, zurückgeben |
 
+Antwort bekommt nur, wer von einer Adresse verbunden ist, die Anthropic für Connectors veröffentlicht (`cloudRange.js`, mit `sender` aus `utils/doors.js`). Ist nicht bekannt, wer verbunden ist, gibt es 404. Das ist eine Schranke zusätzlich: Von dort kommen alle, die Claude benutzen.
+
 `GET /oauth/authorize` liegt auf der Adresse der Verwaltung, denn dort meldet sich die Person an.
 
 **Ablauf.** Die Person öffnet für 30 Minuten (`open`) und legt dabei ihren Passkey fest. Sie bekommt eine Adresse mit zufälliger Kennung (26 Zeichen). Claude schickt ihren Browser zu `/oauth/authorize`, sie sieht die Zustimmungsseite, wählt die Abschnitte und bestätigt mit genau diesem Passkey. Danach ist das Fenster zu.
@@ -82,8 +84,8 @@ Code: `services/mcp/cloudDoor.js`, Seite `/settings/mcp/cloud` (`cloudPage` in `
 
 - **Einschalten** kann ein Administrator, nur mit einem Passkey, der schon zählt. Die Bestätigung gilt für genau diesen Namen und diesen Passkey. Wer danach selbst verbinden will, öffnet ebenso, ohne Namen.
 - **Name** (`check`): gültig, frei (Routen, Hosts und ihre weiteren Namen, Verwaltung, Portal, VPN-Namen), im Internet auf diesen Server gerichtet, CAA erlaubt das Zertifikat. Ein Platzhalter-Eintrag genügt. Geprüft wird vor der Bestätigung und noch einmal beim Einschalten. Solange er vergeben ist, bekommt ihn niemand sonst (`routeDomainPolicy`).
-- **Webserver** (`site`): ein Eintrag nur, solange es an ist. Er lässt die Wege aus `PATHS` durch, nur über https und nur von den Adressen aus `RANGES` (`remote_ip`). Alles andere ist 404. Übernimmt der Webserver ihn nicht, bleibt es aus (`web_server`).
-- **Absender**: `routes/mcpCloud.js` prüft dieselben Adressen noch einmal mit `sender` aus `utils/doors.js`; ist nicht bekannt, wer verbunden ist, gibt es 404. Das ist eine Schranke zusätzlich. Von diesen Adressen kommen alle, die Claude benutzen.
+- **Webserver** (`site`): ein Eintrag nur, solange es an ist. Er lässt die Wege aus `PATHS` durch, nur über https und nur von den Adressen aus `cloudRange.js` (`remote_ip`). Alles andere ist 404. Übernimmt der Webserver ihn nicht, bleibt es aus (`web_server`).
+- **Absender**: Node prüft dieselben Adressen noch einmal (Teil 3).
 - **IP-Sperre**: Fehler unter diesem Namen zählen dort nicht, sonst sperrte einer alle anderen mit aus. Die Grenzen stehen in `mcpCloudLimiter`.
 - **Ausschalten** kann jeder Administrator ohne Bestätigung. Es gilt für alle und sofort: Schlüssel weg, Zugänge aus, Fenster zu. Danach folgt der Webserver.
 - **API**: `GET /cloud`, `POST /cloud/name`, `POST /cloud/open/confirm`, `POST /cloud/open`, `DELETE /cloud/open`, `DELETE /cloud`. Die Adresse einer Person sieht nur sie selbst, und nur, solange das Fenster offen ist.

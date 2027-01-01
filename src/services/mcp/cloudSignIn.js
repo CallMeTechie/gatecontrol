@@ -2,7 +2,7 @@
 
 // How Claude in the cloud gets in (docs/feature-mcp-cloud.md „Anmeldung“): OAuth 2.1 with PKCE for exactly one client, the
 // one Anthropic publishes, with one address to go back to. Nobody can register another. Of every code and key only the
-// hash is stored. Nothing in here asks where a call comes from: nothing may rest on that.
+// hash is stored. Nothing in here asks where a call comes from (routes/mcpCloud.js does, as one barrier more): nothing may rest on that.
 //
 //   link      the person opened the door for half an hour: her address (`path`) and the passkey that counts
 //   ticket    Claude sent her browser here (authorize): what it asked, in memory, for ten minutes
