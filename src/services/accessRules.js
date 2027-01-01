@@ -10,9 +10,9 @@ function _dateActive(rule, now) {
 function rulesFor(targetType, targetId) {
   return getDb().prepare('SELECT * FROM access_rules WHERE target_type=? AND target_id=? AND enabled=1').all(targetType, targetId);
 }
-/** PURE: DB rows + clock only. */
-function evaluate(targetType, targetId, now = new Date()) {
-  const applicable = rulesFor(targetType, targetId).filter(r => _dateActive(r, now));
+/** What rules decide at a moment. rules: [{ mode, schedule, valid_from, valid_until }], only those that are on */
+function decide(rules, now = new Date()) {
+  const applicable = rules.filter(r => _dateActive(r, now));
   const blocks = applicable.filter(r => r.mode === 'block');
   const allows = applicable.filter(r => r.mode === 'allow');
   for (const b of blocks) if (parseMaintenanceActive(b.schedule, now)) return { state:'denied', reason:{ rule:b } };
@@ -22,6 +22,8 @@ function evaluate(targetType, targetId, now = new Date()) {
   }
   return { state:'allowed', reason:{ default:true } };
 }
+/** PURE: DB rows + clock only. */
+function evaluate(targetType, targetId, now = new Date()) { return decide(rulesFor(targetType, targetId), now); }
 function isDenied(targetType, targetId, now = new Date()) { return evaluate(targetType, targetId, now).state === 'denied'; }
 function anyRulesExist() { return !!getDb().prepare('SELECT 1 FROM access_rules LIMIT 1').get(); }
 function listRules(targetType, targetId) {
@@ -65,4 +67,4 @@ function restoreRules(rows) {
     for (const r of rs) stmt.run(...cols.map(c => (r[c] === undefined ? null : r[c])));
   })(rows);
 }
-module.exports = { evaluate, isDenied, anyRulesExist, listRules, createRule, updateRule, deleteRule, deleteForTarget, restoreRules };
+module.exports = { decide, evaluate, isDenied, anyRulesExist, listRules, createRule, updateRule, deleteRule, deleteForTarget, restoreRules };

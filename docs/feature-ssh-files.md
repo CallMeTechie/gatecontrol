@@ -13,7 +13,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/staged.js` | Gemeinsamer Kern von Upload und Kopie: vorläufiger Name, dann der richtige in einem Schritt | da |
 | `src/services/remote/files/copy.js` | Kopieren und Verschieben auf dem Gerät | da |
 | `src/services/remote/files/text.js` | Textdateien ganz lesen, Fingerabdruck des Inhalts | da |
-| `src/services/remote/files/account.js`, `way.js` | Kanal mit den Rechten eines Kontos, und wer in einem Ordner etwas ändert | Schritt 1 |
+| `src/services/remote/files/account.js`, `way.js` | Kanal mit den Rechten eines Kontos, und wer in einem Ordner etwas ändert | Schritt 2 |
 | `src/services/remote/files/zip.js` | Ordner und mehrere Dateien als ZIP, beim Herunterladen gepackt | da |
 | `src/services/remote/files/find.js` | Suche nach Namen unterhalb eines Ordners | da |
 | `src/services/remote/files/rights.js` | Rechte einer Datei oder eines Ordners ansehen und ändern | da |
@@ -584,21 +584,28 @@ getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen 
 - Ist das Terminal nicht verbunden, sagt es die Seite. Am Handy schließt sich die Dateiliste danach, weil sie das Terminal verdeckt.
 - Dateien auf einer eigenen Seite und reine Ansichts-Sitzungen haben den Menüpunkt nicht.
 
-## Mit den Rechten des Kontos ändern („Weg 2“) — Schritt 1 von 4 gebaut
+## Mit den Rechten des Kontos ändern („Weg 2“) — Schritt 2 von 4 gebaut
 
-**Stand:** Kanal und Beweis (`account.js`), die Wahl des Wegs (`way.js`) und die Zeile darunter in der Dateiliste sind da. **Noch ändert keine Aktion etwas über
-einen solchen Kanal,** und es wird keiner geöffnet. Alles unter „Als Administrator“ läuft weiter über root mit den Regeln aus „Fallen anderer Konten“. Die
-Seite sagt deshalb in jedem Ordner, der nicht root allein gehört, „Hier dürfen auch andere etwas ändern“. Den Rest schalten die Schritte 2 bis 4 ein.
+**Stand:** Löschen, Papierkorb, Umbenennen, neue Ordner und Rechte laufen in Zeile 6 über den Kanal des Kontos. Hochladen, Speichern, Kopieren, Verschieben und
+Herunterladen laufen noch über root mit den Regeln aus „Fallen anderer Konten“ (Schritte 3 und 4). Bis dahin sagt die Seite unter der Liste auch dort „Hier dürfen
+auch andere etwas ändern“ und nicht „mit den Rechten von …“, denn das stimmte noch nicht für alles. Beim Löschen und im Papierkorb nennt sie, wessen
+Papierkorb es ist.
 
 „Als Administrator“ in einem Ordner, der einem anderen Konto gehört, soll nicht root ändern, sondern ein Kanal mit genau den Rechten dieses
 Kontos. Führt ein untergeschobener Link woandershin, lehnt das Gerät selbst ab. Dann hängt nichts mehr davon ab, ob ein Tausch bemerkt wird.
 
 **Grundsatz.** Welcher Weg gilt, soll nur entscheiden, was das Konto **nicht selbst ändern kann**: der Besitzer des Ordners, die Besitzer und Rechte der
 Ordner darüber, die ihm nicht gehören, und die Einträge in `/etc/passwd` und `/etc/group`. Könnte es den Weg beeinflussen, würde es sich den mit root
-aussuchen. **Drei Ausnahmen** lassen sich nicht vermeiden: Mit `chsh` kann es seine Shell ändern (nur auf eine aus `/etc/shells`, nennt die auch `nologin`,
+aussuchen. **Fünf Ausnahmen** lassen sich nicht vermeiden: Mit `chsh` kann es seine Shell ändern (nur auf eine aus `/etc/shells`, nennt die auch `nologin`,
 gilt es danach als Dienstkonto). Es kann eine Datei oder einen Ordner von root, der schon in seinem Bereich liegt, an den Namen schieben, um den es geht.
-Und ein drittes Konto kann seinen Ordner darüber sperren. In allen dreien gilt dann `move()` mit seinem Schutz aus „Fallen anderer Konten“, nie root ohne
+Ein drittes Konto kann seinen Ordner darüber sperren. Und wo ein Administrator FUSE mit `allow_other` erlaubt hat, kann ein eigenes Laufwerk des
+Kontos für seine Ordner einen anderen Besitzer nennen. Mit eigenen Unterkennungen (`/etc/subuid`, zum Beispiel für Container ohne root) kann das Konto
+schließlich Ordner anlegen, die einer solchen Kennung gehören und damit keinem Anmeldekonto. In allen fünfen gilt dann `move()` mit seinem Schutz aus „Fallen anderer Konten“, nie root ohne
 diesen Schutz.
+
+**Lässt es sich nicht sagen, geschieht nichts** (`account_unclear`): Lassen sich der Ordner, der Heimordner des Kontos oder `/etc/passwd` nicht lesen, oder
+liegt über dem Heimordner ein FUSE-Laufwerk, das einen anderen Besitzer nennt oder ihn als nicht vorhanden meldet, wird die Änderung abgelehnt. Das Konto könnte so einen Fehler selbst auslösen. Nur ein
+sauber gelesenes „kein Anmeldekonto“ führt zu `move()`. Ansehen geht weiter.
 Gelesen wird das alles über den root-Kanal. Der Weg steht fest, **bevor** etwas geschieht, und die Seite nennt ihn. Nach einem Fehlschlag wird er nie
 gewechselt.
 
@@ -655,7 +662,7 @@ Für die Zeilen 2 bis 5 gelten alle Regeln und Grenzen aus „Fallen anderer Kon
 - *Ohne sudo-Passwort und bei direkter Anmeldung als root:* erst bei Bedarf, ohne Vorrat. Bei direkter Anmeldung geht es sogar ohne sudo, derselbe Befehl
   läuft über einen zweiten Kanal der Verbindung. Sie ist deshalb nicht ausgenommen.
 - *Das Passwort* liegt als Buffer vor, wird nach dem letzten Vorratskanal oder dem ersten Fehlschlag sofort überschrieben, ebenso wenn der Zugang vorher
-  endet, spätestens nach 20 Sekunden. Der Text aus der Anfrage des Browsers lässt sich in Node nicht überschreiben. Er wird nirgends festgehalten.
+  endet, spätestens 20 Sekunden, nachdem der root-Kanal da ist. Der Text aus der Anfrage des Browsers lässt sich in Node nicht überschreiben. Er wird nirgends festgehalten.
 
 ### Verlorener Kanal
 
@@ -664,6 +671,20 @@ einem Konto, widerlegt root den Beweis oder endet sein Kanal, ist dieses Konto *
 nichts mehr geändert, auch nicht über root (`account_lost`): „Die Verbindung mit den Rechten von … ist abgebrochen. Beende ‚Als Administrator‘ und starte es
 neu.“ Ansehen geht weiter. Eine Änderung, die gerade lief, steht als `unclear` im Protokoll und wird nicht über root zu Ende gebracht. Zeile 5 gilt nur,
 wenn für dieses Konto noch gar kein Versuch begonnen hat.
+
+**Nur ein ausdrückliches Nein ist „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: die eigene Marke „kein passendes `setpriv`“, keine weiteren
+Kanäle (`exec_refused`) oder eine verständliche Ablehnung von sudo. Alles andere sagt nichts: keine Antwort in der Zeit, ein Ende ohne Marke (etwa kein Speicher oder
+kein Platz für einen weiteren Prozess), `sudo_failed`. Dann wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
+sich ein Vorratskanal nicht nachholen, dann gilt das wie ein verlorener Kanal. Ebenso, wenn ein Vorratskanal von selbst endet, bevor er gebraucht wurde.
+
+**Eine einzelne Anfrage** darf über den Kanal eines Kontos höchstens 60 Sekunden dauern (sonst 200): Wer dort antwortet, läuft mit den Rechten des Kontos und könnte
+Antworten tröpfeln lassen.
+
+**Papierkorb des Kontos nicht brauchbar** (falsche Rechte, offener Heimordner, etwas anderes an seiner Stelle): Die Ansicht zeigt den von root und sagt es dazu
+(`unread: account_trash`). Leeren wird ganz abgelehnt, bevor etwas geleert ist. Einzelne Einträge von root lassen sich weiter entfernen.
+
+**Solange ein Konto verloren ist,** zeigt der Papierkorb an seinen Orten nur den von root und sagt, dass der des Kontos gerade nicht lesbar ist. Leeren wird ganz
+abgelehnt, sonst bliebe einer von beiden unbemerkt voll. Bei direkter root-Anmeldung rät die Seite, „Dateien“ zu schließen und neu zu öffnen.
 
 ### Was über welchen Kanal läuft
 
@@ -686,6 +707,11 @@ Das steht mit dem Weg vorher fest, und die Seite sagt es in der Rückfrage:
 | dort ist gerade kein sicherer Papierkorb möglich (Heimordner offen für andere) | keiner. Die Seite fragt wie bei einem normalen Konto, ob endgültig gelöscht werden soll. **Nie** der von root |
 | Weg über `move()`, auch jedes Dienstkonto wie `www-data` | Papierkorb von root. Ein Heimordner wie `/var/www` kann öffentlich abrufbar sein, dort entsteht nie einer |
 | anderes Dateisystem | Papierkorb des Kontos auf diesem Laufwerk (`.Trash-<uid>`), wenn es ihn dort anlegen darf. Sonst wie Zeile 2 |
+
+Der Papierkorb an einem solchen Ort zeigt beide, den des Kontos und den von root, mit dem Namen an jedem Eintrag. Was im Papierkorb des Kontos liegt, sagt dessen
+eigener Kanal: root öffnet dort nichts, denn das Konto könnte eine Pipe oder einen Link hineinlegen. Auch der Kanal öffnet nur gewöhnliche
+Dateien. Wer nur ansehen darf, entfernt dabei nichts. Einträge, die älter als 30 Tage sind, entfernt der Kanal, wenn er
+das erste Mal gebraucht wird.
 
 ### Einzelfälle
 

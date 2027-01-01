@@ -148,7 +148,7 @@
       const minutes = Math.max(1, Math.ceil((Date.parse(r.expiresAt) - Date.now()) / 60000));
       const left = T(minutes === 1 ? 'mcp.ui.left_one' : 'mcp.ui.left', { n: minutes });
       const no = button(T(r.byPerson ? 'mcp.ui.cancel' : 'mcp.ui.reject'), null, (e) => press(e, () => call('POST', `/requests/${id}/reject`, {})), r.byPerson ? '' : 'clc-red');
-      const now = (r.notes || []).map((x) => el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', { text: T(`mcp.warn.${x}`) })]));
+      const now = (r.notes || []).map((x) => el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', { text: T(`mcp.warn.${x.word || x}`, x.params) })]));
       if (!r.can.approve) return [...now, note(T(`mcp.ui.why.${r.whyNot}`, { computer: (r.access && r.access.computer) || '' })), el('div', { class: 'clc-askbuttons' }, [no]), el('p', { class: 'clc-muted center', text: left })];
       const yes = factor && factor.ready ? button(T(factor.method === 'passkey' ? 'mcp.ui.with_passkey' : 'mcp.ui.with_code'), 'lock', (e) => press(e, approve), 'btn-primary') : null;
       const login = yes && r.behindSignIn ? button(T('mcp.ui.behind_sign_in'), null, (e) => press(e, async () => { const x = await call('POST', `/requests/${id}/behind-sign-in`, {}); window.location.replace(`/claude-code/${x.request.id}`); })) : null;

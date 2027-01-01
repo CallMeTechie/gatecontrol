@@ -24,14 +24,7 @@ const logger = require('../../utils/logger');
 
 const router = Router();
 
-const STATUS = {
-  not_found: 404, invalid: 400, duplicate_mac: 400, duplicate_ip: 400, range_required: 400, range_outside: 400, range_order: 400,
-  self_in_range: 400, router_in_range: 400, exclude_outside: 400, reservation_outside: 400, reservation_taken: 400, dns_required: 400,
-  range_empty: 400, no_net: 409, not_capable: 409, role_taken: 409, no_static: 409, platform_no_dhcp: 409, no_service: 409, prepare_first: 409,
-  // step 4: failover
-  ha_backup_needs_standby: 400, ha_same: 400, ha_needs_on: 409, ha_not_capable: 409, ha_platform: 409, ha_not_in_home: 409, ha_other_net: 409,
-  ha_self_in_range: 409, ha_self_reserved: 409, ha_off: 409, ha_no_backup: 409, ha_partners_online: 409, ha_too_soon: 409, ha_backup_offline: 409,
-};
+const STATUS = dhcp.HTTP_STATUS;
 
 function fail(res, err) {
   const code = (err && err.code) || 'internal';

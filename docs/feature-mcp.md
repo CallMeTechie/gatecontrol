@@ -10,7 +10,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden** |
 | D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
 | E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | E1 **vorhanden**: Ablauf, Bestätigungsseite, Protokoll mit „Rückgängig“ und zwei Funktionen (`peers.rename`, `routes.switch`). E2 **vorhanden**: Webadresse anlegen und schließen (`web.js`), „Lieber mit Anmeldung davor“, Domain je Zugang, Bremse (`brake.js`), Migration 188 |
-| F | die übrigen Funktionen, in Gruppen | F1 **vorhanden**: Geräte und Gateways im Alltag (`devices.js`, `gateways.js`). F2 **vorhanden**: Webadressen und Hosts (`addresses.js`, `hosts.js`). F4 **vorhanden**: Heimnetz im Alltag (`home.js`). F3 und F5 bis F12 geplant |
+| F | die übrigen Funktionen, in Gruppen | F1 **vorhanden**: Geräte und Gateways im Alltag (`devices.js`, `gateways.js`). F2 **vorhanden**: Webadressen und Hosts (`addresses.js`, `hosts.js`). F3 **vorhanden**: Wer hineinkommt (`entrance.js`). F4 **vorhanden**: Heimnetz im Alltag (`home.js`). F5 bis F12 geplant |
 | G | Vollzugriff auf Zeit | geplant |
 | H | Funktionen der Plugins | geplant |
 
@@ -178,7 +178,7 @@ Das Verzeichnis hat je Funktion einen Eintrag:
 ### Immer fragen, nie lockern
 
 - **Personen:** Konten, Rollen, Gruppen, Einladungen, Verzeichnisdienst (`/directories`), API-Schlüssel, Gerätecodes; gleich behandelt: Kopplungscode, Zugangsdaten, Einrichtungspaket und Schlüssel eines Gateways.
-- **Weg nach außen, der bleibt:** Webhooks (zugleich `outward`), Sicherungs- und Speicherziele, Cloud-Konten, Gastlinks.
+- **Weg nach außen, der bleibt:** Webhooks (zugleich `outward`), Sicherungs- und Speicherziele, Cloud-Konten, Freigabe-Links.
 - **Mitteilungen und Post:** SMTP und jeder andere Weg, auf dem GateControl Menschen erreicht, `/settings/alerts`, `/notify/send`. Wer den Mailserver stellt, liest die Anmeldecodes der Webadressen.
 - **Sicherungen und Spuren:** einspielen, herunterladen, automatische Sicherung, Aufbewahrungsfristen, Protokolle löschen.
 - **Schutz:** Sicherheitseinstellungen, Kontosperre, Gerätebindung, IP-Sperre samt Ausnahmen, Routenschutz, WAF, Client-Richtlinien.
@@ -217,7 +217,7 @@ Allein geht das nur, wenn **alles** stimmt, sonst ist es `change` oder `outward`
 - Höchstens 10 Webadressen gleichzeitig und 10 neue am Tag. Ohne Platzhalter-Zertifikat außerdem höchstens 20 neue in 7 Tagen und derselbe Name höchstens zweimal: Let's Encrypt erlaubt 50 je Domain und Woche, und die
   eigenen neuen Adressen der Person brauchen Platz. Gelöschte zählen mit. Für öffentliche Domains stellt der Webserver je Name ein Zertifikat aus, der Name steht danach dauerhaft in öffentlichen Listen. Das sagt GateControl beim Festlegen der
   Domain; bestätigt wird es dort, nicht je Adresse. Deckt ein Platzhalter-Zertifikat die Domain ab, entfällt beides.
-- Nur Felder einer Positivliste: Name, Port, http oder https, Beschreibung, Ende. Nicht: Spiegeln, weitere Ziele oder Pfade, Kopfzeilen, Gastlinks, Gestaltung der Anmeldeseite.
+- Nur Felder einer Positivliste: Name, Port, http oder https, Beschreibung, Ende. Nicht: Spiegeln, weitere Ziele oder Pfade, Kopfzeilen, Freigabe-Links, Gestaltung der Anmeldeseite.
 
 Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
 
@@ -346,14 +346,41 @@ Alles steht im Bereich „Ins Internet öffnen“ und **fragt immer**. Es sind A
 - **Öffnen geht nur einzeln** (`single` in `plan`): nichts anderes in der Anfrage, auch kein zweites Öffnen. Das gilt auch für `routes.create` und `routes.switch`. Ausnahme ist nur das Zurücknehmen: Es stellt her, was vorher offen war, und zeigt jeden Schritt.
 - **Neues wird geschlossen angelegt** und erst geöffnet, wenn der Name hierher führt und die Anmeldung davor hält. Bis dahin ist sie gekennzeichnet wie eine Adresse von Claude mit Ende (`mcp_web`, höchstens 1 Stunde). Klappt es nicht, endet sie sofort, wird nicht mehr ausgeliefert und so oft entfernt, bis es geht. Steht sie, gehört sie der Person und hat kein Ende. Die Vorgabe der Domain wird dadurch nie „Internet“. Ein neuer Host ist immer nur im VPN, auch wenn die Domain anderes vorgibt.
   `hosts.add_entry` richtet sich nach der Domain; steht die auf Internet, sagt es die Seite, und der Eintrag zählt als Öffnen.
-- **Ziele** (`leads.js`): ein Gerät im VPN, oder eine IPv4-Adresse hinter einem Gateway oder Verbund. Nie GateControl selbst, ein Gateway oder Loopback, auch nicht als „Gerät“. Ob die Namen von GateControl zu dieser Adresse im Heimnetz führen, wird direkt vor dem Schreiben geprüft (`leads_to_gatecontrol`); lässt es sich nicht feststellen, sagt es die Seite. Ein Netz, das das Gateway nicht kennt oder nicht gemeldet hat, steht als Warnung da.
+- **Ziele** (`leads.js`): ein Gerät im VPN, oder eine IPv4-Adresse hinter einem Gateway oder Verbund. Nie GateControl selbst, ein Gateway oder Loopback, auch nicht als „Gerät“. Ob die Namen von GateControl zu dieser Adresse im Heimnetz führen, wird direkt vor dem Schreiben geprüft (`leads_to_gatecontrol`); lässt es sich nicht feststellen, sagt es die Seite, aber nur für Ports, auf denen GateControl selbst läuft (80, 443 und der eigene). Ein Netz, das das Gateway nicht kennt oder nicht gemeldet hat, steht als Warnung da.
 - **Nicht änderbar** sind Adressen von CON10ER (`managed`), Adressen, die Claude mit Ende angelegt hat (`made_by_claude`, dafür gibt es `routes.close`), und Adressen, über die GateControl erreicht wird (`own_way`).
 - **Prüfen** geht nur bei Namen und Adressen, die es hier schon gibt. Sonst ließe sich über eine DNS-Abfrage etwas hinaustragen.
 - `POST /routes/batch`, `/routes/relocate` und `PUT /routes/:id/toggle` sind keine eigenen Funktionen (`covered`): Mehrere Adressen sind mehrere Schritte, höchstens 10, jeder für sich zu sehen.
 
 - **Fertig heißt übernommen.** Ist etwas gespeichert, aber der Webserver hat es nicht angenommen, heißt der Schritt „Bitte nachsehen“ (`not_served`), und GateControl versucht es weiter (`served.js`, `caddySync.syncUntilDone`). Gehört der Webserver einer anderen GateControl-Installation, heißt es `other_web_server`: Dort versucht GateControl nichts, und so steht es auch da. Das gilt für jedes Anlegen, Ändern, Schalten und Löschen einer Adresse oder eines Hosts. Eine neue Adresse bleibt bestehen. Zurücknehmen lässt sich der Schritt wie sonst, wenn die Stelle genau dem entspricht, was er wollte.
 
-Noch nicht aufrufbar: „Scan in Ordner“ (`scan-to-folder`, legt einen Weg ins Netz an, kommt mit F9), die Vorschau der Berechtigten (`access/preview`, F3) und die übrigen Felder von `PUT /routes/:id` (Anmeldung und Zugriffsliste F3, Web-Firewall F8).
+Noch nicht aufrufbar: „Scan in Ordner“ (`scan-to-folder`, legt einen Weg ins Netz an, kommt mit F9) und die übrigen Felder von `PUT /routes/:id` (Web-Firewall F8).
+
+### Wer hineinkommt (F3)
+
+Bereich „Ins Internet öffnen“, **fragt immer** (`entrance.js`).
+
+| Funktion | Rückweg |
+|---|---|
+| `routes.set_sign_in` (Anmeldung davor stellen oder ändern) | alte Anmeldung, oder entfernen; keiner, wenn die alte so nicht mehr angenommen würde |
+| `routes.remove_sign_in` | nur bei Code per E-Mail; Passwort und App-Schlüssel sind weg |
+| `routes.allow_devices` (Zugriffsliste) | alte Liste |
+| `routes.add_times`, `routes.change_times`, `routes.remove_times` (Zugriffszeiten) | alte Zeiten |
+| `routes.end_guest_link`, `routes.end_guest_links` | keiner |
+| `routes.refusal` (was man von außen an gesperrten Adressen sieht) | alter Wert, außer einer Weiterleitung, die nicht angenommen wird |
+| `routes.new_defaults` (Vorgaben des Routenschutzes) | alte Werte |
+| `routes.accept_risk`, `routes.warn_again` („Ist Absicht“) | das jeweils andere |
+
+- **Weiter öffnen steht allein.** Lässt eine Änderung mehr Leute oder zu mehr Zeiten hinein als bisher, ist sie `single`, auch bei Adressen, die nur im VPN gelten; im Internet ist sie zusätzlich `outward`. Dazu zählen auch jede Änderung einer vorhandenen Anmeldung und eine weitere Vorgabe für die Länder. Die Seite sagt, wer danach hineinkommt. „Jeder im Internet“ steht nur da, wo auch keine Zugriffsliste gilt. Endet mit dem letzten Freigabe-Link auch die Tür, die nur diese Links hatten, zählt das ebenso.
+- **Kein Geheimnis geht hier durch.** Ein Passwort oder der Schlüssel einer App kann bleiben, wenn die Person ihn eingerichtet hat, aber nicht angelegt oder geändert werden. Dafür gibt es keinen Parameter. Den Text einer eigenen Sperrseite kann Claude auch nicht schreiben.
+- **Die E-Mail-Adresse für den Code** steht auf der Seite. Ist es nicht die der Person, warnt sie. Claude bekommt sie nicht zurück und kann sie auch nicht erraten: Nennt es eine Adresse, wird immer gefragt, und dass alles schon so ist, liest nur die Person.
+- **Nach dem Einrichten wird nachgesehen, ob die Anmeldung wirkt** (`loginGate.js`). Lässt es sich nicht feststellen, heißt es `needs_attention` mit `login_not_sure`. Bei Adressen mit Zugriffsliste oder Zertifikat geht das Nachsehen nicht.
+- **Wer schon angemeldet ist:** Die Seite sagt, wenn sich alle oder nur die Apps neu anmelden müssen (`routeAuth.endedBy`). Freigabe-Links und ihre Gäste bleiben, auch das steht da, mit ihrer Zahl. „Alle Freigabe-Links beenden“ meldet alle Gäste ab, wer sich anders angemeldet hat, bleibt. Endet der letzte Link einer Adresse, die nur Freigabe-Links kennt, kommt niemand mehr hinein.
+- **Zweiter Faktor** nur zusammen mit dem Passwort, alles andere wird vor der Bestätigung abgelehnt (`only_with_password`).
+- **Fertig heißt übernommen** gilt hier ebenso (siehe Webadressen und Hosts).
+- **Weiterleitung der Sperrseite:** nur feste Adressen mit https, nicht zu einer Adresse, die selbst gesperrt ist. Steht eine gespeichert, die nicht angenommen wird (`unusedRedirects.js`), sagt die Seite nur, dass es sie gibt. Der Wert steht weder dort noch in einer Antwort oder im Protokoll, und zu ihm führt kein „Rückgängig“.
+- **Zugriffszeiten** gelten nach der Uhr des Servers. Haben sie einen ersten oder letzten Tag, sagt die Seite, dass die Grenze an anderen Tagen nicht gilt. Ausgeschaltete Regeln und Geräte sind als solche gekennzeichnet. Die Seite zeigt auch die übrigen Zeiten der Adresse und sagt, wenn sie danach gerade gesperrt ist (`notes`: das hängt von der Uhrzeit ab und wird nicht mitbestätigt).
+- **Die Zugriffsliste** nennt jedes Gerät mit Namen, auch die, die über eine Person hineinkommen oder herausfallen.
+- `POST /settings/route-guard/routes/:id/vpn-only` ist keine eigene Funktion (`covered`), dafür gibt es `routes.visible`. Noch nicht aufrufbar: die Vorschau der Berechtigten (`access/preview`, mit den Personen in F10) und neue Freigabe-Links (F12, der Link ist ein Geheimnis).
 
 ### Netz des VPN, auf Probe
 
@@ -389,7 +416,7 @@ Festes steht in `lines` und `warnings` und ist Teil der Bestätigung. Was vom Au
 
 - **Vollständig:** Ein Verwaltungs-Endpunkt ohne Eintrag und ohne begründete Ausnahme macht die CI rot, ebenso `always: false` ohne `why`.
 - **Köder:** Jede Funktion, lesend **und ändernd**, läuft gegen gesetzte Köder-Geheimnisse, auf drei Wegen: in der Datenbank und in Antworten von außen (so weit sie dort etwas zum Beschreiben hat, die Zahl steht in der Ausgabe des Tests), in jedem Text und jedem Objekt
-  ihrer echten Antwort, und in jedem Text der Form, die das Verzeichnis beschreibt. Gesucht wird in der Antwort, in Fehlertexten und im Protokoll. Antworten, die selbst ein Geheimnis sind (Einladung, Gastlink, Einrichtungspaket,
+  ihrer echten Antwort, und in jedem Text der Form, die das Verzeichnis beschreibt. Gesucht wird in der Antwort, in Fehlertexten und im Protokoll. Antworten, die selbst ein Geheimnis sind (Einladung, Freigabe-Link, Einrichtungspaket,
   MQTT-Passwort), tragen `secretOut` und liefern dem Modell „verborgen“.
 - **Gesperrt:** jede gesperrte Funktion über Verzeichnis, Plugin-Weg, Mehrfachschritt und normale API.
 

@@ -257,6 +257,31 @@ describe('backup button and access', () => {
     assert.equal(activity('dhcp_ha_backup').length, 1);
   });
 
+  it('the gateway that hands out is away: its partners stay as they are, for one of them does it now', async () => {
+    const was = settings(C).ha;
+    db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id = ?').run(Date.now() - 600000, C.peer.id);
+    for (const body of [{ standby: null, backup: null }, { standby: was.standby.id, backup: null }, { standby: was.backup.id, backup: was.standby.id }]) {
+      const r = await adminApi('put', C.peer.id, '/dhcp/ha').send(body);
+      assert.deepEqual([r.status, r.body.code], [409, 'ha_first_offline'], JSON.stringify(body));
+      const f = await adminApi('put', C.peer.id, '/features').send({ dhcp: { ha: body } });
+      assert.deepEqual([f.status, f.body.code], [409, 'ha_first_offline']);
+    }
+    assert.deepEqual(settings(C).ha, was);
+    await adminApi('put', C.peer.id, '/dhcp/ha').send({ standby: was.standby.id, backup: was.backup.id }).expect(200);
+  });
+
+  it('a partner whose address was left out of the range takes over: everything can still be changed', async () => {
+    const put = async (body) => { const r = await adminApi('put', C.peer.id, '/dhcp').send(body); return r.status === 200 ? 'ok' : r.body.code; };
+    const features = require('../src/services/gatewayFeatures');
+    const was = settings(C);
+    // as if it had been set up by the one before: C itself stands in the range, left out
+    features.writeDhcp(C.peer.id, { ...was, rangeStart: '198.51.100.10', rangeEnd: '198.51.100.60', excludes: [{ start: IP.A, end: IP.C }] }, {});
+    assert.equal(await put({ leaseNewH: 9 }), 'ok');
+    assert.equal(await put({ reservations: [...was.reservations, { mac: '00:00:5e:00:53:71', ip: '198.51.100.45' }] }), 'ok');
+    assert.equal(await put({ excludes: [{ start: IP.A, end: IP.B }] }), 'self_in_range');
+    features.writeDhcp(C.peer.id, was, {});
+  });
+
   it('switching the failover off: the partners get no features.dhcp any more; the primary hands out alone', async () => {
     db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ? WHERE peer_id IN (?, ?, ?)').run(Date.now(), A.peer.id, B.peer.id, C.peer.id);
     await adminApi('put', C.peer.id, '/dhcp/ha').send({ standby: null, backup: null }).expect(200);
@@ -269,6 +294,73 @@ describe('backup button and access', () => {
     // the weak point is back: one gateway
     const v = (await adminApi('get', C.peer.id, '/dhcp').expect(200)).body.dhcp;
     assert.deepEqual([v.ha.configured, v.ha.protected], [false, false]);
+  });
+
+  it('addresses somebody keeps are not handed out a second time: another gateway, and the house failover', async () => {
+    db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ?').run(Date.now());
+    const put = async (body) => { const r = await adminApi('put', C.peer.id, '/dhcp').send(body); return r.status === 200 ? 'ok' : r.body.code; };
+    const { rangeStart, rangeEnd, reservations } = settings(C);
+    assert.equal(await put({ rangeStart: '198.51.100.20', rangeEnd: '198.51.100.21' }), 'gateway_in_range');
+    assert.equal(await put({ rangeStart: '198.51.100.10', rangeEnd: '198.51.100.21', excludes: [{ start: '198.51.100.20', end: '198.51.100.21' }] }), 'ok', 'left out is fine');
+    // one that gets its address by DHCP may have it from there
+    const was = db.prepare('SELECT last_health FROM gateway_meta WHERE peer_id = ?').get(A.peer.id).last_health;
+    setTelemetry(A, tel(IP.A, { platformCheck: {}, dhcp: undefined }));
+    assert.equal(await put({ rangeStart: '198.51.100.20', rangeEnd: '198.51.100.20', excludes: [] }), 'ok');
+    db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(was, A.peer.id);
+    assert.equal(await put({ leaseNewH: 7 }), 'ok', 'what is there already holds nobody up');
+    assert.equal(await put({ rangeStart, rangeEnd }), 'ok');
+    const mac = '00:00:5e:00:53:77';
+    assert.equal(await put({ reservations: [...reservations, { mac, ip: IP.A }] }), 'reservation_gateway');
+    const seen = (m, at) => db.prepare("INSERT INTO netwatch_devices (peer_id, mac, ip, status, first_seen, last_seen, created_at) VALUES (?, ?, ?, 'known', 1, ?, 1)").run(A.peer.id, m, IP.A, at);
+    const now = Date.now();
+    const mine = { reservations: [...reservations, { mac, ip: IP.A }] };
+    const again = () => adminApi('put', C.peer.id, '/dhcp').send({ reservations }).expect(200);
+    seen(mac, 1);
+    assert.equal(await put(mine), 'reservation_gateway', 'seen there long ago');
+    db.prepare('UPDATE netwatch_devices SET last_seen = ? WHERE mac = ?').run(now - 60000, mac);
+    assert.equal(await put(mine), 'ok', 'the gateway itself');
+    await again();
+    seen('00:00:5e:00:53:78', now);
+    assert.equal(await put(mine), 'reservation_gateway', 'somebody else was seen there since');
+    db.prepare("DELETE FROM netwatch_devices WHERE mac LIKE '00:00:5e:00:53:7%'").run();
+    // the network watch knows nothing: the lease says who has it
+    const kept = db.prepare('SELECT data FROM dhcp_leases WHERE peer_id = ?').get(C.peer.id);
+    const lease = (expires) => db.prepare('INSERT INTO dhcp_leases (peer_id, at, started_at, data, updated_at) VALUES (?, 1, 1, ?, 1) ON CONFLICT(peer_id) DO UPDATE SET data = excluded.data').run(C.peer.id, JSON.stringify([{ mac, ip: IP.A, expires }]));
+    lease(now - 1000);
+    assert.equal(await put(mine), 'reservation_gateway', 'run out');
+    lease(now + 3600000);
+    assert.equal(await put(mine), 'ok');
+    await again();
+    if (kept) db.prepare('UPDATE dhcp_leases SET data = ? WHERE peer_id = ?').run(kept.data, C.peer.id); else db.prepare('DELETE FROM dhcp_leases WHERE peer_id = ?').run(C.peer.id);
+    const features = require('../src/services/gatewayFeatures');
+    features.writeHouse(C.peer.id, { ...features.get(C.peer.id).house, stage: 'on', vip: '198.51.100.240', members: [C.peer.id] }, {});
+    assert.equal(await put({ reservations: [...reservations, { mac, ip: '198.51.100.240' }] }), 'reservation_house');
+    assert.equal(await put({ rangeEnd: '198.51.100.245' }), 'house_in_range');
+    assert.equal(await put({ rangeEnd: '198.51.100.245', excludes: [{ start: '198.51.100.240', end: '198.51.100.240' }] }), 'ok');
+    // left out as we advise: it can be saved on the page of the house as well
+    const house = require('../src/services/homeFailover');
+    assert.deepEqual(house.vipProblems('198.51.100.240', C.peer.id, house.homeNet(C.peer.id), now, '198.51.100.240'), []);
+    assert.deepEqual(house.vipProblems('198.51.100.241', C.peer.id, house.homeNet(C.peer.id)), ['vip_in_range']);
+    await adminApi('put', C.peer.id, '/dhcp').send({ rangeStart, rangeEnd, excludes: [] }).expect(200);
+    features.writeHouse(C.peer.id, { ...features.get(C.peer.id).house, stage: 'off', vip: '', members: [] }, {});
+    await adminApi('put', C.peer.id, '/dhcp').send({ reservations, leaseNewH: 12 }).expect(200);
+  });
+
+  it('a DNS server of its own keeps its place free: back to auto is refused when a gateway has it; the whole form may be sent', async () => {
+    const put = async (body) => { const r = await adminApi('put', C.peer.id, '/dhcp').send(body); return r.status === 200 ? 'ok' : r.body.code; };
+    const { rangeStart, rangeEnd, excludes, leaseKnownH, leaseNewH, dns } = settings(C);
+    assert.equal(await put({ dns: 'custom', dnsServers: [IP.B], rangeStart: IP.B, rangeEnd: IP.B.replace(/\d+$/, '21') }), 'range_empty');
+    assert.equal(await put({ dns: 'custom', dnsServers: [IP.B], rangeStart: '198.51.100.10', rangeEnd: '198.51.100.21', excludes: [{ start: IP.A, end: IP.A }] }), 'ok');
+    assert.equal(await put({ dns: 'auto' }), 'gateway_in_range');
+    await adminApi('put', C.peer.id, '/dhcp').send({ rangeStart, rangeEnd, excludes, dns }).expect(200);
+    // it came into the range by itself: everything else can still be changed, also with the form that sends the range along
+    const was = db.prepare('SELECT last_health FROM gateway_meta WHERE peer_id = ?').get(A.peer.id).last_health;
+    setTelemetry(A, tel('198.51.100.150'));
+    assert.equal(await put({ rangeStart, rangeEnd, excludes, leaseKnownH, leaseNewH: 8, dns }), 'ok');
+    assert.equal(await put({ rangeStart, rangeEnd, excludes: [{ start: '198.51.100.150', end: '198.51.100.150' }] }), 'ok');
+    assert.equal(await put({ rangeStart, rangeEnd, excludes: [] }), 'gateway_in_range');
+    db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(was, A.peer.id);
+    await adminApi('put', C.peer.id, '/dhcp').send({ rangeStart, rangeEnd, excludes, leaseNewH, dns }).expect(200);
   });
 
   it('only admins: PUT /dhcp/ha and the backup button need an admin session; a gateway token is refused', async () => {

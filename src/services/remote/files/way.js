@@ -8,6 +8,7 @@
 // makes no difference here, it only gets a refusal later.
 
 const paths = require('./paths');
+const mounts = require('./mounts');
 const { groupsFor, isId } = require('./account');
 const { SftpError } = require('./sftp');
 
@@ -19,7 +20,7 @@ const above = (p) => { const out = []; for (let at = paths.split(p); at; at = pa
 
 /**
  * The account a person signs in to with this number → { name, uid, gid, home } | null: a service, one of a container, nobody at
- * all, or several with the same number.
+ * all, or several with the same number. It cannot be told: "account_unclear", never null.
  */
 async function personOf(root, uid, known) {
   if (!known || !isId(uid)) return null;
@@ -27,14 +28,23 @@ async function personOf(root, uid, known) {
   if (all.length !== 1) return null;
   const [u] = all;
   if (!isId(u.gid) || NO_SHELL.test(u.shell) || !(known.shells || SHELLS).includes(u.shell) || !/^\/[^/]/.test(u.home)) return null;
+  /** An account may mount a drive of its own over its home (FUSE), and that one says what it likes. */
+  const itsOwnDrive = async (p) => { const m = mounts.holder(await mounts.read(root) || [], p); return !!m && /^fuse/.test(m.type); };
   try {
     const home = (await root.realpath(u.home)).raw;
     const [own, ...up] = await Promise.all([home, ...above(home)].map((p) => root.lstat(p)));
-    if (own.type !== 'dir' || own.uid !== uid) return null;
+    if (own.type !== 'dir' || own.uid !== uid) {
+      if (await itsOwnDrive(home)) throw new SftpError('account_unclear');
+      return null;
+    }
     // nobody but root says where the home is. How open the home itself is does not count: the account could change it
     if (!up.length || up.some((a) => a.type !== 'dir' || a.uid !== 0 || ((a.mode & 0o022) && !(a.mode & 0o1000)))) return null;
     return { name: u.name, uid, gid: u.gid, home };
-  } catch (e) { if (root.closed) throw e; return null; }
+  } catch (e) {
+    // no home: only root can take that away. Everything else that goes wrong the account may have done itself: then nobody does it
+    if (e.code === 'not_found' && !root.closed && !(await itsOwnDrive(paths.absolute(u.home)))) return null;
+    throw root.closed ? e : new SftpError('account_unclear');
+  }
 }
 
 /** Does the account get as far as the folder whose folders above are `up` ([attrs])? One of its own counts as open. */
@@ -47,8 +57,12 @@ const getsThere = (up, { uid, groups }) => up.every((a) => a.uid === uid || !!(a
  * „move“: 'shared' | 'service' | 'closed' | 'none'.
  */
 async function wayFor(dir, { root, isPrivate, known, can = () => false, lost = () => false }) {
-  if (await isPrivate(dir)) return { way: 'root', why: 'root' };
-  const [own, ...up] = await Promise.all([dir, ...above(dir)].map((p) => root.lstat(p)));
+  let all;
+  try {
+    if (await isPrivate(dir)) return { way: 'root', why: 'root' };
+    all = await Promise.all([dir, ...above(dir)].map((p) => root.lstat(p)));
+  } catch (e) { throw root.closed || e.code === 'not_found' ? e : new SftpError('account_unclear'); }
+  const [own, ...up] = all;
   if (own.type !== 'dir') throw new SftpError('moved');
   if (own.uid === 0) return { way: 'move', why: 'shared' };
   const list = await known();
