@@ -333,8 +333,10 @@ async function remove(id) {
   const addresses = peer.peer_type === 'gateway' ? require('./homeDhcp').endsWith([id]) : [];
   // Delete the peer row and its access rules atomically.
   let lost = [];
+  let filters = []; // gateways whose DNS filter got other numbers of devices
   db.transaction(() => {
     lost = require('./deviceAccess').endWith([id]);
+    if (peer.peer_type === 'gateway') filters = require('./homeDns').keepDevices([id]);
     db.prepare('DELETE FROM peers WHERE id = ?').run(id);
     require('./caddySync').release([ipOf(peer)]);
     require('./accessRules').deleteForTarget('peer', id);
@@ -342,6 +344,7 @@ async function remove(id) {
   gatewaySshPeerChanged(peer, null);
   endRemote('device_deleted');
   require('./homeDhcp').noteEnded(addresses);
+  for (const g of filters) require('./gatewayFeatures').notifyGateway(g);
 
   // Unlink routes pointing to this peer
   db.prepare('UPDATE routes SET peer_id = NULL WHERE peer_id = ?').run(id);
@@ -825,6 +828,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
   }
 
   let addresses = [];
+  let filters = []; // gateways whose DNS filter got other numbers of devices
   const db = getDb();
 
   // Validate all IDs exist
@@ -868,6 +872,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
     // Delete rows + their access rules atomically (one transaction).
     db.transaction(() => {
       lost = require('./deviceAccess').endWith(ids);
+      filters = require('./homeDns').keepDevices(ids);
       require('./caddySync').release(db.prepare(`SELECT allowed_ips FROM peers WHERE id IN (${placeholders})`).all(...ids).map(ipOf));
       db.prepare(`DELETE FROM peers WHERE id IN (${placeholders})`).run(...ids);
       db.prepare(`UPDATE routes SET peer_id = NULL WHERE peer_id IN (${placeholders})`).run(...ids);
@@ -879,6 +884,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
     pushControl((control) => control.peerState(existing.map((p) => p.id), action === 'enable'));
   }
   require('./homeDhcp').noteEnded(addresses);
+  for (const g of filters) require('./gatewayFeatures').notifyGateway(g);
   for (const g of gatewaysBefore) gatewaySshPeerChanged(g, action === 'delete' ? null : { ...g, enabled: action === 'enable' ? 1 : 0 });
   if (endRemote) endRemote(action === 'delete' ? 'device_deleted' : 'device_disabled');
 
