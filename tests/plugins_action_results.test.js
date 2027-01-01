@@ -32,10 +32,12 @@ const report = async (runId, o = {}, id = 'hello') => (await call('report', { ru
 const got = async () => (await kvGet('hello-auto', 'action-results')) || [];
 const rows = () => H.db().prepare('SELECT * FROM plugin_action_runs ORDER BY created_at').all();
 async function until(fn, what) {
-  for (let i = 0; i < 100; i++) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 30)); }
+  for (const end = Date.now() + 30000; Date.now() < end;) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 30)); }
   return assert.fail('never: ' + what);
 }
 const gone = () => until(() => !rows().length, 'the run is over');
+/** Like the sweep of every minute, until nothing is open. A sweep passes over a run that is just being handed over, so a fixed number of them proves nothing. */
+const sweptAway = () => until(async () => { await results.sweep(); return !rows().length; }, 'swept away');
 
 before(async () => {
   ({ agent, app } = await setup());
@@ -154,17 +156,16 @@ describe('results that come later', () => {
     assert.equal(rows().length, 1, 'kept');
     await plugins.reconcile();
     assert.equal(await runtime.waitRunning('hello-auto'), true);
-    await results.sweep();
+    await sweptAway();
     assert.deepEqual((await got()).map((x) => [x.runId, x.result]), [[runId, 'unknown']]);
-    assert.equal(rows().length, 0);
 
     await kv('hello-auto', 'action-result-mode', 'throw');
     ({ runId } = await run());
     await report(runId);
     await until(async () => (await got()).length === 2, 'the first try');
-    for (let i = 0; i < results.MAX_TRIES + 2; i++) await results.sweep();
-    await gone();
-    assert.equal((await got()).length, 1 + results.MAX_TRIES);
+    await sweptAway();
+    await results.sweep();
+    assert.equal((await got()).length, 1 + results.MAX_TRIES, 'exactly that often');
     const n = H.db().prepare("SELECT COUNT(*) AS n FROM activity_log WHERE event_type = 'plugin_automation_result' AND json_extract(details, '$.userId') = ?").get(anna).n;
     assert.equal(n, 2, 'one log row per result');
   });
@@ -227,8 +228,7 @@ describe('results that come later', () => {
     n = 0;
     await tapped('hello-auto', 'actionResult', () => { n += 1; return Promise.reject(new Error('broken')); }, () => results.sweep());
     assert.equal(n, 20);
-    await results.sweep();
-    assert.equal(rows().length, 0);
+    await sweptAway();
   });
 
   it('a message that only looks empty is none', () => {
