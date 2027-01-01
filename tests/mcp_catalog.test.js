@@ -246,6 +246,9 @@ describe('looking something up', () => {
     assert.ok(planted > 45, `${planted} baits`);
     assert.ok(freeText(kim) > 150);
     const who = { accessId: 1, userId: kim.id };
+    // what is personal answers with what is hers
+    w.db.prepare("UPDATE notifications SET source = 'system', event_type = 'system_start' WHERE id = 1").run();
+    w.db.prepare("INSERT OR REPLACE INTO notification_deliveries (notification_id, token_id, user_id, state, queued_at) VALUES (1, 1, ?, 'sent', ?)").run(kim.id, new Date().toISOString());
     const own = { 'GET /gateways/:id': gateway, 'GET /edge/gateways/:id': gateway, 'GET /routes/:id': route, 'GET /users/:id': kim.id };
     const idFor = (r) => (Object.entries(own).find(([p]) => r.startsWith(p)) || [null, 1])[1];
     // what lies outside: the answers of a gateway, a directory, a backup target and the catalogue, with baits of their own
@@ -306,7 +309,7 @@ describe('looking something up', () => {
     };
     t.mock.method(dispatch, 'call', async (...a) => { const r = await call(...a); return { ...r, body: into(r.body) }; });
     for (const e of catalog.all().values()) {
-      const told = /.{0,60}KOEDER.{0,30}/.exec(await ask(e));
+      const told = /.{0,60}KOEDER.{0,30}/.exec(await ask(e.from ? { ...e, from: async (...x) => into(await e.from(...x)) } : e));
       if (told) leaks.push(`${e.id}: ${told[0]}`);
     }
     t.diagnostic(`${put} texts of real answers got one put in`);
@@ -333,7 +336,7 @@ describe('looking something up', () => {
     const mona = await w.person('mona');
     const who = { accessId: 1, userId: mona.id };
     w.db.prepare("INSERT INTO plugin_logs (plugin_id, level, message, created_at) VALUES ('gatecontrol-x', 'warn', 'GET /reset?code=5f3a9c kaputt token=Zp55qq', ?)").run(Date.now());
-    require('../src/services/activity').log('x_test', 'reset https://a.example.com/r?code=5f3a9c', { details: { password: 'inDetails9' } });
+    require('../src/services/activity').log('x_test', 'reset https://a.example.com/r?code=5f3a9c', { details: { password: 'inDetails9', userId: mona.id } });
     const found = async (id, q) => { const { result } = await read.run(catalog.get(id), { q }, who); return result[catalog.get(id).find].length; };
     assert.equal(await found('logs.all', 'PROVIDER said'), 1);
     assert.equal(await found('logs.all', 'kaputt'), 0, 'the text of a plugin is not in it');
@@ -422,20 +425,11 @@ describe('looking something up', () => {
     assert.deepEqual(line, { value: { entries: [{ msg: 'x', fields: { err: 'y', peerId: 3 } }] }, hidden: ['entries[].fields.accessToken', 'entries[].fields.ip', 'entries[].fields.username'] });
   });
 
-  it('notices of plugins and people, and the logs of plugins nobody looked at, go out without their text', async () => {
+  it('the logs of plugins nobody looked at go out without their text, and only what went wrong', async () => {
     const read = require('../src/services/mcp/read');
     const { LOG_OPEN } = require('../src/services/mcp/catalog/fields');
     const ute = await w.person('ute');
     const look = async (id, params) => (await read.run(catalog.get(id), params, { accessId: 1, userId: ute.id })).result;
-    const add = (source) => Number(w.db.prepare("INSERT INTO notifications (event_id, event_type, source, priority, title, body, created_at) VALUES ('x', 'plugin_notice', ?, 'normal', 'KOEDER-Betreff', 'KOEDER-Text', ?)").run(source, new Date().toISOString()).lastInsertRowid);
-    const ids = Object.fromEntries(['system', 'plugin:gatecontrol-mail', 'plugin:gatecontrol-dns', `manual:${ute.id}`].map((s) => [s, add(s)]));
-    const all = (await look('notices.history', { limit: 50 })).items;
-    for (const [source, id] of Object.entries(ids)) {
-      for (const n of [all.find((x) => x.id === id), (await look('notices.get', { id })).notification]) {
-        assert.equal(n.source, source);
-        assert.deepEqual([n.title, n.body, n.text_left_out], source === 'system' ? ['KOEDER-Betreff', 'KOEDER-Text', undefined] : [undefined, undefined, true], source);
-      }
-    }
     // a closed list: what is not on it is closed, whatever it is called
     assert.ok(LOG_OPEN.every((x) => !/mail|messenger|vault|notizen|drive|gatedrop|schule|familie|alltag/.test(x)));
     require('../src/services/license')._overrideForTest({ api_tokens: true, vpn_peers: -1, gateway_peers: 40 });
@@ -446,7 +440,10 @@ describe('looking something up', () => {
     const registry = require('../src/services/plugins/registry');
     for (const id of [...closed, 'gatecontrol-dns']) {
       if (!registry.get(id)) { const c = w.db.prepare('PRAGMA table_info(plugins)').all().filter((x) => x.notnull && x.dflt_value === null && !x.pk); w.db.prepare(`INSERT INTO plugins (id${c.map((x) => `, ${x.name}`).join('')}) VALUES (?${', ?'.repeat(c.length)})`).run(id, ...c.map((x) => (/INT/i.test(x.type) ? 1 : (/manifest|json|permissions/i.test(x.name) ? '{}' : '1.0.0')))); }
+      registry.addLog(id, 'info', 'KOEDER-info');
+      edge.addLog(gateway, id, 'log', 'info', 'KOEDER-info');
       registry.addLog(id, 'warn', 'KOEDER-Zeile');
+      registry.addLog(id, 'info', 'KOEDER-info');
       edge.addLog(gateway, id, 'log', 'warn', 'KOEDER-Zeile');
       const open = id === 'gatecontrol-dns';
       for (const line of [(await look('plugins.logs', { id })).logs[0], (await look('edge.logs', { id: gateway, plugin: id })).entries[0]]) {
@@ -466,6 +463,7 @@ describe('looking something up', () => {
     await assert.rejects(read.read(a.id, 'peers.get', { id: 99999 }), { code: 'not_found' });
     w.store.setAccess(a.id, { enabled: true, areas: { ...require('../src/services/mcp/stage').defaults(), read: 'ask', personal: 'ask' } });
     for (const id of ['peers.list', 'notices.history']) await assert.rejects(read.read(a.id, id, {}), { code: 'ask' });
+    await assert.rejects(read.read(a.id, 'people.sessions', { id: lena.id }), { code: 'not_given' });
     w.store.setAccess(a.id, { enabled: false, areas: require('../src/services/mcp/stage').defaults() });
     await assert.rejects(read.read(a.id, 'peers.list', {}), { code: 'no_access' });
   });

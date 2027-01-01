@@ -10,6 +10,8 @@ const accesses = require('./accesses');
 const requests = require('./requests');
 const notices = require('./notices');
 const factors = require('./factors');
+const grants = require('./grants');
+const { KINDS } = require('./personal');
 const { McpError } = require('./errors');
 const logger = require('../../utils/logger');
 
@@ -93,7 +95,7 @@ async function computer(id) {
   return { id, name: p.name, online, agent: row.client_platform === 'linux' ? row.client_version || null : null, ready: row.client_platform === 'linux' && require('./agents').can(id) };
 }
 
-const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused', 'mcp_web_closed', 'mcp_brake'];
+const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused', 'mcp_web_closed', 'mcp_brake', 'mcp_grant_started', 'mcp_grant_ended'];
 /** What came of a step, in the words of its entry when it was less than what was wanted. */
 function came(s, t) {
   const fn = require('./functions').get(s.function);
@@ -114,6 +116,7 @@ function log(id, lang, who) {
       const u = Number.isSafeInteger(r.d.userId) && !r.d.reason ? name.get(r.d.userId) : null;
       const kind = r.type === 'mcp_access_changed' ? (r.d.enabled ? 'changed' : (['identity', 'moved'].includes(r.d.reason) ? r.d.reason : 'off')) : r.type.replace(/^mcp_(access_)?/, '');
       const looks = ['created', 'changed'].includes(kind) && r.d.areas ? r.d.areas.read : null;
+      if (r.type.startsWith('mcp_grant_')) return { at: r.at, kind, grant: String(r.d.kind), ...(r.d.minutes ? { minutes: r.d.minutes } : {}), ...(r.d.reason ? { reason: String(r.d.reason) } : {}), by: Number.isSafeInteger(r.d.userId) ? (name.get(r.d.userId) || {}).display_name || (name.get(r.d.userId) || {}).username || null : null };
       return { at: r.at, kind, ...(kind === 'web_closed' ? { what: String(r.d.domain) } : {}), ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };
     });
   // what it changed or wanted to; `did` and `sum` are written by GateControl when it is laid out
@@ -156,6 +159,7 @@ async function saveAccess(id, body, who) {
   if (!accesses.admin(who.userId)) throw new McpError('not_yours');
   const saved = accesses.save(plan, who.userId);
   if (!plan.enabled) requests.cancel('off', saved);
+  for (const kind of [...(plan.enabled ? [] : [grants.FULL]), ...(plan.enabled && plan.areas.personal === 'ask' ? [] : KINDS)]) grants.endAll(plan.enabled ? 'area' : 'off', { accessId: saved, kind, who });
   notices.log(id === null ? 'mcp_access_created' : 'mcp_access_changed', `Access for Claude Code ${id === null ? 'created' : 'changed'}`,
     { accessId: saved, peerId: plan.peerId, account: plan.account, enabled: plan.enabled, areas: plan.areas, webDomain: plan.webDomain || null, userId: who.userId, method }, { ip: who.ip, severity: plan.asks ? 'warning' : 'info' });
   // switched on, new or looser: the person hears of it on every device, whoever sat there
@@ -166,8 +170,62 @@ async function saveAccess(id, body, who) {
 async function removeAccess(id, who, { close = false } = {}) {
   if (!store.revoke(id, Date.now())) throw new McpError('not_found');
   requests.cancel('off', id);
+  grants.endAll('off', { accessId: id, who });
   notices.log('mcp_access_removed', 'Access for Claude Code removed', { accessId: id, userId: who.userId }, { ip: who.ip });
   return close ? require('./web').closeAll(id) : [];
+}
+
+// ─── For a while (grants.js) ───
+
+/** Everything that speaks against access for a while, but for the confirmation. → { access, purpose } */
+function checkFull(id, body, who) {
+  const minutes = body ? body.minutes : undefined;
+  if (!grants.MINUTES.includes(minutes)) throw new McpError('invalid', { field: 'minutes' });
+  const a = store.access(id);
+  if (!a || a.revoked_at) throw new McpError('not_found');
+  if (!accesses.admin(who.userId) || a.owner_user_id !== who.userId) throw new McpError('not_yours');
+  if (accesses.sameComputer(who.ip, accesses.peer(a.peer_id))) throw new McpError('same_computer');
+  const why = accesses.problemOf(a);
+  if (why) throw new McpError(why === 'stopped' ? 'stopped' : 'no_access');
+  if (beginning.has(id) || grants.full(id)) throw new McpError('running');
+  if (minutes >= grants.LONG && !grants.reachable(who.userId)) throw new McpError('no_device');
+  return { access: a, minutes, purpose: `mcp:full:${store.sha(store.canonical({ id, minutes, areas: accesses.areasOf(a), person: a.person_basis, computer: a.computer_basis }))}` };
+}
+const beginning = new Set(); // accesses whose backup is being made
+async function beginFull(id, body, who) { return requests.begin(who, checkFull(id, body, who).purpose); }
+/** Confirmed, then a backup, then it runs: its time counts from there. Without the backup it stays off. */
+async function startFull(id, body, who) {
+  const { purpose } = checkFull(id, body, who);
+  const method = await requests.confirmed(who, purpose, body.confirmation);
+  checkFull(id, body, who);
+  beginning.add(id);
+  let file = null;
+  try { file = await grants.backup(); } catch (e) {
+    logger.error({ err: e.message }, 'mcp: no backup, access for a while not started');
+    throw new McpError('no_backup');
+  } finally { beginning.delete(id); }
+  // stopped, switched off or changed while the backup was made
+  const now = checkFull(id, body, who);
+  if (now.purpose !== purpose) throw new McpError('confirm_expired');
+  grants.start(now.access, grants.FULL, now.minutes, { backup: file });
+  notices.log('mcp_full_confirmed', 'Access for a while for Claude Code confirmed', { accessId: id, userId: who.userId, minutes: now.minutes, method }, { ip: who.ip, severity: 'warning' });
+  return accesses.view(store.access(id), who.userId);
+}
+/** From anywhere and by every administrator, without a confirmation: it only takes away. kind: 'full' or one of KINDS */
+function endGrant(id, kind, who) {
+  const a = store.access(id);
+  if (!a || (kind !== grants.FULL && !KINDS.includes(kind))) throw new McpError('not_found');
+  if (!accesses.admin(who.userId)) throw new McpError('not_yours');
+  grants.endAll('person', { accessId: id, kind, who });
+  return accesses.view(a, who.userId);
+}
+/** What access for a while did, the one that runs or the last one, newest first. entries: as on the page of a request */
+function fullOf(id, who) {
+  const a = store.access(id);
+  if (!a) throw new McpError('not_found');
+  const g = grants.live(id, grants.FULL) || grants.last(id);
+  if (!g) return { full: null, entries: [] };
+  return { full: { ...grants.shown(g), endedAt: iso(g.ended_at), reason: g.reason, backup: !!g.backup }, entries: grants.changes(g).reverse().map((r) => view(r, who)) };
 }
 
 // ─── Emergency stop ───
@@ -177,6 +235,7 @@ function stopAll(who) {
   const person = accesses.admin(who.userId);
   if (!accesses.stopped()) accesses.setStopped({ by: person ? person.name : null, at: Date.now() });
   const canceled = requests.cancel('stopped');
+  grants.endAll('stopped', { who });
   notices.log('mcp_stopped', 'Claude Code stopped everywhere', { userId: who.userId, canceled }, { ip: who.ip, severity: 'warning' });
 }
 /** Not from a computer with an access: Claude could sit in the browser there. */
@@ -198,6 +257,12 @@ async function resume(body, who) {
 function onAck(changed, action, userId) {
   if (!Number.isSafeInteger(userId)) return 0;
   if (action === factors.NOT_ME) return changed.filter((c) => c.user_id === userId && factors.notMe(userId, notices.factorOfNotice(c.notification_id))).length;
+  if (action === notices.END) {
+    return changed.filter((c) => {
+      const g = c.user_id === userId ? grants.row(notices.grantOfNotice(c.notification_id)) : null;
+      return !!g && g.user_id === userId && grants.finish(g, 'person', { userId, ip: null });
+    }).length;
+  }
   if (action !== notices.REJECT) return 0;
   let n = 0;
   for (const c of changed) {
@@ -212,12 +277,14 @@ let timer = null;
 let pruned = 0;
 function start() {
   const settled = requests.settle().catch((e) => logger.error({ err: e.message }, 'mcp: requests not settled after the restart'));
+  // what ran before the restart is over
+  try { grants.tick(); } catch (e) { logger.warn({ err: e.message }, 'mcp: grants not looked at'); }
   const ends = () => { require('./web').sweep().catch((e) => logger.warn({ err: e.message }, 'mcp: web addresses not looked at')); };
   // also what ended while the server was down
   ends();
   if (!timer) {
     timer = setInterval(require('../../utils/loopStall').task('mcp.requests', () => {
-      try { require('./parts').sweep(); requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
+      try { require('./parts').sweep(); grants.tick(); requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
       ends(); // by itself: nothing above may keep an address open
     }), TICK_MS);
     timer.unref();
@@ -239,6 +306,7 @@ function beforeRestore() {
     if (was && !accesses.stopped()) accesses.setStopped(was);
     for (const a of all) store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
     requests.dropAll('restored');
+    grants.endAll('restored');
     require('./web').relink(addresses);
     factors.blockedAfter(blocked);
     // the accounts may be others now: no factor of the last week decides
@@ -246,4 +314,4 @@ function beforeRestore() {
   };
 }
 
-module.exports = { McpError, overview, computers, computer, log, get, list, undo, behindSignIn, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };
+module.exports = { McpError, overview, computers, computer, log, get, list, undo, behindSignIn, beginAccess, saveAccess, removeAccess, stopAll, beginFull, startFull, endGrant, fullOf, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };

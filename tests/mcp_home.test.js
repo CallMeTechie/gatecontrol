@@ -69,6 +69,8 @@ beforeEach(async () => {
   sent = [];
   answer = { status: 202, body: {} };
   areas({ home: 'alone', personal: 'ask' });
+  require('../src/services/mcp/grants').endAll('person');
+  require('../src/services/mcp/grants').start(w.store.access(access.id), 'home', 60);
 });
 
 describe('looking and measuring', () => {

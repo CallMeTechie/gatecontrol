@@ -7,9 +7,11 @@
  *   GET  /                                       licence, emergency stop, areas, accesses
  *   POST /accesses/confirm      POST /accesses { peerId, account, areas?, confirmation }
  *   POST /accesses/:id/confirm  PUT /accesses/:id { enabled?, areas?, webDomain?, confirmation? }   DELETE /accesses/:id?addresses=close → { left }
+ *   GET  /accesses/:id/full       what runs or ran for a while, and what it did     POST /accesses/:id/full/confirm { minutes }
+ *   POST /accesses/:id/full { minutes, confirmation }     DELETE /accesses/:id/full     DELETE /accesses/:id/personal/:kind
  *   GET  /computers                              Linux computers with the agent      GET /computers/:id      GET /accesses/:id/log   what it looked up, what changed
  *   GET  /requests?access=&state=open|closed&limit=      GET /requests/:id
- *   POST /requests/:id/confirm { digest }   POST /requests/:id/approve { digest, confirmation } → 202   POST /requests/:id/reject
+ *   POST /requests/:id/confirm { digest, minutes? }   POST /requests/:id/approve { digest, minutes?, confirmation } → 202   POST /requests/:id/reject
  *   POST /requests/:id/behind-sign-in → 201 the request in its place, with a login in front of what it opens
  *   POST /requests/:id/undo → 201 the request that takes it back
  *   POST /stop      POST /resume/confirm      POST /resume { confirmation }
@@ -67,6 +69,12 @@ router.post('/accesses/:id/confirm', mcpDecisionLimiter, answer(async (req) => b
 router.put('/accesses/:id', mcpDecisionLimiter, answer(async (req) => ({ access: await mcp.saveAccess(idOf(req), body(req), taken(req)) })));
 router.get('/accesses/:id/log', answer((req) => ({ entries: mcp.log(idOf(req), req.language, who(req)) })));
 router.delete('/accesses/:id', answer(async (req) => ({ left: await mcp.removeAccess(idOf(req), who(req), { close: req.query.addresses === 'close' }) })));
+
+router.get('/accesses/:id/full', answer((req) => mcp.fullOf(idOf(req), who(req))));
+router.post('/accesses/:id/full/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginFull(idOf(req), body(req), who(req)))));
+router.post('/accesses/:id/full', mcpDecisionLimiter, answer(async (req) => ({ access: await mcp.startFull(idOf(req), body(req), taken(req)) }), 201));
+router.delete('/accesses/:id/full', answer((req) => ({ access: mcp.endGrant(idOf(req), 'full', who(req)) })));
+router.delete('/accesses/:id/personal/:kind', answer((req) => ({ access: mcp.endGrant(idOf(req), String(req.params.kind), who(req)) })));
 
 router.get('/requests', answer((req) => {
   const n = Number(req.query.limit);

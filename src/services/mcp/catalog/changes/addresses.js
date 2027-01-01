@@ -49,6 +49,9 @@ function openWarnings(s, port) {
 /** Beside where it led: where it leads afterwards. */
 const then = (lines) => lines.map(([k, ...x]) => [k === 'leads_to' ? 'leads_then' : k, ...x]);
 const placeName = (s) => (s.domain ? [`address:${lower(s.domain)}`] : [`port:${s.udp ? 'udp' : 'tcp'}:${s.port}`]);
+/** Nothing has to be said about it that somebody should think about first. */
+const HARMLESS = Object.freeze(['address_moves', 'name_listed']);
+const calm = (r) => ({ ...r, timed: r.timed === true && !!r.undo && (r.warnings || []).every((w) => HARMLESS.includes(w)) });
 const effectOf = (s) => (isPublic(s) ? 'outward' : 'change');
 /** Everything but the sums, which move with every change. */
 const but = (s, more = {}) => ({ ...s, sum: 0, ...more });
@@ -156,7 +159,7 @@ const without = (what, route, de, en) => ({
 
 module.exports = {
   'routes.add': {
-    route: 'POST /routes', partial: true, area: 'outward', effect: 'change',
+    route: 'POST /routes', partial: true, area: 'outward', effect: 'change', timed: 'Inside the VPN only, to a device that is hers or nobody\'s, and taken back at once.',
     de: 'Webadresse für ein Gerät anlegen, im VPN oder Heimnetz', en: 'Make a web address for a device in the VPN or a home network',
     params: { address: ADDRESS, ...leads.PARAMS, https: { type: 'boolean', optional: true, say: 'true when the service itself speaks https' }, visible: VISIBLE, login: { type: 'boolean', optional: true, say: 'Only with visible=internet: a code by mail to the person in front of it' }, note: NOTE },
     clean(p) {
@@ -164,18 +167,19 @@ module.exports = {
       return addressIn({ ...p, https: p.https === true, login: p.login === true });
     },
     state: (p) => find({ address: p.address }),
-    plan(p, _now, ctx) {
+    async plan(p, _now, ctx) {
       const on = p.visible === 'internet';
       nameGoes(p.address, on, ctx);
       const x = leads.leadsTo(p, ctx);
       const email = p.login ? web.loginEmail(ctx.userId) : null;
       if (p.login && !email) throw no('login', 'not_possible');
-      return {
+      return calm({
+        timed: !on && await leads.everyday(p, x, ctx),
         target: `address:${p.address}`, effect: on ? 'outward' : 'change', single: on, did: [on ? 'web_made_open' : 'web_made', { address: written(p.address) }],
         lines: [['address', written(p.address)], ...leads.lines(x), ['who', { word: on ? 'who_internet' : 'who_vpn' }], ...(on ? [email ? ['login', { word: 'login_mail', to: email }] : ['login', { word: 'login_none' }, 'warn']] : []), ...(p.note ? [['new_note', p.note]] : []), ['ends', { word: 'never' }]],
         warnings: [...(on && !email ? ['open_to_all'] : []), ...x.warnings, ...(web.listed(p.address) ? ['name_listed'] : []), ...(setsRule(p.address) ? ['sets_rule'] : [])],
         undo: { function: 'routes.delete', params: { address: p.address } },
-      };
+      });
     },
     notes: leads.ownNotes,
     slow: (p) => p.visible === 'internet',
@@ -209,11 +213,11 @@ module.exports = {
     run: (p, now, ctx) => make(p, { route_type: 'l4', l4_protocol: p.protocol, l4_listen_port: String(p.listen), l4_tls_mode: 'none', https_enabled: false, ...leads.leadsTo(p, ctx).body }, ctx),
   },
   'routes.point': {
-    route: 'PUT /routes/:id', partial: true, area: 'outward', effect: 'change',
+    route: 'PUT /routes/:id', partial: true, area: 'outward', effect: 'change', timed: 'Inside the VPN only, to a device that is hers or nobody\'s, and taken back at once.',
     de: 'Webadresse woanders hinführen (Ziel wechseln)', en: 'Lead a web address elsewhere (change its target)',
     params: { id: ID, ...leads.PARAMS, https: { type: 'boolean', optional: true, say: 'Does the service itself speak https? Without it: as before' } },
     state: ({ id }) => ({ ...routeState(id), https: !!(row(id) || {}).backend_https }),
-    plan(p, now, ctx) {
+    async plan(p, now, ctx) {
       const r = mayTouch(p.id, now, { away: true });
       if (now.targets.length > 1 || (now.port === null && JSON.parse(r.backends || '[]').length)) throw no('id', 'several_targets');
       // a gateway stands in for another one: the next change back would undo this
@@ -228,12 +232,13 @@ module.exports = {
       const kind = (r.target_kind === 'gateway') !== (x.body.target_kind === 'gateway');
       // what belongs to a device in the home network goes when it leads out of there
       const lost = kind && !!(r.wol_enabled || r.wol_mac || r.backend_tls_fingerprint);
-      return {
+      return calm({
+        timed: !now.external && !leads.somebodys(now.targets, ctx) && await leads.everyday(p, x, ctx),
         target: `route:${p.id}`, claims: placeName(now), effect: effectOf(next), did: ['web_pointed', { address: nameOf(now) }],
         lines: [['address', titleOf(now)], ...linesOf(now).slice(1 + now.names.length).filter(([k]) => k === 'leads_to' || k === 'via_group').map(([k, v]) => [k === 'leads_to' ? 'led_to' : 'was_via_group', v]), ...then(linesOf(next).slice(1)), ...(https === now.https ? [] : [['speaks', { word: https ? 'speaks_https' : 'speaks_http' }]]), ...inside(next)],
         warnings: [...openWarnings(next, p.port), ...x.warnings, ...(isPublic(next) ? ['open_elsewhere'] : []), ...(!lost && r.wol_enabled ? ['wakes_other'] : []), ...(!lost && r.backend_tls_fingerprint ? ['pinned_other'] : []), ...(!back || lost ? ['no_way_back'] : [])],
         undo: back && !lost ? { function: 'routes.point', params: { id: p.id, ...back, ...(now.port === null ? { https: now.https } : {}) } } : null,
-      };
+      });
     },
     reached(p, now, before) { const x = leads.leadsTo(p, { undo: true, access: {} }); return same(but(now), but(before, { targets: [x.target], group: x.group, https: p.https === undefined ? before.https : p.https })); },
     notes: leads.ownNotes,
@@ -274,11 +279,11 @@ module.exports = {
     },
   },
   'routes.rename': {
-    route: 'PUT /routes/:id', partial: true, area: 'outward', effect: 'change',
+    route: 'PUT /routes/:id', partial: true, area: 'outward', effect: 'change', timed: 'Inside the VPN only, to a device that is hers or nobody\'s, and taken back at once.',
     de: 'Name einer Webadresse ändern (Domain)', en: 'Change the name of a web address (domain)',
     params: { id: ID, address: ADDRESS }, clean: addressIn,
     state: ({ id }) => routeState(id),
-    plan(p, now, ctx) {
+    async plan(p, now, ctx) {
       const r = mayTouch(p.id, now, { away: true });
       if (now.port !== null || !now.domain) throw no('id', 'only_web');
       const was = web.clean(now.domain);
@@ -288,12 +293,13 @@ module.exports = {
       nameGoes(p.address, now.external, ctx, { hostId: r.bundle_id || 0 });
       // there is a host of this name already, with ports only: it becomes part of it, and out of there it does not come by itself
       const joins = !!getDb().prepare('SELECT 1 FROM service_bundles WHERE LOWER(domain) = ? AND id <> ?').get(p.address, r.bundle_id || 0);
-      return {
+      return calm({
+        timed: !now.external && !leads.somebodys(now.targets, ctx),
         target: `route:${p.id}`, claims: [...placeName(now), `address:${p.address}`], effect: effectOf(now), did: ['web_renamed', { from: now.domain, to: written(p.address) }],
         lines: [['old_address', titleOf(now)], ['new_address', written(p.address)], ...linesOf(now).slice(1), ...inside(now)],
         warnings: [...openWarnings(now), 'address_moves', ...(web.listed(p.address) ? ['name_listed'] : []), ...(setsRule(p.address) ? ['sets_rule'] : []), ...(joins ? ['joins_host', 'no_way_back'] : [])],
         undo: was && !joins ? { function: 'routes.rename', params: { id: p.id, address: was } } : null,
-      };
+      });
     },
     reached: (p, now, before) => same(but(now), but(before, { domain: p.address })),
     async run(p, now, ctx) {

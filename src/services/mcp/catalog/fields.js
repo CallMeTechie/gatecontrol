@@ -18,7 +18,5 @@ const PERIOD = Object.freeze(['24h', '7d', '30d']);
 const LOG_OPEN = Object.freeze(['dns', 'door', 'hello', 'medien', 'print', 'proxmox', 'raumklima', 'remote', 'skoda', 'smarthome', 'synology'].map((x) => `gatecontrol-${x}`));
 /** A line of a plugin's log: that it was, when and how serious, and its text only from those. */
 const pluginLine = (x, id) => (LOG_OPEN.includes(id) ? x : { ...x, message: undefined, text_of_plugin: true });
-/** A notice: one of a plugin or written by a person may hold a subject or a chat message; GateControl writes its own. */
-const notice = (x) => (x.source === 'system' ? x : { ...x, title: undefined, body: undefined, text_left_out: true });
 
-module.exports = { LOG_OPEN, pluginLine, notice, f, all, map, PERIOD };
+module.exports = { LOG_OPEN, pluginLine, f, all, map, PERIOD };

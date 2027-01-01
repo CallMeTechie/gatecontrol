@@ -5389,6 +5389,42 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_plugin_action_runs_pair ON plugin_action_runs(caller, target);`,
     detect: (db) => tableExists(db, 'plugin_action_runs'),
   },
+  {
+    version: 195,
+    name: 'mcp_grants',
+    // What Claude Code may for a while (docs/feature-mcp.md „Persönliches“, „Zugriff auf Zeit“): one kind of what is personal
+    // ('activity', …) or 'full'. Over from ends_at on, and earlier. backup: the file made before, kept a week longer.
+    // minutes of a request: how long the person said; grant_id: it ran during this access for a while. mcp_device_since: from when on a device is with its person at its
+    // address; what was before may be somebody else's. In no backup and in no copy.
+    sql: `
+      CREATE TABLE IF NOT EXISTS mcp_grants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        minutes INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        ends_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        reason TEXT,
+        told_at INTEGER,
+        backup TEXT,
+        backup_at INTEGER
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_grants_live ON mcp_grants(access_id, kind) WHERE ended_at IS NULL;
+      ALTER TABLE mcp_requests ADD COLUMN minutes INTEGER;
+      ALTER TABLE mcp_requests ADD COLUMN grant_id INTEGER;
+      CREATE TABLE IF NOT EXISTS mcp_device_since (peer_id INTEGER PRIMARY KEY, since INTEGER NOT NULL);
+      INSERT OR IGNORE INTO mcp_device_since (peer_id, since) SELECT id, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM peers;
+      CREATE TRIGGER IF NOT EXISTS mcp_since_new AFTER INSERT ON peers
+        BEGIN INSERT INTO mcp_device_since (peer_id, since) VALUES (NEW.id, CAST(strftime('%s','now') AS INTEGER) * 1000) ON CONFLICT(peer_id) DO UPDATE SET since = excluded.since; END;
+      CREATE TRIGGER IF NOT EXISTS mcp_since_moved AFTER UPDATE OF user_id, allowed_ips ON peers
+        WHEN OLD.user_id IS NOT NEW.user_id OR OLD.allowed_ips IS NOT NEW.allowed_ips
+        BEGIN INSERT INTO mcp_device_since (peer_id, since) VALUES (NEW.id, CAST(strftime('%s','now') AS INTEGER) * 1000) ON CONFLICT(peer_id) DO UPDATE SET since = excluded.since; END;
+      CREATE TRIGGER IF NOT EXISTS mcp_since_gone AFTER DELETE ON peers
+        BEGIN DELETE FROM mcp_device_since WHERE peer_id = OLD.id; END;`,
+    detect: (db) => tableExists(db, 'mcp_grants') && tableExists(db, 'mcp_device_since') && hasColumn(db, 'mcp_requests', 'grant_id'),
+  },
 ];
 
 module.exports = { migrations };

@@ -457,7 +457,7 @@ function emitActivity(type, message, opts = {}) {
   }, { rule, route: only ? { users: only } : { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
 }
 
-const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high', mcp_access_on: 'high', mcp_access_off: 'high', mcp_factor_new_passkey: 'high', mcp_factor_new_totp: 'high', mcp_factor_stays: 'high' });
+const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high', mcp_access_on: 'high', mcp_access_off: 'high', mcp_factor_new_passkey: 'high', mcp_factor_new_totp: 'high', mcp_factor_stays: 'high', mcp_full_on: 'high', mcp_full_still: 'normal', mcp_full_ended: 'normal' });
 /**
  * A notice of the access for Claude Code (services/mcp/notices.js, docs/feature-mcp.md), to one person. It is in no
  * catalogue and has no rule: whoever could switch it off would let Claude work unseen. So it also passes by a
@@ -466,8 +466,8 @@ const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_faile
  * (reject, „that was not me“), confirming is never one. The text names nothing.
  * → { id, devices } or null for an unknown type
  */
-function emitMcp(type, { userId, requestId, accessId, factor, when, ttlS = null }) {
-  const about = type.startsWith('mcp_factor_') ? /^(?:passkey|totp):\d{1,14}$/.test(String(factor || '')) && `mcp-factor:${factor}` : type.startsWith('mcp_access_') ? num(accessId) && `mcp-access:${accessId}` : MCP_REQUEST_RE.test(String(requestId || '')) && `mcp-request:${requestId}`;
+function emitMcp(type, { userId, requestId, accessId, grantId, n = 0, factor, when, ttlS = null }) {
+  const about = type.startsWith('mcp_factor_') ? /^(?:passkey|totp):\d{1,14}$/.test(String(factor || '')) && `mcp-factor:${factor}` : type.startsWith('mcp_full_') ? num(grantId) && `mcp-full:${grantId}` : type.startsWith('mcp_access_') ? num(accessId) && `mcp-access:${accessId}` : MCP_REQUEST_RE.test(String(requestId || '')) && `mcp-request:${requestId}`;
   if (!Object.hasOwn(MCP_NOTES, type) || !num(userId) || !about) return null;
   // it goes to one person: in their language
   const lang = text.userLang(num(userId));
@@ -478,9 +478,10 @@ function emitMcp(type, { userId, requestId, accessId, factor, when, ttlS = null 
     if (type !== 'mcp_factor_stays') actions.push({ id: 'mcp_factor_not_me', label: text.t(lang, 'push.action.not_me'), type: 'callback' });
     actions.push({ id: 'mcp_factor_look', label: text.t(lang, 'push.action.sign_in_settings'), type: 'open_portal', target: '/portal/sign-in-settings' });
   }
+  if (['mcp_full_on', 'mcp_full_still'].includes(type)) actions.push({ id: 'mcp_full_end', label: text.t(lang, 'push.action.mcp_full_end'), type: 'callback' });
   return publish({
     eventId: 'mcp_request', eventType: type, topic: 'admin_notice', source: 'system', priority: MCP_NOTES[type],
-    title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`, when ? { when: when(lang) } : undefined)), collapseKey: about, ttlS,
+    title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`, when ? { when: when(lang) } : type === 'mcp_full_still' ? { n: String(n) } : undefined)), collapseKey: about, ttlS,
     data: sanitize.data({ route: 'inbox', ...(actions.length ? { actions } : {}) }, { core: true }).data, target: { users: [num(userId)] },
   }, { route: { users: [num(userId)], unmutable: true } });
 }

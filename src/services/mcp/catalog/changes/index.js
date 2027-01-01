@@ -33,8 +33,10 @@
 //   unseen(error)            it did not work, and state() cannot show what it left behind (error null: nobody knows why):
 //                            true → „bitte nachsehen“ instead of „as before“
 //   outcome(result)          → { did?, sum? } other words for the log, when less came of it than `did` says
-//   right                    an area that has to be on as well („personal“: it would say who is at home). Until then it is
-//                            listed as not available yet, and every call answers the same (clean)
+//   right                    a kind of what is personal (../../personal.js) the person has to have allowed when it is laid out
+//                            („home“: it would say who is at home). Until then every call answers the same (clean)
+//   timed                    why it may run without a question during access for a while (../../grants.js), in the cases in which
+//                            plan() says `timed: true`
 //   aloneWith                the same only for running alone: without it, it asks
 //   deletes, rev             ../../brake.js; ../../functions.js loosened()
 //   out(body)                → what the model gets, named by hand
@@ -120,7 +122,7 @@ function functionOf(id, e) {
       const now = await e.state(params, ctx);
       const r = await e.plan(params, now, ctx);
       return {
-        params, before: now, target: r.target, effect: r.effect, always: r.always, single: r.single === true, claims: r.claims || [], undo: r.undo || null,
+        params, before: now, target: r.target, effect: r.effect, always: r.always, timed: r.timed === true, single: r.single === true, claims: r.claims || [], undo: r.undo || null,
         texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: valueOf(value), ...(kind ? { kind } : {}) })), warnings: [...(e.trial ? ['trial_first', 'trial_device'] : []), ...(r.warnings || [])].map((w) => (Array.isArray(w) ? { key: `mcp.warn.${w[0]}`, params: Object.fromEntries(Object.entries(w[1]).map(([k, v]) => [k, shown(v)])) } : { key: `mcp.warn.${w}`, params: {} })),
           did: { key: `mcp.did.${r.did[0]}`, params: {} }, sum: { key: `mcp.did.${r.did[0]}.sum`, params: Object.fromEntries(Object.entries(r.did[1]).map(([k, v]) => [k, shown(v)])) } },
       };

@@ -2,7 +2,8 @@
 
 // Web addresses, domains, certificates, the web firewall, plugins, AI. See ../index.js for the form of a row.
 
-const { f, map, pluginLine } = require('../fields');
+const { f, map } = require('../fields');
+const personal = require('../../personal');
 
 const RULES = { rules: [f('id target_type target_id mode schedule valid_from valid_until label enabled created_at updated_at')], state: 1 };
 // left out on purpose: basic_auth_user, custom_headers (carry keys), mirror_targets and backends (raw JSON), PEMs
@@ -35,7 +36,7 @@ module.exports = {
   'webserver.status': { route: 'GET /caddy/status', effect: 'read', de: 'Webserver: Zustand', en: 'Web server: state', out: f('running httpRoutes l4Routes') },
   'waf.status': { route: 'GET /waf/status', effect: 'read', de: 'Web-Firewall: Zustand', en: 'Web firewall: state', out: { licensed: 1, engine_available: 1,
     routes: [f('route_id host enabled mode paranoia', { exclusions: { rule_ids: [1], paths: ['log'] } })] } },
-  'waf.events': { route: 'GET /waf/events', effect: 'personal', de: 'Web-Firewall: Ereignisse', en: 'Web firewall: events', query: { limit: 'int', route_id: 'int', rule_id: 'int', action: ['blocked', 'detected'], host: 'word', from: 'time', to: 'time', cursor: 'cursor' },
+  'waf.events': { route: 'GET /waf/events', effect: 'personal', kind: 'requests', from: personal.firewall, de: 'Web-Firewall: Ereignisse', en: 'Web firewall: events', query: { limit: 'int', route_id: 'int', rule_id: 'int', action: ['blocked', 'detected'], host: 'word', from: 'time', to: 'time', cursor: 'cursor' },
     out: { events: [f('id ts host route_id method rule_id severity action trusted rule_excluded', { uri: 'log', message: 'trace' })], next_cursor: 1 } },
   'waf.bans': { route: 'GET /waf/bans', effect: 'personal', de: 'Web-Firewall: Sperren', en: 'Web firewall: bans', out: { bans: [f('ip reason_code hits first_seen banned_at expires_at manual', { reason: 1 })] } },
   'waf.suggestions': { route: 'GET /waf/assistant', effect: 'personal', de: 'Web-Firewall: Vorschläge', en: 'Web firewall: suggestions', query: { route_id: 'int' }, out: { routes: [f('route_id host mode paranoia detect_since observed_hours events_total events_external readiness', {
@@ -43,7 +44,7 @@ module.exports = {
 
   'plugins.list': { route: 'GET /plugins', effect: 'read', de: 'Installierte Plugins', en: 'Installed plugins', out: { allowUnsigned: 1, autoUpdate: 1, catalogCheck: 1, serverVersion: 1, plugins: [PLUGIN] } },
   'plugins.get': { route: 'GET /plugins/:id', effect: 'read', de: 'Ein Plugin', en: 'One plugin', out: { plugin: PLUGIN } },
-  'plugins.logs': { route: 'GET /plugins/:id/logs', effect: 'personal', de: 'Protokoll eines Plugins', en: 'Log of a plugin', rows: { logs: (x, p) => pluginLine(x, p.id) }, out: { logs: [{ level: 1, message: 'trace', created_at: 1, text_of_plugin: 1 }] } },
+  'plugins.logs': { route: 'GET /plugins/:id/logs', effect: 'personal', kind: 'plugins', from: personal.pluginLogs, de: 'Protokoll eines Plugins', en: 'Log of a plugin', out: { logs: [{ level: 1, message: 'trace', created_at: 1, text_of_plugin: 1 }] } },
   'plugins.settings': { route: 'GET /plugins/:id/settings', effect: 'read', de: 'Einstellungen eines Plugins, Geheimes verborgen', en: 'Settings of a plugin, secrets hidden', out: { defs: [f('key type label help min max group')], groups: [f('id label')], values: map('flat'), status: [f('group tone text')] } },
   'plugins.legacy': { route: 'GET /plugins/:id/legacy', effect: 'read', de: 'Übernahme alter Daten in ein Plugin', en: 'Taking old data into a plugin', out: { legacy: f('dataset eligible reason available running dismissed', { counts: map() }) } },
   'plugins.storage_areas': { route: 'GET /plugins/:id/media/areas', effect: 'read', de: 'Dateibereiche eines Plugins', en: 'File areas of a plugin', out: { areas: [f('area label form bytes count quota state error encrypted free', { target: f('id kind label') })] } },
@@ -60,7 +61,7 @@ module.exports = {
   'edge.gateways': { route: 'GET /edge/gateways', effect: 'read', de: 'Plugin-Teile auf den Gateways', en: 'Plugin parts on the gateways', out: { gateways: [f('id name edgeEnabled mqttEnabled mqttTls allowUnsignedEdge', { connection: f('online lastSeen reason'), plugins: f('assigned enabled attention'), mqtt: { accounts: 1, status: f('running clients') } })] } },
   'edge.gateway': { route: 'GET /edge/gateways/:id', effect: 'read', de: 'Plugin-Teile eines Gateways', en: 'Plugin parts of a gateway', out: { gateway: f('id name', { settings: f('edgeEnabled mqttEnabled mqttTls allowUnsignedEdge'), connection: f('online connectedAt lastSeen reason'),
     plugins: [f('id name version verified enabled', { assignment: f('enabled state reason', { status: f('state version rssMb restarts at') }) })], mqtt: { status: f('running clients') } }) } },
-  'edge.logs': { route: 'GET /edge/gateways/:id/logs', effect: 'personal', de: 'Protokoll der Plugin-Teile eines Gateways', en: 'Log of the plugin parts of a gateway', query: { limit: 'int', before: 'int', plugin: 'word', kind: 'word' }, rows: { entries: (x) => (x.pluginId ? pluginLine(x, x.pluginId) : x) }, out: { entries: [{ ...f('id pluginId kind level at text_of_plugin'), message: 'trace' }] } },
+  'edge.logs': { route: 'GET /edge/gateways/:id/logs', effect: 'personal', kind: 'plugins', from: personal.edgeLogs, de: 'Protokoll der Plugin-Teile eines Gateways', en: 'Log of the plugin parts of a gateway', query: { limit: 'int', before: 'int', plugin: 'word', kind: 'word' }, out: { entries: [{ ...f('id pluginId kind level at text_of_plugin'), message: 'trace' }] } },
   'edge.mqtt_accounts': { route: 'GET /edge/gateways/:id/mqtt/accounts', effect: 'read', de: 'MQTT-Konten eines Gateways, ohne Passwort', en: 'MQTT accounts of a gateway, without the password', out: { accounts: [f('id gatewayId username label pluginId locked createdAt', { acl: [f('access topic')] })] } },
   'edge.plugin': { route: 'GET /edge/plugins/:pluginId', effect: 'read', de: 'Gateway-Teil eines Plugins', en: 'Gateway part of a plugin', out: { plugin: f('id name version verified enabled', { gateways: [f('id name edgeEnabled online reason', { assignment: f('enabled state reason') })] }) } },
 
@@ -68,6 +69,6 @@ module.exports = {
   'ai.local': { route: 'GET /ai/local', effect: 'read', de: 'Lokale KI: Einstellungen', en: 'Local AI: settings', out: { provider: PROVIDER, use: 1, gateways: [f('id name online supported version memMb cores arch state hint chosen')], current: f('peerId source gpu model keySet') } },
   'ai.local_status': { route: 'GET /ai/local/status', effect: 'read', de: 'Lokale KI: Zustand', en: 'Local AI: state', query: { peer: 'int' }, out: { status: f('enabled source service state version error', { models: [f('name size')], loaded: [f('name size vram')] }), online: 1 } },
   'ai.plugins': { route: 'GET /ai/plugins', effect: 'read', de: 'KI-Dienst: Plugins', en: 'AI service: plugins', out: { plugins: [f('id name purpose allowed provider enabled', { capabilities: [1] })] } },
-  'ai.requests': { route: 'GET /ai/requests', effect: 'personal', de: 'KI-Dienst: letzte Anfragen', en: 'AI service: recent requests', query: { limit: 'int', plugin: 'word' }, out: { requests: [f('id at plugin task provider model kind inputTokens outputTokens costCents durationMs outcome')] } },
-  'ai.usage': { route: 'GET /ai/usage', effect: 'personal', de: 'KI-Dienst: Verbrauch', en: 'AI service: usage', query: { month: 'word' }, out: { usage: f('month requests costCents estimated budgetCents', { byPlugin: [f('plugin requests costCents inputTokens outputTokens')], byProvider: [f('provider requests costCents')], byDay: [f('day requests costCents')] }) } },
+  'ai.requests': { route: 'GET /ai/requests', effect: 'personal', kind: 'ai', from: personal.aiRequests, de: 'KI-Dienst: letzte Anfragen', en: 'AI service: recent requests', query: { limit: 'int', plugin: 'word' }, out: { requests: [f('id at plugin task provider model kind inputTokens outputTokens costCents durationMs outcome')] } },
+  'ai.usage': { route: 'GET /ai/usage', effect: 'personal', kind: 'ai', from: personal.aiUsage, de: 'KI-Dienst: Verbrauch', en: 'AI service: usage', query: { month: 'word' }, out: { usage: f('month requests costCents estimated budgetCents', { byPlugin: [f('plugin requests costCents inputTokens outputTokens')], byProvider: [f('provider requests costCents')], byDay: [f('day requests costCents')] }) } },
 };

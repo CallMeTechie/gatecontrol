@@ -10,6 +10,9 @@
 //   find     the list of the answer `q` looks through, after it was cleaned (../read.js), never the endpoint
 //   fixed    what is always sent, unless the model chose from the same list
 //   rows     { list or object: (row, params) => boolean | row } rows that do not belong to this function, or with something taken out
+//   kind     of a personal one: what the person allows for a while (../personal.js). Without it nobody gets it: closed
+//   from     (given, who) => body  a personal one answers from there instead of the endpoint: only what is hers or nobody's
+//   mine     (body, who, given) => body  the same with the answer of the endpoint
 //   out      what of the answer goes to the model (shape.js) — written by hand, nothing passes by itself
 //
 // Changing endpoints nobody has looked at yet stand in pending.json, everything else in exceptions.js.
@@ -36,8 +39,8 @@ function build() {
   for (const f of FILES) {
     for (const [id, e] of Object.entries(require(`./reads/${f}`))) {
       if (out.has(id)) throw new Error(`mcp catalogue: ${id} twice`);
-      if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(id) || !/^GET \/[\w./:-]+$/.test(e.route) || !['read', 'personal'].includes(e.effect) || !e.de || !e.en || !e.out) throw new Error(`mcp catalogue: ${id} is incomplete`);
-      out.set(id, Object.freeze({ id, area: e.effect === 'personal' ? 'personal' : 'read', always: false, query: {}, fixed: {}, find: null, rows: {}, ...e, path: Object.freeze(pathParams(e.route)) }));
+      if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(id) || !/^GET \/[\w./:-]+$/.test(e.route) || !['read', 'personal'].includes(e.effect) || !e.de || !e.en || !e.out || (e.kind !== undefined && (e.effect !== 'personal' || !(e.from || e.mine || e.nobodys)))) throw new Error(`mcp catalogue: ${id} is incomplete`);
+      out.set(id, Object.freeze({ id, area: e.effect === 'personal' ? 'personal' : 'read', always: false, kind: null, ...(e.effect === 'personal' && !e.kind ? { locked: true } : {}), query: {}, fixed: {}, find: null, rows: {}, ...e, path: Object.freeze(pathParams(e.route)) }));
     }
   }
   return out;
