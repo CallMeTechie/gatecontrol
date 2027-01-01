@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.389.0] — 2027-01-01
+
+### Features
+- Geräte zeigen, deren App-Zugang früher beendet wurde (#762)
+
+---
+
 ## [1.388.1] — 2027-01-01
 
 ### Fixes
