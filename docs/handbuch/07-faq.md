@@ -544,8 +544,9 @@ noch auf dem Speicherziel liegen. Was dort fehlt und noch auf dem Server ist,
 lädt es neu hoch. Gelöscht wird dabei nichts.
 
 - **„… liegen weder auf dem Speicherziel noch auf diesem Server“:** Klicke auf
-  **Namen ansehen**. Hole die Dateien aus einer Sicherung deiner NAS zurück an
-  dieselbe Stelle und klicke auf **Jetzt prüfen**.
+  **Namen ansehen**. Auf der NAS haben sie verschlüsselte Namen. Hole deshalb
+  den ganzen Ordner des Plugins aus einer Sicherung deiner NAS zurück, ohne
+  Vorhandenes zu überschreiben, und klicke auf **Jetzt prüfen**.
 - **„Ist das richtige Laufwerk eingehängt?“:** GateControl findet dort keine
   einzige Datei. Prüfe zuerst das Laufwerk. Klicke erst dann auf **Laufwerk ist
   richtig, neu hochladen**, wenn es wirklich das richtige ist.

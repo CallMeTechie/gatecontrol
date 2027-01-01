@@ -440,8 +440,9 @@ storage target. What is missing there and still on the server is uploaded
 again. Nothing is deleted.
 
 - **“… are neither on the storage target nor on this server”:** click **Show
-  the names**. Put the files back in the same place from a backup of your NAS
-  and click **Check now**.
+  the names**. On the NAS they have encrypted names. So bring back the whole
+  folder of the plugin from a backup of your NAS, without writing over what is
+  there, and click **Check now**.
 - **“Is the right disk mounted?”:** GateControl does not find a single file
   there. Check the disk first. Only click **The disk is right, upload again**
   when it really is the right one.
