@@ -670,9 +670,26 @@ function available(plugin, args) {
   try { route(plugin, need, cfg); return true; } catch { return false; }
 }
 
-/** gc.ai.status() → { available, mediaAllowed, capabilities, budgetLeftCents } */
+/**
+ * Who may get a text request of the plugin as the settings are now, in the order they are asked: [{ name, local }] — the
+ * provider, its fallback and the local AI that takes over once the budget is used up. `local`: a model in the home
+ * network (its name there is not told). Only when every one of them is local does nothing leave the house.
+ */
+function recipients(plugin, cfg) {
+  const r = route(plugin, ['text'], cfg);
+  const out = [];
+  for (const x of [r.primary, r.fallback, r.budgetLocal]) {
+    if (!x) continue;
+    const isLocal = x.id === local.ID;
+    const name = isLocal ? null : providers.NAMES[x.id] || x.id;
+    if (!out.some((o) => o.local === isLocal && o.name === name)) out.push({ name, local: isLocal });
+  }
+  return out;
+}
+
+/** gc.ai.status() → { available, mediaAllowed, capabilities, budgetLeftCents, recipients } */
 function status(plugin) {
-  const off = { available: false, mediaAllowed: false, capabilities: [], budgetLeftCents: null };
+  const off = { available: false, mediaAllowed: false, capabilities: [], budgetLeftCents: null, recipients: [] };
   if (!enabled() || !permitted(plugin, ['text']).ok) return off;
   const cfg = config();
   const caps = [];
@@ -683,7 +700,7 @@ function status(plugin) {
   }
   if (!caps.includes('text')) return { ...off, mediaAllowed: cfg.mediaAllowed };
   const left = Math.max(0, cfg.budgetCents * 1e6 - usedMicro() - reservedMicro());
-  return { available: true, mediaAllowed: cfg.mediaAllowed, capabilities: caps, budgetLeftCents: centsOf(left) };
+  return { available: true, mediaAllowed: cfg.mediaAllowed, capabilities: caps, budgetLeftCents: centsOf(left), recipients: recipients(plugin, cfg) };
 }
 
 /** Arguments of extract / generate, checked (ERR_INVALID). */
