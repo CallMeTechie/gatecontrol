@@ -17,8 +17,8 @@ Eine Sicherung schaltet im Heimnetz nichts ein oder aus.
 | Werbefilter, Geräte | wie heute; gewählt: sofort wie in der Sicherung, eine Woche zurückholbar ([feature-home-choice.md](feature-home-choice.md)) | aus der Sicherung, Filter aus |
 | Adressvergabe, Haus-Failover, Notleitung | wie heute; gewählt: liegt am Gateway zur Entscheidung bereit | liegt bereit, alles aus |
 
-Gewählt wird je Heimnetz in der Vorschau (`POST /settings/restore`, Feld `homes` mit den Schlüsseln aus
-`summary.home_choice`). Hat sich das Heimnetz seit der Vorschau geändert, wird nichts eingespielt
+Gewählt wird je Heimnetz in der Vorschau (`POST /settings/restore`, Feld `homes` mit `key` und `digest` aus
+`summary.home_choice`). Hat sich dort seit der Vorschau etwas geändert, wird nichts eingespielt
 (`409 home_changed`). Waren die Gateways in der Datei verschieden eingestellt, bleibt der Filter wie heute.
 
 ## Entscheiden am Gateway
@@ -29,6 +29,8 @@ Sitzung der Verwaltung:
 * `GET /gateways/:id/from-backup` → `{ from: { at, parts: [{ kind, changes, was_on, runs, cannot?, trial? }] } }`
 * `POST /gateways/:id/from-backup/:kind` (`dhcp`, `house`, `uplink`) übernimmt, mit denselben Prüfungen wie von Hand
 * `DELETE /gateways/:id/from-backup/:kind` verwirft
+
+Beide schicken den `digest` des Gezeigten mit. Weicht er ab, passiert nichts (`409 shown_changed`).
 
 Passt etwas nicht mehr, steht es in `cannot` und lässt sich nicht übernehmen (`409 cannot`): `other_gateway`,
 `not_seen`, `other_net`, `gateway_gone`, `not_in_home`, `on_backup_line`, `refused`.

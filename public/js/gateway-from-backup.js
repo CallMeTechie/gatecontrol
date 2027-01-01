@@ -68,7 +68,7 @@
     return async () => {
       const then = p.on_trial ? 'gfb.uplink.trial' : p.runs ? `gfb.${p.kind}.then_on` : `gfb.${p.kind}.then_off`;
       if (!await D.confirm({ title: t('gfb.ask', { what: t('gfb.kind.' + p.kind) }), message: [...say(p.kind, p), t(then, { h: p.hours }), ...(p.on_trial && p.changes.some((c) => ['every', 'limit', 'limit_none'].includes(c.key)) ? [t('gfb.uplink.at_once')] : [])], okLabel: t(p.on_trial ? 'gfb.take_trial' : 'gfb.take') })) return;
-      const r = await U.api('POST', url(g.peer_id, '/' + p.kind));
+      const r = await U.api('POST', url(g.peer_id, '/' + p.kind), { digest: p.digest });
       if (!r.trial) U.toast(t('gfb.taken'));
       reload();
     };
@@ -98,7 +98,7 @@
       const lines = [...say(p.kind, p), ...(p.partners ? [t('gfb.dhcp.partners', { names: p.partners.join(', ') })] : []), ...(p.was_on && !p.runs && !p.cannot ? [t('gfb.was_on')] : [])];
       return row(p.kind, lines, p.cannot ? why(p.kind, p.cannot) : null, [act(g, p.kind, t('gfb.leave'), 'btn-ghost', async () => {
         if (!await D.confirm({ title: t('gfb.leave_q', { what: t('gfb.kind.' + p.kind) }), message: t('gfb.leave_text'), okLabel: t('gfb.leave') })) return;
-        await U.api('DELETE', url(g.peer_id, '/' + p.kind));
+        await U.api('DELETE', url(g.peer_id, '/' + p.kind), { digest: p.digest });
       }), p.cannot ? null : act(g, p.kind, t(p.on_trial ? 'gfb.take_trial_dots' : 'gfb.take_dots'), 'btn-primary', adopt(g, p))]);
     }));
     return c.card;

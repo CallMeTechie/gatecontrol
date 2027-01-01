@@ -12,7 +12,7 @@
 //
 //   exportHome(db)     → the above
 //   look(data)         → { homes: [{ key, names, filter, devices, … }], fresh: [name], joins: [name], on: [name] }   what there is to choose
-//   choose(data, [key]) → what apply() needs, from before the restore; throws { code: 'home_changed' } when a home is not there any more
+//   choose(data, [{ key, digest }]) → what apply() needs, from before the restore; throws { code: 'home_changed' } when it is not what was shown
 //   apply(data, chosen, at)   after the restore is through, as a step of its own
 //
 // A restore switches nothing on or off at home. On gateways that are the same all stays as it is today, unless a person chose the
@@ -69,9 +69,11 @@ function exportHome(db) {
 
 const MAC_RE = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
 const MAX_DEVICES = 2000;
+const MAX = { gateways: 200, homes: 200, profiles: 16, patterns: 200, members: 256 }; // more than these GateControl never writes
 const db = () => require('../db/connection').getDb();
 const dns = () => require('./homeDns');
-const lower = (x) => String(x || '').trim().toLowerCase();
+const lower = (x) => (typeof x === 'string' ? x.trim().toLowerCase() : '');
+const words = (x, n) => list(x).filter((y) => typeof y === 'string').slice(0, n);
 const text = (x, n) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, n) : null);
 
 /** What the file has of each gateway, by name; two of one name are nobody's. */
@@ -79,13 +81,18 @@ function saved(data) {
   const home = (data || {}).home;
   const out = new Map();
   if (!home || typeof home !== 'object' || home.version !== VERSION) return out;
-  for (const g of list(home.gateways)) if (g && typeof g === 'object' && typeof g.gateway === 'string') out.set(g.gateway, out.has(g.gateway) ? null : g);
+  for (const g of list(home.gateways).slice(0, MAX.gateways)) if (g && typeof g === 'object' && typeof g.gateway === 'string') out.set(g.gateway, out.has(g.gateway) ? null : g);
   for (const [k, v] of out) if (!v || !(filterIn(v) || list(v.devices).length || PARTS.some((p) => v[p] && typeof v[p] === 'object'))) out.delete(k);
   return out;
 }
 /** What is decided at the gateway */
 const PARTS = ['dhcp', 'house', 'uplink'];
-const filterIn = (g) => (g.filter && typeof g.filter === 'object' && !Array.isArray(g.filter) ? g.filter : null);
+function filterIn(g) {
+  const f = g.filter;
+  if (!f || typeof f !== 'object' || Array.isArray(f)) return null;
+  return { ...f, allowAll: words(f.allowAll, MAX.patterns), profiles: list(f.profiles).filter((p) => p && typeof p === 'object').slice(0, MAX.profiles)
+    .map((p) => ({ ...p, allow: words(p.allow, MAX.patterns), deny: words(p.deny, MAX.patterns), people: words(p.people, MAX.members), macs: words(p.macs, MAX.members).map(lower).filter((m) => MAC_RE.test(m)) })) };
+}
 /** What was decided about devices, on whichever of these gateways last */
 function devicesIn(entries) {
   const out = new Map();
@@ -101,19 +108,21 @@ function devicesIn(entries) {
 function urlOf(f) {
   const sealed = ((f || {}).upstream || {}).url_enc;
   if (!sealed) return null;
-  try { return require('../utils/crypto').decrypt(String(sealed)); } catch { return undefined; }
+  if (typeof sealed !== 'string') return undefined;
+  try { return require('../utils/crypto').decrypt(sealed); } catch { return undefined; }
 }
 /** The same filter on two gateways of the file, however the address was sealed */
 const plain = (f) => JSON.stringify({ ...f, on: null, upstream: { ...(f.upstream || {}), url_enc: urlOf(f) || null } });
 /**
- * A filter of the file as settings of today. user(name), device(mac) → number | null. now: those of today — on or off is as today, and so
- * is the provider when its address cannot be read
+ * A filter of the file as settings of today. user(name), device(mac) → number | null. home: of today — on or off is as there (on, when it
+ * is on one of them only), and so is the provider when its address cannot be read
  */
-function settingsFrom(f, { user, device, now }) {
+function settingsFrom(f, { user, device, home }) {
+  const now = dns().get(home[0]);
   const url = urlOf(f);
   const up = f.upstream && typeof f.upstream === 'object' ? f.upstream : {};
   const ids = (l, of) => [...new Set(list(l).map(of).filter((x) => x != null))];
-  return dns().normalize({ enabled: now.enabled, logQueries: f.logQueries, vpnNames: f.vpnNames, allowAll: f.allowAll,
+  return dns().normalize({ enabled: home.some((id) => dns().get(id).enabled), logQueries: f.logQueries, vpnNames: f.vpnNames, allowAll: f.allowAll,
     upstream: url === undefined ? now.upstream : { provider: up.provider, url, fallbackRouter: up.fallbackRouter },
     profiles: list(f.profiles).filter((p) => p && typeof p === 'object').map(({ people, macs, ...p }) => ({ ...p, users: ids(people, user), devices: ids(macs, (m) => device(lower(m))) })) });
 }
@@ -140,36 +149,48 @@ function look(data) {
   const staying = require('./backupKeep').stayingGateways(data);
   // somebody of the file who is nobody of today gets a number of their own here, only to name them
   const sure = require('./backupKeep').samePeople(data);
-  const there = new Set(list(data.users).map((u) => u && u.username).filter(Boolean));
+  const there = new Map(list(data.users).filter((u) => u && typeof u.username === 'string').map((u) => [u.username, u]));
+  const today = new Map(db().prepare('SELECT username, id, enabled FROM users WHERE system_account IS NULL').all().map((u) => [u.username, u]));
+  const locked = new Set([...today.values()].filter((u) => !u.enabled).map((u) => u.id));
   const more = new Map();
   const numbers = new Map();
   const user = (name) => {
+    // a file without people leaves those of today
+    if (!there.size) return (today.get(name) || {}).id || null;
     if (!name || !there.has(name)) return null;
     if (sure.has(name)) return sure.get(name);
     if (!numbers.has(name)) { numbers.set(name, -1 - numbers.size); more.set(numbers.get(name), name); }
     return numbers.get(name);
   };
+  // whose device it can be afterwards: somebody locked or gone gets none, and it stays as it is (putDevice())
+  const owns = (d) => { const id = user(d.person); return !d.person || (id !== null && !locked.has(id) && !locked.has((today.get(d.person) || {}).id) && (there.get(d.person) || {}).enabled !== 0); };
   const homes = homesOf(data, staying).map((h) => {
-    const now = dns().get(h.home[0]);
-    const settings = h.filter && settingsFrom(h.filter, { user: (n) => { const id = user(n); return id > 0 ? id : null; }, device: idOf(h.home), now });
-    const changes = require('./homeChoice').compare(h.home, { settings, devices: h.devices.map((d) => ({ mac: d.mac, name: d.name, guest: d.guest ? 1 : 0, owner_user_id: user(d.person) })) }, more);
-    const rows = h.devices.map((d) => [d, rowOf(h.home, d.mac)]);
-    const had = new Set(now.profiles.slice(1).map((p) => p.name.toLowerCase()));
+    const sides = require('./homeChoice').sidesOf(h.home);
+    const now = sides.map((ids) => dns().get(ids[0]));
+    const devices = h.devices.filter(owns);
+    const settings = h.filter && settingsFrom(h.filter, { user: (n) => { const id = user(n); return id > 0 ? id : null; }, device: idOf(h.home), home: h.home });
+    const changes = require('./homeChoice').compare(h.home, { settings, devices: devices.map((d) => ({ mac: d.mac, name: d.name, guest: d.guest ? 1 : 0, owner_user_id: user(d.person) })) }, more);
+    const rows = devices.map((d) => [d, rowOf(h.home, d.mac)]);
+    const had = new Set(now.flatMap((s) => s.profiles.slice(1)).map((p) => p.name.toLowerCase()));
     const ofDevices = (x) => x.key.startsWith('dev_');
     const rest = [...new Set(h.rest.flatMap(([id, g]) => require('./homeFromBackup').open(id, g)))];
-    return { key: h.key, names: h.names, rest, unclear: h.unclear, url_lost: !!h.filter && urlOf(h.filter) === undefined, filter: changes.filter((x) => !ofDevices(x)), devices: changes.filter(ofDevices),
+    const shown = { key: h.key, names: h.names, rest, unclear: h.unclear, url_lost: !!h.filter && urlOf(h.filter) === undefined, filter: changes.filter((x) => !ofDevices(x)), devices: changes.filter(ofDevices),
       profiles: settings ? settings.profiles.slice(1).map((p) => p.name).filter((n) => !had.has(n.toLowerCase())) : [],
       renamed: rows.filter(([d, r]) => r && d.name && r.name !== d.name).length, added: rows.filter(([, r]) => !r).length,
-      same: !rest.length && (!settings || JSON.stringify(settings) === JSON.stringify(now)) && rows.every(([d, r]) => !differs(r, d, user(d.person))) };
+      same: !rest.length && (!settings || now.every((s) => JSON.stringify(settings) === JSON.stringify(s))) && rows.every(([d, r]) => !differs(r, d, user(d.person))) };
+    // what is shown, and what it is compared with: both have to be the same when it is put in
+    return { ...shown, digest: digestOf([shown, now, rows.map(([d, r]) => [d, r && [r.owner_user_id, r.guest, r.name, r.status]])]) };
   });
   const gateways = new Set(list(data.peers).filter((p) => p && p.peer_type === 'gateway').map((p) => p.name));
   const added = [...parts.keys()].filter((name) => gateways.has(name) && !staying.has(name));
   // at home with one that is there today: then it gets the filter and the devices of that one
-  const joins = added.filter((name) => list(data.home.homes).some((h) => list(h).includes(name) && h.some((n) => staying.has(n))));
+  const joins = added.filter((name) => list(data.home.homes).slice(0, MAX.homes).some((h) => list(h).includes(name) && h.slice(0, MAX.gateways).some((n) => staying.has(n))));
   const fresh = added.filter((name) => !joins.includes(name));
   // on: the filter was switched on there, and is not by itself
   return { homes, fresh, joins, on: fresh.filter((name) => (filterIn(parts.get(name)) || {}).on === true) };
 }
+
+const digestOf = (x) => require('node:crypto').createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0, 24);
 
 /** What a person decided about a device, as in the file. → false: it stays as it is */
 function putDevice(home, d, owner) {
@@ -190,28 +211,37 @@ function putDevice(home, d, owner) {
     return false;
   }
 }
-/** The homes a person chose the backup for, by number: their names may change with the restore. */
-function choose(data, keys) {
+/** The homes a person chose the backup for, as they are now: names and groups may change with the restore. */
+function choose(data, picks) {
   const staying = require('./backupKeep').stayingGateways(data);
+  if (!picks.length) return { staying, homes: [] };
+  const shown = new Map(look(data).homes.map((h) => [h.key, h.digest]));
   const homes = homesOf(data, staying);
-  const chosen = [...new Set(keys)].map((key) => homes.find((h) => h.key === key));
-  if (chosen.includes(undefined)) throw Object.assign(new Error('the home network is not the one of the preview any more'), { code: 'home_changed' });
-  return { staying, ids: new Set(chosen.flatMap((h) => h.home)) };
+  const chosen = picks.map((p) => (p && shown.has(p.key) && shown.get(p.key) === p.digest ? homes.find((h) => h.key === p.key) : null));
+  if (chosen.includes(null)) throw Object.assign(new Error('the home network is not the one of the preview any more'), { code: 'home_changed' });
+  return { staying, homes: [...new Set(chosen)] };
 }
 /** → { homes: [gateway], fresh: [gateway], left: [device], decide: [gateway] with something to decide there, joined: [gateway] that got what holds in its home } */
-function apply(data, { staying, ids }, at) {
-  const users = new Map(db().prepare('SELECT username, id FROM users WHERE enabled = 1 AND system_account IS NULL').all().map((u) => [u.username, u.id]));
-  const user = (name) => users.get(name) || null;
+function apply(data, { staying, homes }, at) {
+  const users = new Map(db().prepare('SELECT username, id, enabled FROM users WHERE system_account IS NULL').all().map((u) => [u.username, u]));
+  // somebody who is locked stays in the profile, and gets no device
+  const user = (name) => (users.get(name) || {}).id || null;
+  const owner = (name) => ((users.get(name) || {}).enabled ? users.get(name).id : null);
   const out = { homes: [], fresh: [], left: [], decide: [], joined: [] };
   const later = (id, g) => { const P = require('./homeFromBackup'); if (!P.open(id, g).length) return; P.note(id, at, g); out.decide.push(dns().gatewayName(id)); };
   const put = (home, filter, devices) => {
-    for (const d of devices) if (!putDevice(home, d, user(d.person))) out.left.push(d.name || d.mac);
-    return filter && settingsFrom(filter, { user, device: idOf(home), now: dns().get(home[0]) });
+    for (const d of devices) if (!putDevice(home, d, owner(d.person))) out.left.push(d.name || d.mac);
+    // a device that is only named in a profile, and was not seen here yet: its row is what the profile goes by
+    for (const mac of new Set(filter ? filter.profiles.flatMap((p) => p.macs) : [])) if (!rowOf(home, mac)) putDevice(home, { mac, at: 0, name: null, person: null, guest: false, watch: false }, null);
+    return filter && settingsFrom(filter, { user, device: idOf(home), home });
   };
   const T = require('./notify/text');
   const lang = T.serverLang();
-  const day = Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleDateString(lang === 'de' ? 'de-DE' : 'en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '–';
-  for (const h of homesOf(data, staying).filter((x) => x.home.some((id) => ids.has(id)))) {
+  const day = typeof at === 'string' && at.length < 40 && Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleDateString(lang === 'de' ? 'de-DE' : 'en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '–';
+  for (const x of homes) {
+    // only the gateways it was chosen for, also when the groups of the file bring others to them: then it is asked which filter holds
+    const h = { ...x, home: x.home.filter((id) => dns().gatewayName(id)) };
+    if (!h.home.length) continue;
     db().transaction(() => {
       require('./homeChoice').keepNow(h.home, h.devices.map((d) => d.mac), { filter: !!h.filter, by: T.t(lang, 'st.bk.hm.by', { date: day }), was: T.t(lang, 'st.bk.hm.was') });
       const settings = put(h.home, h.filter, h.devices);
@@ -227,8 +257,14 @@ function apply(data, { staying, ids }, at) {
     const rows = staying.has(name) ? [] : db().prepare("SELECT id FROM peers WHERE name = ? AND peer_type = 'gateway'").all(name);
     if (rows.length !== 1) continue;
     // in a home with one of today it gets the filter and the devices that hold there
-    const joins = require('./homeNetwork').homeOf(rows[0].id).some((id) => old.has(id));
-    db().transaction(() => { const s = joins ? null : put([rows[0].id], filterIn(g), devicesIn([g])); if (s) dns().writeHome([rows[0].id], { ...s, enabled: false }); later(rows[0].id, g); })();
+    const there = require('./homeNetwork').homeOf(rows[0].id).filter((id) => old.has(id));
+    const joins = there.length > 0;
+    db().transaction(() => {
+      if (!joins) { const s = put([rows[0].id], filterIn(g), devicesIn([g])); if (s) dns().writeHome([rows[0].id], { ...s, enabled: false }); }
+      // (more than one side there: then it is asked which of them holds)
+      else if (require('./homeChoice').sidesOf(there).length === 1) dns().writeHome([rows[0].id], dns().get(there[0]));
+      later(rows[0].id, g);
+    })();
     (joins ? out.joined : out.fresh).push(name);
   }
   return out;

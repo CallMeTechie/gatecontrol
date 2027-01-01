@@ -269,23 +269,37 @@ const rowsOf = (home, macs) => macs.map((m) => db().prepare(`SELECT * FROM netwa
  */
 function compare(home, to, more = new Map()) {
   const macs = to.devices.map((d) => d.mac);
-  const now = filterOf(home);
-  const here = { ids: home, filter: to.settings && { settings: now ? now.settings : dns().get(home[0]) }, devices: rowsOf(home, macs).map((x, i) => x || { mac: macs[i], owner_user_id: null, guest: 0 }) };
+  const all = rowsOf(home, macs);
   const then = { ids: home, filter: to.settings && { settings: to.settings }, devices: to.devices };
-  const q = { devices: macs, sides: [here, then] };
-  const [names, dev] = lookup(q);
-  for (const [id, n] of more) names.set(id, n);
-  for (const d of to.devices) if (!dev.has(d.mac) && d.name) dev.set(d.mac, d.name);
-  return losses(q, here, then, names, dev);
+  const out = new Map();
+  for (const ids of sidesOf(home)) {
+    const now = filterOf(ids);
+    const here = { ids, filter: to.settings && { settings: now ? now.settings : dns().get(ids[0]) }, devices: rowsOf(ids, macs).map((x, i) => x || all[i] || { mac: macs[i], owner_user_id: null, guest: 0 }) };
+    const q = { devices: macs, sides: [here, then] };
+    const [names, dev] = lookup(q);
+    for (const [id, n] of more) names.set(id, n);
+    for (const d of to.devices) if (!dev.has(d.mac) && d.name) dev.set(d.mac, d.name);
+    for (const x of losses(q, here, then, names, dev)) out.set(JSON.stringify(x), x);
+  }
+  return [...out.values()];
+}
+/** The sides a home has right now: one, or while it is open which holds, each of them → [[gateway]] */
+function sidesOf(home) { const q = home.length > 1 ? look(home, stored().agreed) : null; return q ? q.sides.map((x) => x.ids) : [home.slice()]; }
+/** Gateways that came together by a restore and not by themselves: none follows the other unasked. before: the homes until then */
+function parted(before) {
+  const among = (homes, ids) => homes.some((h) => ids.every((id) => h.includes(id)));
+  const now = require('./homeNetwork').gatewayHomes();
+  const s = stored();
+  const next = s.agreed.filter((x) => among(before, x.ids) || !among(now, x.ids));
+  if (next.length !== s.agreed.length) { s.agreed = next; store(s); }
 }
 /** Other settings take their place in a moment: what the home has now is kept for a week. filter: that as well; by, was: how the page names the two. */
 function keepNow(home, macs, { filter, by, was }) {
   const ids = home.slice().sort((a, b) => a - b);
   const s = stored();
   const now = Date.now();
-  const f = filter ? filterOf(ids) : null;
-  s.replaced = [...s.replaced.filter((x) => !x.home.some((id) => ids.includes(id))), { home: ids, at: now, until: now + KEEP_MS, by: { ids, name: by },
-    sides: [{ ids, name: was, settings: f && f.settings, devices: rowsOf(ids, macs).map(keepDevice).filter(Boolean) }] }];
+  s.replaced = [...s.replaced.filter((x) => !x.home.some((id) => ids.includes(id))), { home: ids, at: now, until: now + KEEP_MS, by: { ids: [0], name: by },
+    sides: sidesOf(ids).map((side, i, l) => { const f = filter ? filterOf(side) : null; return { ids: side, name: l.length > 1 ? `${was} (${nameOf(side)})` : was, settings: f && f.settings, devices: rowsOf(side, macs).map(keepDevice).filter(Boolean) }; }) }];
   agree(s, ids);
   store(s);
 }
@@ -430,4 +444,4 @@ function replacedView(peerId) {
   }) };
 }
 
-module.exports = { ChoiceError, open, need, noTrial, alike, renumber, together, resting, refresh, settle, compare, keepNow, choose, restore, view, viewAfter, replacedView, KEEP_MS };
+module.exports = { ChoiceError, open, need, noTrial, alike, renumber, together, resting, refresh, settle, compare, keepNow, sidesOf, parted, choose, restore, view, viewAfter, replacedView, KEEP_MS };

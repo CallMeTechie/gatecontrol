@@ -4,9 +4,9 @@
 // Mounted at /api/v1/gateways next to routes/api/gateways.js (session + CSRF + requireAdmin). Administrator SESSION only.
 //
 //   GET    /:id/from-backup            { from: { at, parts } | null }
-//   POST   /:id/from-backup/:kind      dhcp | house | uplink: take it over → { from, trial: <id> | null }
-//   DELETE /:id/from-backup/:kind      leave it
-//        400 unknown_kind · 404 not_found · 409 cannot, on_trial, trial_running, and what the settings themselves refuse
+//   POST   /:id/from-backup/:kind { digest }   dhcp | house | uplink: take it over as shown → { from, trial: <id> | null }
+//   DELETE /:id/from-backup/:kind { digest }   leave it
+//        400 unknown_kind · 404 not_found · 409 shown_changed (look again), cannot, on_trial, trial_running, and what the settings themselves refuse
 
 const { Router } = require('express');
 const { requireAdminSession, requirePerson } = require('../../middleware/auth');
@@ -34,7 +34,7 @@ const handle = (fn) => async (req, res) => {
 };
 
 router.get('/:id/from-backup', requireAdminSession, handle(() => ({})));
-router.post('/:id/from-backup/:kind', requireAdminSession, requirePerson, handle(async (id, req) => { const userId = personId(req); return service.adopt(id, req.params.kind, { userId, ip: req.ip, user: nameOf(userId) }); }));
-router.delete('/:id/from-backup/:kind', requireAdminSession, requirePerson, handle((id, req) => { service.discard(id, req.params.kind); return {}; }));
+router.post('/:id/from-backup/:kind', requireAdminSession, requirePerson, handle(async (id, req) => { const userId = personId(req); return service.adopt(id, req.params.kind, (req.body || {}).digest, { userId, ip: req.ip, user: nameOf(userId) }); }));
+router.delete('/:id/from-backup/:kind', requireAdminSession, requirePerson, handle((id, req) => { service.discard(id, req.params.kind, (req.body || {}).digest); return {}; }));
 
 module.exports = router;

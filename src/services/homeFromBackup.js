@@ -6,9 +6,9 @@
 //
 //   note(peerId, at, { dhcp, house, uplink })    put down; at: when the backup was made
 //   view(peerId)     → { at, parts: [{ kind, changes, was_on, cannot?, trial? }] } | null
-//   adopt(peerId, kind, who)    as if the person had typed it in, with the same checks. The backup line runs on trial while it is on
+//   adopt(peerId, kind, digest, who)   digest: what was shown; something else by now → shown_changed. As if the person had typed it in, with the same checks. The backup line runs on trial while it is on
 //                               (netTrial.js); for the other two a trial would prove nothing: devices keep an address for hours
-//   discard(peerId, kind)
+//   discard(peerId, kind, digest)
 //
 // Kept in settings `home_from_backup`, with names and MAC addresses as in the file: who they are is looked up when it is shown.
 
@@ -34,7 +34,7 @@ const LIMITS = ['testIntervalMin', 'limitMb'];
 class ProposalError extends Error { constructor(code, more = {}) { super(code); this.code = code; Object.assign(this, more); } }
 
 const features = () => require('./gatewayFeatures');
-const list = (x) => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object') : []);
+const list = (x, n = 1000) => (Array.isArray(x) ? x.slice(0, n).filter((y) => y && typeof y === 'object') : []);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const idsOf = (name) => getDb().prepare("SELECT id FROM peers WHERE name = ? AND peer_type = 'gateway'").all(name).map((r) => r.id);
 
@@ -47,7 +47,7 @@ function stored() {
 function store(items) { require('./settings').set(KEY, JSON.stringify(items.filter((x) => KINDS.some((k) => x[k])))); }
 function note(peerId, at, parts) {
   const id = Number(peerId);
-  const item = { peer_id: id, at: at || null };
+  const item = { peer_id: id, at: typeof at === 'string' && at.length < 40 && Number.isFinite(Date.parse(at)) ? at : null };
   for (const k of KINDS) if (parts[k] && typeof parts[k] === 'object' && !Array.isArray(parts[k]) && JSON.stringify(parts[k]).length <= MAX) item[k] = parts[k];
   store([...stored().filter((x) => x.peer_id !== id), item]);
 }
@@ -89,7 +89,7 @@ function housePart(id, p) {
   const service = require('./homeFailover');
   const h = service.houseOf(id);
   const now = h ? h.settings : service.normalizeSettings(null);
-  const names = (Array.isArray(p.members) ? p.members : []).filter((n) => typeof n === 'string');
+  const names = (Array.isArray(p.members) ? p.members.slice(0, 16) : []).filter((n) => typeof n === 'string');
   const members = names.map((n) => { const x = idsOf(n); return x.length === 1 ? x[0] : null; });
   const next = service.normalizeSettings({ ...p, stage: 'off', lb: 'off', members: members.filter(Boolean), devices: list(p.devices) });
   const gone = names.filter((n, i) => !members[i]);
@@ -167,14 +167,19 @@ function view(peerId) {
     // „Passt so“: done
     if (trial && trial.state === 'kept') { drop(peerId, kind); continue; }
     try {
-      const { changes, cannot, runs, hours, partners, on_trial } = partOf(kind, Number(peerId), item[kind]);
+      const part = partOf(kind, Number(peerId), item[kind]);
+      const { changes, cannot, runs, hours, partners, on_trial } = part;
       if (!changes.length) continue;
-      parts.push({ kind, changes, was_on: item[kind].on === true, runs, ...(cannot ? { cannot } : {}), ...(hours ? { hours } : {}), ...(partners && partners.length ? { partners } : {}), ...(on_trial ? { on_trial } : {}) });
+      parts.push({ kind, digest: digestOf(item, kind, part), changes, was_on: item[kind].on === true, runs, ...(cannot ? { cannot } : {}), ...(hours ? { hours } : {}), ...(partners && partners.length ? { partners } : {}), ...(on_trial ? { on_trial } : {}) });
     } catch (e) { logger.warn({ err: e.message, kind }, 'settings from a backup cannot be shown'); }
   }
   return parts.length ? { at: item.at, parts } : null;
 }
 
+/** What is shown of a part: what it changes, what stands against it, and what is there now */
+function digestOf(item, kind, p) {
+  return require('node:crypto').createHash('sha256').update(JSON.stringify([item.at, kind, p.patch, p.changes, p.cannot || null, !!p.runs, !!p.on_trial])).digest('hex').slice(0, 24);
+}
 /** The part that is put down; not while it is on trial. */
 function need(peerId, kind) {
   const item = stored().find((x) => x.peer_id === Number(peerId));
@@ -184,11 +189,13 @@ function need(peerId, kind) {
   return item;
 }
 /** who: { userId, ip, user } → { trial: id | null } */
-async function adopt(peerId, name, { userId, ip, user } = {}) {
+async function adopt(peerId, name, digest, { userId, ip, user } = {}) {
   const kind = kindOf(name);
   const id = Number(peerId);
   const item = need(id, kind);
-  const { patch, changes, cannot, on_trial } = partOf(kind, id, item[kind]);
+  const part = partOf(kind, id, item[kind]);
+  const { patch, changes, cannot, on_trial } = part;
+  if (digest !== digestOf(item, kind, part)) throw new ProposalError('shown_changed');
   if (cannot) throw new ProposalError('cannot', { cannot });
   const meta = { ip, user };
   if (!changes.length) { drop(id, kind); return { trial: null }; }
@@ -203,9 +210,10 @@ async function adopt(peerId, name, { userId, ip, user } = {}) {
   drop(id, kind);
   return { trial: null };
 }
-function discard(peerId, name) {
+function discard(peerId, name, digest) {
   const kind = kindOf(name);
-  need(peerId, kind);
+  const item = need(peerId, kind);
+  if (digest !== digestOf(item, kind, partOf(kind, Number(peerId), item[kind]))) throw new ProposalError('shown_changed');
   drop(peerId, kind);
 }
 

@@ -12,15 +12,17 @@ const { setup, teardown, getCsrf } = require('./helpers/setup');
 const TABLET = '3c:22:fb:20:00:01';
 const PRINTER = '3c:22:fb:20:00:02';
 let agent, csrf, db, backup, features, from, trials, a, b, then;
-const KEY = ['pi-dachboden', 'pi-keller'].join('\n');
+const ALL = Symbol('all homes');
 const LINE = { enabled: true, router: '198.51.100.1', prefix: 24, address: '198.51.100.9', addressAuto: false, limitMb: 700 };
 const DHCP = { stage: 'on', rangeStart: '192.0.2.100', rangeEnd: '192.0.2.150', excludes: [], leaseKnownH: 48, leaseNewH: 6, dns: 'auto', reservations: [{ mac: PRINTER, ip: '192.0.2.20', name: 'Drucker' }], net: { subnet: '192.0.2.0/24', router: '192.0.2.1', self: '192.0.2.2' }, gen: 4 };
 const put = (id, more) => db.prepare('INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, 1) ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings').run(id, JSON.stringify({ ...features.get(id), ...more }));
 const seen = (id, self, net = '192.0.2') => db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ?, last_health = ? WHERE peer_id = ?').run(Date.now(), JSON.stringify({ telemetry: { capabilities: ['dhcp', 'failover-uplink', 'house-failover'],
   lan_ip: `${net}.${self}`, default_gateway_ip: `${net}.1`, lan_subnets: [{ cidr: `${net}.0/24`, primary: true }] } }), id);
 const part = (id, kind) => ((from.view(id) || { parts: [] }).parts.find((p) => p.kind === kind));
-const api = (method, id, rest = '') => agent[method](`/api/v1/gateways/${id}/from-backup${rest}`).set('X-CSRF-Token', csrf);
-const restore = (file, homes = [KEY]) => backup.restoreBackup(JSON.parse(JSON.stringify(file)), { homes });
+const copy = async () => JSON.parse(JSON.stringify(await backup.createBackup()));
+const api = (method, id, rest = '', digest = (part(id, rest.slice(1)) || {}).digest) => { const r = agent[method](`/api/v1/gateways/${id}/from-backup${rest}`).set('X-CSRF-Token', csrf); return method === 'get' ? r : r.send({ digest }); };
+const restore = (file, homes = ALL) => backup.restoreBackup(JSON.parse(JSON.stringify(file)), { homes: pick(file, homes) });
+const pick = (file, homes) => (homes === ALL ? require('../src/services/backupHome').look(file.data).homes.map((h) => ({ key: h.key, digest: h.digest })) : homes);
 
 before(async () => {
   ({ agent } = await setup());
@@ -110,6 +112,22 @@ describe('from a backup, decided at the gateway', () => {
     }
   });
 
+  it('something else than what was shown is not taken over, and not discarded either', async () => {
+    await restore(then);
+    const shown = Object.fromEntries(from.view(a).parts.map((p) => [p.kind, p.digest]));
+    // another backup was put down meanwhile, or somebody changed what is there today
+    from.note(a, '2025-01-01T00:00:00Z', { dhcp: then.data.home.gateways.find((g) => g.gateway === 'pi-keller').dhcp, uplink: { router: '198.51.100.77', prefix: 24, addressAuto: true }, house: then.data.home.gateways.find((g) => g.gateway === 'pi-keller').house });
+    features.set(a, { dhcp: { leaseNewH: 11 } });
+    const was = JSON.stringify(features.get(a));
+    for (const k of ['dhcp', 'uplink', 'house']) for (const m of ['post', 'delete']) for (const d of [shown[k], undefined, null, 5]) {
+      const r = await api(m, a, '/' + k, d === undefined ? '' : d);
+      assert.deepEqual([r.status, r.body.code], [409, 'shown_changed'], `${m} ${k}`);
+    }
+    assert.deepEqual([JSON.stringify(features.get(a)) === was, from.view(a).parts.length], [true, 3]);
+    await api('post', a, '/uplink').expect(200);
+    assert.equal(features.get(a).uplink.router, '198.51.100.77');
+  });
+
   it('what does not fit any more is said and cannot be taken over', async () => {
     await restore(then);
     const cannot = async (kind, code) => {
@@ -166,7 +184,7 @@ describe('from a backup, decided at the gateway', () => {
       return { filter: { ...s, profiles: s.profiles.map((p) => ({ ...p, devices: p.devices.length })) }, dhcp, house: { ...house, members: members.map((m) => dns().gatewayName(m)) }, uplink, tablet: rowOf() };
     };
     const made = (r) => JSON.parse(fs.readFileSync(path.join(auto().BACKUP_DIR, r.backup), 'utf8'));
-    const go = (file, homes) => backup.restoreBackup(JSON.parse(JSON.stringify(file)), { homes, before: auto().runBeforeRestore });
+    const go = (file, homes) => backup.restoreBackup(JSON.parse(JSON.stringify(file)), { homes: pick(file, homes), before: auto().runBeforeRestore });
     const all = async (id) => { for (const p of (from.view(id) || { parts: [] }).parts) { const r = await api('post', id, '/' + p.kind); assert.equal(r.status, 200, `${p.kind} ${JSON.stringify(r.body)}`); if (r.body.trial) { trials.gatewayHas(id); trials.keep(r.body.trial, { userId: db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id, ip: '203.0.113.9' }); } } };
     let old;
     beforeEach(async () => {
@@ -182,14 +200,65 @@ describe('from a backup, decided at the gateway', () => {
 
     for (const taken of [false, true]) it(`the gateways stay${taken ? ', and everything of the old one was taken over' : ', nothing was decided yet'}: as before, without a switch touched`, async () => {
       const was = state(a);
-      const r = await go(old, [KEY]);
+      const r = await go(old, ALL);
       assert.notDeepEqual(state(a), was);
       if (taken) { await all(a); assert.equal(features.get(a).dhcp.rangeStart, '192.0.2.100'); }
-      await go(made(r), [KEY]);
+      await go(made(r), ALL);
       assert.deepEqual(from.view(a) === null, !taken, 'nothing of the old one is left to decide');
       await all(a);
       assert.deepEqual(state(a), was);
       assert.equal(from.view(a), null);
+    });
+
+    // homes that are not as simple: whatever it was, with the backup made before it is so again
+    const prof = (id, name) => dns().get(id).profiles.find((p) => p.name === name);
+    const look = (id) => JSON.stringify([dns().get(id).enabled, dns().get(id).allowAll, dns().get(id).profiles.map((p) => [p.name, p.lists, p.schedules, p.users.map((u) => db.prepare('SELECT username FROM users WHERE id = ?').get(u).username),
+      p.devices.map((d) => db.prepare('SELECT mac FROM netwatch_devices WHERE id = ?').get(d).mac)])]);
+    const cases = {
+      'somebody in a profile is locked': async () => {
+        const lena = (await require('../src/services/users').create({ username: 'lena', password: 'Probe-Pass-123', role: 'user' })).id;
+        dns().updateProfile(a, prof(a, 'Kinder').id, { users: [lena] });
+        db.prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(lena);
+      },
+      'a device is only named in a profile': async () => {
+        const id = Number(db.prepare("INSERT INTO netwatch_devices (peer_id, mac, status, online, first_seen, last_seen, created_at, updated_at) VALUES (?, '3c:22:fb:20:00:77', 'known', 0, 1, 1, 1, 1)").run(a).lastInsertRowid);
+        dns().updateProfile(a, prof(a, 'Kinder').id, { devices: [id] });
+      },
+    };
+    for (const [what, make] of Object.entries(cases)) it(what, async () => {
+      await make();
+      const was = [look(a), look(b)];
+      const r = await go(old, ALL);
+      assert.notDeepEqual([look(a), look(b)], was);
+      if (/only named/.test(what)) db.prepare("DELETE FROM netwatch_devices WHERE mac = '3c:22:fb:20:00:77'").run();
+      await go(made(r), ALL);
+      assert.deepEqual([look(a), look(b)], was);
+    });
+    it('apart, or it was open which filter holds: each of them has its own again', async () => {
+      const members = db.prepare('SELECT * FROM gateway_pool_members').all();
+      for (const open of [false, true]) {
+        db.prepare('DELETE FROM gateway_pool_members').run();
+        db.prepare("DELETE FROM settings WHERE key = 'home_choice'").run();
+        dns().setGeneral(b, { allowAll: [`nurb${open}.example.com`] });
+        await new Promise((ok) => { setTimeout(ok, 5); });
+        dns().setGeneral(a, { allowAll: [`nura${open}.example.com`] });
+        if (open) for (const m of members) db.prepare(`INSERT INTO gateway_pool_members (${Object.keys(m).join(', ')}) VALUES (${Object.keys(m).map(() => '?').join(', ')})`).run(...Object.values(m));
+        const was = [look(a), look(b)];
+        const before_ = await copy();
+        await go(old, ALL);
+        assert.notDeepEqual([look(a), look(b)], was);
+        // the file has each as it was; what it cannot say is which of them holds, and the page does not guess
+        const then_ = before_.data.home.gateways;
+        assert.notDeepEqual(then_.find((g) => g.gateway === 'pi-keller').filter.allowAll, then_.find((g) => g.gateway === 'pi-dachboden').filter.allowAll);
+        const h = require('../src/services/backupHome').look(before_.data).homes;
+        assert.ok(h.every((x) => x.unclear), 'together today and different in the file');
+        // so each side is brought back where it is kept: at the gateway
+        const c = require('../src/services/homeChoice');
+        const back = c.replacedView(a);
+        const side = back.sides.find((x) => back.sides.length === 1 || /pi-keller/.test(x.name));
+        c.restore(a, side.id, back.at, {});
+        assert.equal(look(a), was[0]);
+      }
     });
 
     it('the gateway was gone in between: as before once it was taken over and switched on', async () => {
@@ -198,7 +267,7 @@ describe('from a backup, decided at the gateway', () => {
       for (const x of old.data.gateway_pools) if (Array.isArray(x.members)) x.members = x.members.filter((m) => m.peer_name !== 'pi-keller');
       const r = await go(old, []);
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM peers WHERE name = 'pi-keller'").get().n, 0);
-      const back = await go(made(r), require('../src/services/backupHome').look(made(r).data).homes.map((h) => h.key));
+      const back = await go(made(r), ALL);
       a = db.prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id;
       assert.deepEqual([back.home_put.fresh.length + back.home_put.homes.length > 0, back.home_put.decide], [true, ['pi-keller']]);
       seen(a, 2);
