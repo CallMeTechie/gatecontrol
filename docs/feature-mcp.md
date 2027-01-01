@@ -311,7 +311,8 @@ Alles fragt immer, auch im Vollzugriff.
 
 | Funktion | Rückweg |
 |---|---|
-| `home.dns_switch` (allein in ihrer Anfrage), `home.dns_exceptions`, `home.dns_standard` | alte Werte |
+| `home.dns_switch`, `home.backup_line` (beide auf Probe, `docs/feature-net-trial.md`) | alte Werte |
+| `home.dns_exceptions`, `home.dns_standard` | alte Werte |
 | `home.dns_settings` (Quad9 oder Cloudflare, Rückfall, Aufzeichnen, VPN-Namen) | alte Werte; keiner, wenn vorher ein eigener DNS-Server eingetragen war |
 | `home.profile_add`, `home.profile_change` | löschen, alte Werte |
 | `home.profile_delete` | keiner |

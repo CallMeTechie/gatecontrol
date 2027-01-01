@@ -159,6 +159,7 @@ const STEP = {
   trial_returned_now: 'The person put it back. The old state holds again.',
   trial_changed: 'Somebody changed the same setting by hand meanwhile. What they entered holds.',
   trial_replaced: 'A backup was put in meanwhile. What is in it holds.',
+  trial_line_kept: 'A backup was put in meanwhile. The new backup line stayed, for the gateway is on it right now. The person should look at it.',
   trial_too_long: 'The change took too long. The old state holds again.',
 };
 const SAY = {
@@ -170,6 +171,7 @@ const SAY = {
   failed: 'A step did not work; its place is as it was before.',
   needs_attention: 'It is not certain what holds at one place. Look at it with gc_read and tell the person.',
 };
+const ON_LINE = 'It counted on trial and nobody kept it. The gateway is on its backup line right now, so the old state is put back only when the main line is there again. Go on with other work and call gc_wait later.';
 const ON_TRIAL = 'It counts on trial. The person tries it out and has until then to keep it, else GateControl puts back the old state by itself. Go on with other work and call gc_wait again.';
 /** What the model hears about a request of its own. */
 function told(id) {
@@ -178,7 +180,7 @@ function told(id) {
   const on = trial === undefined ? null : require('../netTrial').get(trial);
   const steps = store.steps(id).map((s) => ({ function: s.function, state: s.state, ...(s.code ? { code: s.code, ...(STEP[s.code] ? { why: STEP[s.code] } : {}) } : {}), ...(s.state === 'done' && s.result ? { result: store.parse(s.result) } : {}) }));
   if (r.code === 'replaced' && r.replaced_by) return { ...told(r.replaced_by), say: 'The person wanted it with a login in front. This request took the place of yours; wait for this number.' };
-  return { request: r.id, ...(on && on.until ? { state: 'on_trial', until: on.until, say: ON_TRIAL } : { state: STATE[r.state] || r.state, ...(SAY[r.state] ? { say: SAY[r.state] } : {}) }), ...(r.code ? { code: r.code } : {}), ...(r.state === 'open' ? { expires_at: requests.iso(r.expires_at) } : {}), steps, ...(store.LIVE.includes(r.state) ? {} : { can_be_taken_back: requests.undoable(id).length > 0 && !store.undoOf(id) }) };
+  return { request: r.id, ...(on && (on.until || on.waits) ? { state: 'on_trial', ...(on.until ? { until: on.until } : {}), say: on.until ? ON_TRIAL : ON_LINE } : { state: STATE[r.state] || r.state, ...(SAY[r.state] ? { say: SAY[r.state] } : {}) }), ...(r.code ? { code: r.code } : {}), ...(r.state === 'open' ? { expires_at: requests.iso(r.expires_at) } : {}), steps, ...(store.LIVE.includes(r.state) ? {} : { can_be_taken_back: requests.undoable(id).length > 0 && !store.undoOf(id) }) };
 }
 const own = (accessId, id) => { const r = store.request(id); if (!r || r.access_id !== accessId || r.by_person) throw new McpError('not_found'); return r; }; // what the person began is hers
 /** Until `is(state)` or the time is over or nobody listens any more: the request goes on in any case. */

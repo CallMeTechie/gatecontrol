@@ -348,6 +348,7 @@ function set(peerId, patch, { ip, user } = {}) {
   db().prepare(`INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`)
     .run(g.id, JSON.stringify(after), Date.now());
+  require('./netTrial').wrote('uplink', g.id, before.uplink, after.uplink);
   const changed = FEATURE_KEYS.concat(['notify', 'print', 'radio', 'ai', 'cameras', 'transcode', 'setupPage', 'setupPageVpn', 'mqttVpnCert', 'wlanguard', 'uplink', 'platformCheck', 'dhcp']).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
   // the name mqtt-<gateway>.<device area> exists in the VPN only while the switch is on
   if (changed.includes('mqttVpnCert')) {
@@ -434,6 +435,13 @@ function writeHouse(peerId, house, { ip, user, why } = {}) {
     });
   } catch (e) { logger.debug({ err: e.message }, 'gateway features activity not written'); }
   return after;
+}
+
+/** Exactly these fields of one part as they were before a change on trial (netTrialGateway.js); everything else stays. */
+function putBack(peerId, name, fields) {
+  const s = get(peerId);
+  db().prepare(`INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`).run(Number(peerId), JSON.stringify(normalize({ ...s, [name]: { ...s[name], ...fields } })), Date.now());
 }
 
 /** Tell the gateway its config changed (best-effort, the next poll covers it). */
@@ -1163,6 +1171,6 @@ function mqttVpnCertPart(peerId) {
 module.exports = {
   mqttVpnName, mqttVpnRecords, mqttVpnCertPart, MIN_GATEWAY_MQTT_VPN_CERT, MIN_GATEWAY_MQTT_FP_PORT, MQTT_FP_PORT,
   DEFAULTS, MIN_GATEWAY, MIN_GATEWAY_3B, MIN_GATEWAY_PRINT, MIN_GATEWAY_PRINT_CONVERT, MIN_GATEWAY_RADIO, MIN_GATEWAY_AI, MIN_GATEWAY_CAMERAS, MIN_GATEWAY_TRANSCODE, MIN_GATEWAY_SETUP_PAGE_VPN, SPEEDTEST_PLANS, MEM_MB, FeatureError, timezone,
-  normalize, get, set, applyPatch, configPayload, support, overview, enabledKeys, CHIP_KEYS, memoryEstimate, boardOf, speedLimit, zigbeeOf,
+  normalize, get, set, putBack, applyPatch, configPayload, support, overview, enabledKeys, CHIP_KEYS, memoryEstimate, boardOf, speedLimit, zigbeeOf,
   needGateway, telemetryOf, gatewayPeer, notifyGateway, notifyAllGateways, internalDns, vpnNamesProblem, publicIpv4, writeDhcp, writeHouse, writeSsh, logged,
 };
