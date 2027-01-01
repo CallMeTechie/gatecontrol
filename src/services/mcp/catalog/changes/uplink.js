@@ -4,7 +4,7 @@
 // change runs on trial; while the gateway is on that way right now nothing of it is touched, for that would cut it off.
 
 const { McpError } = require('../../errors');
-const { GW, no, gateway, is, supports, awayOnTrial, line } = require('./homekit');
+const { GW, no, gateway, is, supports, awayOnTrial, later, line } = require('./homekit');
 
 const service = () => require('../../../uplinkFailover');
 const features = () => require('../../../gatewayFeatures');
@@ -28,7 +28,7 @@ const at = (s) => (s.router ? `${s.router}/${s.prefix}` : '–');
 
 module.exports = {
   'home.backup_line': {
-    route: 'PUT /gateways/:id/uplink', partial: true, area: 'home', effect: 'change', trial: 'gateway_uplink', notes: (p) => awayOnTrial(p),
+    route: 'PUT /gateways/:id/uplink', area: 'home', effect: 'change', trial: 'gateway_uplink', notes: (p) => awayOnTrial(p),
     de: 'Notleitung eines Gateways einstellen', en: 'Set up the backup line of a gateway',
     params: { gateway: GW, on: { type: 'boolean', optional: true, say: 'true: on' }, router: { type: 'text', max: 15, optional: true, say: 'IPv4 address of the backup router (LTE, 5G); needed to switch it on' }, prefix: { type: 'int', min: 16, max: 30, optional: true, say: 'Size of its network, mostly 24' },
       address: { type: 'text', max: 15, optional: true, say: 'Address of the gateway in that network; empty: chosen by itself' } },
@@ -53,4 +53,23 @@ module.exports = {
     reached: (p, now) => (p.on === undefined || now.line.enabled === p.on) && (p.router === undefined || now.line.router === p.router) && (p.prefix === undefined || now.line.prefix === p.prefix),
     call: (p) => ({ params: { id: p.gateway }, body: patchOf(p) }), out: () => ({ changed: true }),
   },
+  'home.backup_line_limits': later({
+    route: 'PUT /gateways/:id/uplink', area: 'home', effect: 'change',
+    de: 'Notleitung: Prüfabstand und Datenvolumen', en: 'Backup line: how often it is checked, and its data',
+    params: { gateway: GW, check_minutes: { type: 'int', min: 5, max: 1440, optional: true, say: 'Minutes between two checks of the line' }, month_mb: { type: 'int', min: 0, max: 1000000, optional: true, say: 'Megabytes a month after which the person is warned; 0: no limit' } },
+    clean: (p) => { if (p.check_minutes === undefined && p.month_mb === undefined) throw no('month_mb', 'missing'); return p; },
+    state: ({ gateway: g }) => { const s = service().settingsOf(g); return { ...gateway(g), every: s.testIntervalMin, limit: s.limitMb }; },
+    plan(p, now) {
+      is(now);
+      const [every, limit] = [p.check_minutes ?? now.every, p.month_mb ?? now.limit];
+      if (every === now.every && limit === now.limit) throw new McpError('no_change');
+      const mb = (n) => (n === 0 ? { word: 'no_limit' } : { word: 'megabytes', n });
+      return {
+        target: `uplink:${p.gateway}:limits`, did: ['uplink_limits', { device: now.name }], lines: [line(p.gateway), ...(every === now.every ? [] : [['uplink_every', { word: 'n_minutes', n: every }]]), ...(limit === now.limit ? [] : [['uplink_limit_was', mb(now.limit)], ['uplink_limit_is', mb(limit)]])],
+        warnings: every < now.every ? ['uplink_uses_data'] : [], undo: { function: 'home.backup_line_limits', params: { gateway: p.gateway, check_minutes: now.every, month_mb: now.limit } },
+      };
+    },
+    reached: (p, now) => (p.check_minutes === undefined || now.every === p.check_minutes) && (p.month_mb === undefined || now.limit === p.month_mb),
+    call: (p) => ({ params: { id: p.gateway }, body: { ...(p.check_minutes === undefined ? {} : { testIntervalMin: p.check_minutes }), ...(p.month_mb === undefined ? {} : { limitMb: p.month_mb }) } }), out: () => ({ changed: true }),
+  }),
 };

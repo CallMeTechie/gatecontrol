@@ -44,7 +44,7 @@ Für jeden Bereich stellst du ein, was gilt:
 | Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
 | Ins Internet öffnen | Webadressen und Hosts anlegen, ändern, ein- und ausschalten, löschen | Fragen, Aus |
 | Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen, Geräte ein- und ausschalten | Allein, Fragen, Aus |
-| Heimnetz | Sensoren umbenennen, Geräte und Drucker suchen, Zigbee und WLAN messen, Funktionen eines Gateways schalten, Werbefilter einstellen | Allein, Fragen, Aus |
+| Heimnetz | Sensoren umbenennen, Geräte und Drucker suchen, Zigbee und WLAN messen, Funktionen eines Gateways schalten, Werbefilter, Adressvergabe, Notleitung und WLAN-Wächter einstellen | Allein, Fragen, Aus |
 | Server und Schutz | DNS-Server für alle Geräte ändern, auf Probe | Fragen, Aus |
 
 „Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
@@ -62,6 +62,11 @@ Den Werbefilter zu Hause kann Claude ein- und ausschalten, Ausnahmen und die Reg
 Geräte ändern und Fernseher zu Haushaltsgeräten machen. Dabei fragt es immer, und die Seite
 schreibt aus, was danach nicht mehr gesperrt ist. Einen eigenen DNS-Server trägst nur du
 selbst ein, in GateControl am Gateway unter „DNS-Filter“.
+
+Auch Adressvergabe, Haus-Ausfallschutz, Notleitung und WLAN-Wächter kann Claude einstellen.
+Dabei fragt es ebenfalls immer, und die Seite sagt, welche Geräte danach ohne Adresse oder
+ohne Ersatzleitung sind. Den Werbefilter ein- und auszuschalten und die Notleitung zu ändern
+gilt zuerst 3 Minuten auf Probe: Drückst du nicht „Passt so“, gilt wieder der alte Stand.
 
 An deinen Webadressen fragt Claude bei jeder Änderung, auch wenn sie nur im VPN
 gelten. Stellt es etwas ins Internet, ist das immer eine eigene Anfrage mit einer

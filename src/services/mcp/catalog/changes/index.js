@@ -44,7 +44,7 @@
 const { McpError } = require('../../errors');
 const plain = require('../../plain');
 
-const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'network', 'home', 'filter', 'household', 'uplink'];
+const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'network', 'home', 'filter', 'household', 'uplink', 'dhcp', 'house', 'wlan'];
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
 const { shown } = plain;
 
@@ -58,7 +58,7 @@ function parse(entry, given, ctx = null) {
   for (const [k, t] of Object.entries(entry.params)) {
     const v = Object.hasOwn(g, k) ? g[k] : undefined;
     if (v === undefined || v === null) { if (t.optional) continue; throw bad(k, 'missing'); }
-    if (t.type === 'id' || t.type === 'int' ? !Number.isSafeInteger(v) || v < (t.min || 1) || v > (t.max || Number.MAX_SAFE_INTEGER)
+    if (t.type === 'id' || t.type === 'int' ? !Number.isSafeInteger(v) || v < (t.min ?? 1) || v > (t.max || Number.MAX_SAFE_INTEGER)
       : (t.type === 'boolean' ? typeof v !== 'boolean'
         : (t.type === 'choice' ? !t.of.includes(v)
           // a text with a hidden character is refused: what is shown has to be what is written
@@ -68,7 +68,7 @@ function parse(entry, given, ctx = null) {
   return entry.clean ? entry.clean(out, ctx) : out;
 }
 
-const TYPE = { int: (t) => ({ type: 'integer', minimum: t.min || 1, ...(t.max ? { maximum: t.max } : {}), description: t.say }), id: (t) => ({ type: 'integer', minimum: 1, description: t.say }), boolean: (t) => ({ type: 'boolean', description: t.say }), text: (t) => ({ type: 'string', maxLength: t.max, description: t.say }), choice: (t) => ({ type: 'string', enum: [...t.of], description: t.say }) };
+const TYPE = { int: (t) => ({ type: 'integer', minimum: t.min ?? 1, ...(t.max ? { maximum: t.max } : {}), description: t.say }), id: (t) => ({ type: 'integer', minimum: 1, description: t.say }), boolean: (t) => ({ type: 'boolean', description: t.say }), text: (t) => ({ type: 'string', maxLength: t.max, description: t.say }), choice: (t) => ({ type: 'string', enum: [...t.of], description: t.say }) };
 const schemaOf = (entry) => ({
   type: 'object', properties: Object.fromEntries(Object.entries(entry.params).map(([k, t]) => [k, TYPE[t.type](t)])), required: Object.keys(entry.params).filter((k) => !entry.params[k].optional), additionalProperties: false,
 });

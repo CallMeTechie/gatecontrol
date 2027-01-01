@@ -329,6 +329,26 @@ Alles fragt immer, auch im Vollzugriff.
 - **Profile und `home.tv_sign_out`** brauchen das Recht „persönlich“ und stehen bis dahin auf `not_available_yet`.
 - **Nur in GateControl selbst:** ein eigener DNS-Server (er sähe jede Abfrage und könnte sie umleiten) und einen Fernseher einer Person geben. Fernseher und Anmeldungen der Person selbst fasst Claude nicht an (`own_device`, `refused`).
 
+### Adressen, Ausfallschutz und WLAN-Wächter (F5b)
+
+Alles fragt immer, auch im Vollzugriff. Ein- und Ausschalten der Adressvergabe und des Haus-Ausfallschutzes stehen allein in ihrer Anfrage.
+
+| Funktion | Rückweg |
+|---|---|
+| `home.dhcp_settings` (Bereich, Ausnahmen, Dauer, DNS), `home.dhcp_fixed`, `home.dhcp_partners` | alte Werte; keiner, wenn vorher ein eigener DNS-Server eingetragen war |
+| `home.dhcp_prepare`, `home.dhcp_start` | ausschalten |
+| `home.dhcp_stop` | vorbereitet: wieder vorbereiten; eingeschaltet: keiner |
+| `home.dhcp_take_over` (drittes Gateway springt ein) | keiner |
+| `home.house_settings`, `home.house_devices`, `home.house_on`, `home.house_off`, `home.house_share_on`, `home.house_share_off` | alte Werte, Gegenstück |
+| `home.backup_line_limits` (Prüfabstand, Datenvolumen; ohne Probe) | alte Werte |
+| `home.wlan_guard_switch`, `home.wlan_guard_device`, `home.wlan_sensor` (ohne Probe: Er beobachtet nur) | alte Werte; keiner, wenn dabei ein anderer Wächter ausgeht oder ein Gerät nicht mehr beobachtet wird |
+
+- **Der Dienst prüft vor der Frage.** `finalize` (Adressvergabe) und `planned` (Haus-Ausfallschutz) rechnen dasselbe wie beim Speichern; sein Kürzel steht als `reason` in der Antwort.
+- **Nur ein Gateway vergibt Adressen.** `home.dhcp_start` lehnt ab, wenn ein anderes im Heimnetz die Rolle hat, auch wenn beide vorher schon vorbereitet waren.
+- **Ausschalten sagt, wer danach Adressen vergibt:** niemand, bis der Heimrouter es wieder tut. Solange der Haus-Ausfallschutz an ist, wird es abgelehnt (`house_is_on`).
+- **Geräte** (feste Adresse, Haus-Ausfallschutz, beobachtet) brauchen „persönlich“. Listen schickt GateControl ganz: Was andere Geräte betrifft, bleibt.
+- **Nur in GateControl selbst:** eigene DNS-Server für die Geräte und die Auswahl der eigenen Funknetze für den Sensor.
+
 ### Webadressen und Hosts (F2)
 
 Alles steht im Bereich „Ins Internet öffnen“ und **fragt immer**. Es sind Adressen der Person.

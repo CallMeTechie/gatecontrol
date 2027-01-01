@@ -528,6 +528,13 @@ function notifyAll(peerId, before, after) {
  * address and the members must stay valid, the gateways and the DHCP get it with the next pull.
  */
 function save(peerId, body, meta = {}, now = Date.now()) {
+  const { owner, before, out } = planned(peerId, body, now);
+  write(owner, out, meta, 'house');
+  notifyAll(peerId, before, out);
+  return out;
+}
+/** The same without saving it: → { owner, before, out }, or the HouseError it would end with */
+function planned(peerId, body, now = Date.now()) {
   const patch = parsePatch(body);
   const owner = owners(peerId);
   const before = settingsOf(owner);
@@ -570,9 +577,7 @@ function save(peerId, body, meta = {}, now = Date.now()) {
     if (!next.devices.length) throw new HouseError('devices_required', 'at least one device');
   }
   const out = normalizeSettings({ ...next, vridB: next.vipB ? (before.vridB || vridBFor(before.vrid || vridFor(peerId))) : before.vridB, gen: (before.gen || 0) + 1 });
-  write(owner, out, meta, 'house');
-  notifyAll(peerId, before, out);
-  return out;
+  return { owner, before, out };
 }
 
 /** „Einschalten“ */
@@ -1144,7 +1149,7 @@ function badge(peerId) {
 }
 
 module.exports = {
-  normalizeSettings, parsePatch, save, enable, disable, tick, configPayload, dhcpPart, ipv4OnlyFor, parseEvent, onEvent, view, badge, status,
+  normalizeSettings, parsePatch, save, planned, homeNet, enable, disable, tick, configPayload, dhcpPart, ipv4OnlyFor, parseEvent, onEvent, view, badge, status,
   houseOf, candidate, vipProblems, suggestVip, readiness, drainState, pushFor, houseTel, vridFor,
   lbEnable, lbDisable, lbReadiness, lbDrainState, lbCapable, proposal, keepVia, vridBFor, potOf, blockFor, potTick,
   newAuth, HouseError, DEFAULTS, CAPABILITY, CAPABILITY_LB, MIN_GATEWAY, MIN_GATEWAY_LB, PRIOS, PRIOS_B, LB_PREEMPT_S, MAX_DEVICES, MAX_MEMBERS, _homeState: homeState,
