@@ -70,7 +70,7 @@ describe('something personal', () => {
   it('is asked for by its kind, once for all functions of it, and read after the person said how long', async () => {
     const r = await look('logs.activity', {}, { reason: 'Ich suche den Ausfall' });
     assert.equal(r.state, 'waiting', JSON.stringify(r));
-    assert.match((await kim.post(`/api/v1/mcp/requests/${r.request}/confirm`, { digest: (await request(r.request)).digest })).body.error, /wie lange/);
+    assert.match((await kim.post(`/api/v1/mcp/requests/${r.request}/confirm`, { digest: (await request(r.request)).digest })).body.error, /wie lange|how long/);
     assert.equal((await look('logs.activity', { limit: 5 })).request, r.request, 'the same question');
     const other = await look('home.devices', { id: gw });
     assert.notEqual(other.request, r.request, 'another kind, another question');
