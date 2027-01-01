@@ -63,10 +63,10 @@ const ask = (e) => {
   return {
     area: 'home', effect: 'change', ...(alone ? { always: false, why: alone } : {}), params: { gateway: GW },
     state: ({ gateway: id }) => ({ ...gateway(id), ...(uses ? { ready: !!uses(features(id)) } : {}), ...(more ? more(id) : {}) }),
-    plan({ gateway: id }, now) {
+    plan({ gateway: id }, now, ctx) {
       is(now);
       if ((cap && !can(id, cap)) || (needs && !supports(id, needs))) throw no('gateway', 'gateway_too_old');
-      if (refuse) refuse(id, now);
+      if (refuse) refuse(id, now, ctx);
       if (now.ready === false) throw no('gateway', 'switched_off_there');
       const wait = left(`${word}:${id}`, every * 1000);
       if (wait > 0) throw new McpError('too_soon', { seconds: Math.ceil(wait / 1000) });
@@ -158,14 +158,22 @@ function phoscon(id) {
   const ways = require('./phoscon').waysTo(id);
   return {
     address: route ? route.domain : wizard().suggestDeconzDomain(row), there: !!route, on: !route || route.enabled === 1, opens: !!route && route.enabled !== 1 && route.external_enabled === 1,
-    outside: ways.filter((r) => r.enabled === 1 && r.external_enabled === 1).map((r) => r.id), sum: place.sum(ways.map((r) => ({ route: place.strip('routes', r), rest: place.onRoute(r.id) }))),
+    outside: ways.filter(({ row: r }) => r.enabled === 1 && r.external_enabled === 1).map(({ row: r, unclear }) => ({ id: r.id, address: r.domain || `Port ${r.l4_listen_port}`, unclear })), sum: place.sum(ways.map(({ row: r }) => ({ route: place.strip('routes', r), rest: place.onRoute(r.id) }))),
   };
 }
 /** It takes new apps for a minute: not while somebody outside gets there, and only deCONZ knows this. */
-function mayOpen(id, now) {
+function mayOpen(id, now, ctx) {
   const r = features(id).radio;
   if (r.stack === 'zigbee2mqtt' || r.zigbee === false) throw no('gateway', 'not_deconz');
-  if (now.phoscon.outside.length) throw new McpError('params', { field: 'gateway', reason: 'reachable_from_internet', say: 'Phoscon of this gateway is open to the internet. Its address has to be set to „VPN only“ first (routes.visible).' });
+  const { outside } = now.phoscon;
+  if (!outside.length) return;
+  // which ones: only for an access that may look at the addresses
+  const named = (list) => (require('./leads').canRead(ctx) ? { routes: list.map(({ id: route, address }) => ({ id: route, address })) } : {});
+  const sure = outside.filter((x) => x.unclear === null);
+  if (sure.length) throw new McpError('params', { field: 'gateway', reason: 'reachable_from_internet', ...named(sure), say: 'Phoscon of this gateway is open to the internet over these. They have to be set to „VPN only“ first (routes.visible).' });
+  const byName = outside.filter((x) => x.unclear === 'name');
+  if (byName.length) throw new McpError('params', { field: 'gateway', reason: 'may_lead_to_phoscon', ...named(byName), say: 'These lead to a name on the port of Phoscon, and GateControl cannot look the name up: they could lead to Phoscon. Nothing has to be closed. Put the IP address of the device there instead of the name (routes.point), then try again.' });
+  throw new McpError('params', { field: 'gateway', reason: 'may_lead_to_phoscon', ...named(outside), say: 'These lead to the address this gateway has at home, but through another gateway, and GateControl cannot tell whether that is another house. They could lead to Phoscon. The person can do this step in GateControl themselves.' });
 }
 const unreachable = (x) => !x || !x.extra || x.extra.reason === 'gateway_unreachable';
 /** Refused before anything was touched, by the assistant (gatewayWizard.js). */
@@ -353,12 +361,12 @@ module.exports = {
     route: 'POST /gateways/:id/smarthome', area: 'home', effect: 'hard', slow: () => true, patience: 150000, unseen: (x) => !x || (x.code !== 'license_limit' && !BEFORE.test((x.extra && x.extra.reason) || '')),
     de: 'Zigbee eines Gateways mit Smart Home verbinden', en: 'Connect the Zigbee of a gateway to Smart Home', params: { gateway: GW },
     state: ({ gateway: id }) => ({ ...gateway(id), phoscon: phoscon(id) }),
-    plan(p, now) {
+    plan(p, now, ctx) {
       is(now);
       const { plugin, decl } = wizard().smarthomePlugin();
       if (!plugin || !decl || plugin.enabled === false) throw no('gateway', 'smart_home_not_there');
       if (!supports(p.gateway, 'radio')) throw no('gateway', 'gateway_too_old');
-      mayOpen(p.gateway, now);
+      mayOpen(p.gateway, now, ctx);
       const { there, on } = now.phoscon;
       return { target: `peer:${p.gateway}`, claims: [`name:${now.phoscon.address}`], did: ['home_smarthome', { device: now.name }], lines: [line(p.gateway), [there ? (on ? 'address_used' : 'address_off') : 'address_made', now.phoscon.address, ...(on ? [] : ['warn'])]], warnings: [...(there ? [] : ['phoscon_in_vpn']), ...(on ? [] : ['phoscon_off']), ...(now.phoscon.opens ? ['opens_when_on'] : []), 'zigbee_open', 'no_way_back'] };
     },

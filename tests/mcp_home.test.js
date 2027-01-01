@@ -313,22 +313,38 @@ describe('nothing is claimed that is not certain', () => {
     const nets = (id, cidr) => w.db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio'], lan_subnets: [{ cidr }] } }), id);
     const vpn = w.db.prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(gw).allowed_ips.split('/')[0];
     const via = (id, host, port = 8090, more = {}) => ({ target_kind: 'gateway', target_peer_id: id, target_lan_host: host, target_lan_port: port, ...more });
+    let last;
     const at = async (o) => {
       w.db.prepare('DELETE FROM routes').run();
       drop();
       const r = { domain: `w${++g}.example.com`, target_ip: '10.8.0.99', target_port: 80, route_type: 'http', enabled: 1, external_enabled: 1, ...o };
       w.db.prepare(`INSERT INTO routes (${Object.keys(r).join(',')}) VALUES (${Object.keys(r).map(() => '?').join(',')})`).run(...Object.values(r));
-      const x = await change('home.open_for_alexa');
-      return x.reason || x.state;
+      last = await change('home.open_for_alexa');
+      return last.reason || last.state;
     };
     const ways = {
-      'its address at home, through another gateway': via(other, '192.168.1.20'), 'a name through it': via(gw, 'raspberrypi.local'), 'its VPN address through another gateway': via(other, vpn),
+      'another gateway stands in': via(other, '127.0.0.1', 8090, { original_peer_id: gw }), 'its VPN address through another gateway': via(other, vpn),
       'its VPN address': { target_ip: vpn, target_port: 8090 }, 'the gateway as a device': { peer_id: gw, target_port: 8090 },
       'a range': { route_type: 'l4', domain: null, l4_protocol: 'tcp', l4_listen_port: '8080-8100', peer_id: gw, target_port: 8080 },
       'a copy': { peer_id: pc, mirror_enabled: 1, mirror_targets: JSON.stringify([{ peer_id: gw, port: 8090 }]) }, 'one of several': { peer_id: pc, backends: JSON.stringify([{ peer_id: pc, port: 80 }, { peer_id: gw, port: 8090 }]) },
       'a path': via(gw, '192.168.1.77', 80, { paths: JSON.stringify([{ prefix: '/x', target_host: '127.0.0.1', target_port: 8090, strip_prefix: true }]) }),
     };
     for (const [name, o] of Object.entries(ways)) assert.equal(await at(o), 'reachable_from_internet', name);
+    assert.deepEqual([last.routes.length, last.routes[0].address, /VPN only/.test(last.say)], [1, `w${g}.example.com`, true]);
+    // nobody can tell: refused as well, but nobody is told to close an address that has nothing to do with it
+    for (const [o, word] of [[via(gw, 'raspberrypi.local'), /IP address of the device/], [via(other, '192.168.1.20'), /another house/]]) {
+      assert.equal(await at(o), 'may_lead_to_phoscon');
+      assert.ok(word.test(last.say) && !/VPN only/.test(last.say) && last.routes[0].address === `w${g}.example.com`, last.say);
+    }
+    // Phoscon on port 80 (Alexa), and a page at home by its name
+    w.db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio'], lan_ip: '192.168.1.20', features: { radio: { stack: 'deconz', zigbee: { webPort: 80 } } } } }), gw);
+    assert.equal(await at(via(gw, 'nas.fritz.box', 80)), 'may_lead_to_phoscon');
+    assert.equal(await at(via(gw, '192.168.1.30', 80)), 'waiting');
+    areas({ home: 'alone', personal: 'ask', read: 'off' });
+    await at(via(gw, 'nas.fritz.box', 80));
+    assert.deepEqual([last.reason, last.routes], ['may_lead_to_phoscon', undefined], 'addresses it may not look at');
+    areas({ home: 'alone', personal: 'ask' });
+    can();
     for (const [name, o] of Object.entries({ 'another port': via(gw, '127.0.0.1', 8091), 'the other gateway itself': via(other, '127.0.0.1'), 'another device': via(gw, '192.168.1.77'), 'only in the VPN': via(gw, '127.0.0.1', 8090, { external_enabled: 0 }) })) assert.equal(await at(o), 'waiting', name);
     // another house, where the gateway has the same address, or other networks
     w.db.prepare("UPDATE gateway_meta SET lan_ip = '192.168.1.20' WHERE peer_id = ?").run(other);

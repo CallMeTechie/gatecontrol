@@ -2,7 +2,8 @@
 
 // Which web addresses and ports lead to Phoscon (deCONZ) of a gateway. While it takes new apps for a minute, whoever gets
 // there can keep the Zigbee devices for good: so every way counts, by what it leads to and not by how it was made, and one
-// nobody can judge counts as well.
+// nobody can judge counts as well, but is called what it is. Not seen: a second address of the gateway (LAN and Wi-Fi at
+// once), for it reports only one.
 
 const ipaddr = require('ipaddr.js');
 const { getDb } = require('../../../../db/connection');
@@ -31,7 +32,8 @@ function leads(r, members, addressOf) {
     if (listen && listen[1] > listen[0]) out.push({ via, host, ports: [at[0], at[0] + listen[1] - listen[0]] }, { via, host, ports: listen });
   };
   if (r.target_kind === 'gateway') {
-    const via = [...new Set([r.target_peer_id, ...(r.target_pool_id ? members(r.target_pool_id) : [])].filter(Boolean))];
+    // while another gateway stands in, it leads back to the first one as soon as that is there again
+    const via = [...new Set([r.target_peer_id, r.original_peer_id, ...(r.target_pool_id ? members(r.target_pool_id) : [])].filter(Boolean))];
     add(via, r.target_lan_host, r.target_lan_port || r.target_port);
     for (const p of list(r.paths)) if (p) add(via, p.target_host, p.target_port);
   } else {
@@ -42,7 +44,7 @@ function leads(r, members, addressOf) {
   return out;
 }
 
-/** The rows of `routes` that lead there, or may. */
+/** → [{ row: of `routes`, unclear }] — unclear: null, it leads there | 'name', nobody can look it up | 'house', the same address, maybe in another one */
 function waysTo(id) {
   const db = getDb();
   const radio = require('../../../homeRadio');
@@ -60,16 +62,25 @@ function waysTo(id) {
   // surely another house: both told their networks, and none is the same
   const nets = net.gatewaySubnets(here.last_health);
   const elsewhere = (x) => { if (home.includes(x)) return false; const other = net.gatewaySubnets(gateway(x).last_health); return nets.length > 0 && other.length > 0 && !net.overlaps(nets, other); };
+  // → null: it does not · { unclear }
   const there = ({ via, host }) => {
     const name = String(host || '').trim().toLowerCase();
     const at = ip(name);
-    if (name === 'localhost' || (at && LOOP.test(at))) return via !== null && via.includes(id);
-    // the same address in another house is the gateway of that house
-    if (at) return vpn.has(at) || (lan.has(at) && (via === null || via.some((x) => x === id || home.includes(x) || ip(gateway(x).lan_ip) !== at)));
+    if (name === 'localhost' || (at && LOOP.test(at))) return via !== null && via.includes(id) ? { unclear: null } : null;
+    if (at && vpn.has(at)) return { unclear: null };
+    if (at) {
+      if (!lan.has(at)) return null;
+      if (via === null || via.some((x) => home.includes(x))) return { unclear: null };
+      // a gateway of its own at this address: another house
+      return via.some((x) => ip(gateway(x).lan_ip) !== at) ? { unclear: 'house' } : null;
+    }
     // nobody looks the name up here: it may be this gateway
-    return via === null || via.some((x) => !elsewhere(x));
+    return via === null || via.some((x) => !elsewhere(x)) ? { unclear: 'name' } : null;
   };
-  return db.prepare('SELECT * FROM routes ORDER BY id').all().filter((r) => leads(r, members, addressOf).some((l) => ports.some((p) => p >= l.ports[0] && p <= l.ports[1]) && there(l)));
+  return db.prepare('SELECT * FROM routes ORDER BY id').all().flatMap((row) => {
+    const hits = leads(row, members, addressOf).filter((l) => ports.some((p) => p >= l.ports[0] && p <= l.ports[1])).map(there).filter(Boolean);
+    return hits.length ? [{ row, unclear: hits.some((h) => h.unclear === null) ? null : hits[0].unclear }] : [];
+  });
 }
 
 module.exports = { waysTo };
