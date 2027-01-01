@@ -37,7 +37,7 @@ router.get('/status', async (req, res) => {
  */
 router.post('/reload', async (req, res) => {
   try {
-    await syncToCaddy();
+    if ((await syncToCaddy()) === false) throw new Error('Caddy did not take the configuration');
     activity.log('caddy_reload', 'Caddy configuration reloaded', {
       source: 'admin',
       ipAddress: req.ip,

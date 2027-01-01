@@ -102,7 +102,15 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   if (b.steps.some((s) => !s || typeof s !== 'object' || Object.keys(s).some((k) => !['function', 'params'].includes(k)))) throw new McpError('invalid', { field: 'steps' });
   const reason = cleanReason(b.reason);
   const steps = [];
-  for (const s of b.steps) steps.push(await prepared(store.access(accessId), s, null, undoOf !== null));
+  let same = null;
+  for (const s of b.steps) {
+    try { steps.push(await prepared(store.access(accessId), s, null, undoOf !== null)); } catch (e) {
+      if (!(e instanceof McpError) || e.code !== 'no_change') throw e;
+      same = same || e;
+    }
+  }
+  // what has to stand alone is said first: „it is so already“ about one step would else be told without anybody being asked
+  if (same) throw b.steps.length > 1 && steps.some((s) => s.single || APART.includes(s.effect)) ? new McpError('apart') : same;
 
   // from here to the insert nothing waits: what is checked is what is stored
   tidy(now);
@@ -195,8 +203,12 @@ async function notesOf(r, who) {
   const access = store.access(r.access_id);
   if (r.state !== 'open' || !access) return [];
   const out = [];
-  for (const s of store.steps(r.id)) { const fn = functions.get(s.function); if (fn && fn.notes) out.push(...await fn.notes(store.paramsOf(s), { access, who })); }
-  return [...new Set(out)];
+  for (const s of store.steps(r.id)) {
+    const fn = functions.get(s.function);
+    // the place may be gone meanwhile: the request is still there to be looked at, and running it says what changed
+    try { if (fn && fn.notes) out.push(...await fn.notes(store.paramsOf(s), { access, who })); } catch (e) { if (!(e instanceof McpError)) logger.warn({ err: e.message, function: s.function }, 'mcp: notes of a step not made'); }
+  }
+  return [...new Map(out.map((x) => [JSON.stringify(x), Array.isArray(x) ? { word: x[0], params: x[1] } : x])).values()];
 }
 const purposeOf = (r) => `mcp:approve:${r.id}:${r.digest}`;
 
@@ -342,7 +354,9 @@ async function carry(r, s, now, access) {
       end(id, 'needs_attention', 'late');
       return false;
     }
-    const untouched = await stillBefore(s, access);
+    const untouched = await stillBefore(s, access, e);
+    // stored as wanted, only the web server does not have it yet: it can be taken back all the same
+    if (e instanceof McpError && ['not_served', 'other_web_server', 'login_not_sure'].includes(e.code) && !untouched && now.undo && !now.secret && await wanted(s, now, access)) await keepUndo(id, s.n, now, access);
     store.moveStep(id, s.n, 'running', untouched ? 'failed' : 'attention', e instanceof McpError ? e.code : 'failed');
     end(id, untouched ? 'failed' : 'needs_attention', 'failed');
     return false;
@@ -350,7 +364,7 @@ async function carry(r, s, now, access) {
 }
 async function wanted(s, now, access) {
   if (!now.fn.reached) return false;
-  return now.fn.reached(now.params, await now.fn.state(now.params, { access, userId: access.owner_user_id, requestId: s.request_id, undo: !!(store.request(s.request_id) || {}).undo_of }), store.parse(s.before)) === true;
+  return now.fn.reached(now.params, await now.fn.state(now.params, { access, userId: access.owner_user_id, requestId: s.request_id, undo: !!(store.request(s.request_id) || {}).undo_of }), store.parse(s.before), { access }) === true;
 }
 
 /** The trial of a step that is at work, null when it has none. There is only one at a time: not noted yet, it is the one that is on. */
@@ -446,9 +460,19 @@ async function replace(id, who) {
   return next;
 }
 
-/** Is the place of a step exactly as it was before it? What cannot be read is not. */
-async function stillBefore(s, access) {
-  try { return store.canonical((await prepared(access, { function: s.function, params: store.paramsOf(s) }, s.request_id, !!(store.request(s.request_id) || {}).undo_of)).before) === s.before; } catch { return false; }
+/**
+ * Is the place of a step exactly as it was before it? What cannot be read is not. Only the place counts, not whether the step
+ * could be laid out again right now (a pause may run). error: why it did not work, null when nobody knows
+ */
+async function stillBefore(s, access, error = null) {
+  try {
+    const fn = functions.get(s.function);
+    if (fn.unseen && fn.unseen(error)) return false;
+    const params = store.paramsOf(s);
+    const undo = !!(store.request(s.request_id) || {}).undo_of;
+    const is = fn.state ? await fn.state(params, { access, userId: access.owner_user_id, requestId: s.request_id, undo }) : (await prepared(access, { function: s.function, params }, s.request_id, undo)).before;
+    return store.canonical(is) === s.before;
+  } catch { return false; }
 }
 
 // ─── Time, stop, restart ───

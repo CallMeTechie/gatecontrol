@@ -453,6 +453,24 @@ describe('from the review of F2', () => {
     for (const l of ['de', 'en']) for (const k of ['mcp.warn.own_target', 'mcp.warn.own_not_known', 'mcp.ui.reason.leads_to_gatecontrol']) assert.ok(require(`../src/i18n/${l}.json`)[k]);
   });
 
+  it('A5: not known whether it is GateControl itself: said only for ports GateControl runs on, with the address', async (t) => {
+    const domains = require('../src/services/domains');
+    const real = domains.getServerPublicIps;
+    domains.getServerPublicIps = async () => { throw new Error('nobody could say'); };
+    t.after(() => { domains.getServerPublicIps = real; });
+    const own = Number(require('../config/default').app.port);
+    const notes = async (f, p) => { const r = await change(f, p); const x = (await seen(r.request)).notes; w.db.prepare('DELETE FROM mcp_requests').run(); return x; };
+    const home = { gateway: gw, host: '192.168.1.20' };
+    const said = [{ word: 'own_not_known', params: { host: '192.168.1.20' } }];
+    for (const port of [80, 443, own]) assert.deepEqual(await notes('routes.add', { address: 'z.example.com', visible: 'vpn', ...home, port }), said, port);
+    for (const port of [8123, 22]) assert.deepEqual(await notes('routes.add', { address: 'z.example.com', visible: 'vpn', ...home, port }), [], port);
+    assert.deepEqual(await notes('hosts.create', { domain: zone, name: 'h', host: home.host, port: 443 }), said);
+    assert.deepEqual(await notes('hosts.create', { domain: zone, name: 'h', host: home.host, port: 8123 }), []);
+    await done(await change('hosts.create', { domain: zone, name: 'h', host: '192.168.1.78', port: 80 }));
+    assert.deepEqual(await notes('hosts.change', { id: host('h.example.com').id, host: home.host }), said);
+    for (const l of ['de', 'en']) assert.ok(require(`../src/i18n/${l}.json`)['mcp.warn.own_not_known'].includes('{{host}}'));
+  });
+
   it('A6: renamed into a host that is there already: no way back, and the page says so before', async () => {
     const hosts = require('../src/services/hosts');
     const port = route(null, { route_type: 'l4', l4_protocol: 'tcp', l4_listen_port: '7001', l4_tls_mode: 'none' });
@@ -601,10 +619,73 @@ describe('hosts', () => {
   });
 });
 
+describe('the web server does not take it over', () => {
+  // the normal way: made like on the page
+  const made = async (domain, extra = {}) => (await require('../src/services/routes').create({ domain, target_kind: 'peer', peer_id: nas, target_port: 5000, external_enabled: false, ...extra })).id;
+  it('no change of an address or a host is called done then, and GateControl goes on trying', async (t) => {
+    const caddy = require('../src/services/caddyConfig');
+    const sync = require('../src/services/caddySync');
+    let takes = true;
+    t.mock.method(caddy, 'syncToCaddy', async () => takes);
+    t.after(() => { sync._resetForTest({ firstMs: 3000, maxMs: 60000 }); });
+    const a = await made('a1.example.com');
+    const b = await made('b1.example.com', { external_enabled: true });
+    const gone = await made('c1.example.com');
+    await done(await change('hosts.create', { domain: zone, name: 'h1', host: '192.168.1.77', port: 8123 }));
+    const h = host('h1.example.com').id;
+    const settle = async (x) => (x.state === 'waiting' ? yes(x) : x);
+    assert.equal((await settle(await change('routes.create', { address: 'e.werkstatt.example.com', port: 3000, visible: 'vpn' }))).state, 'done');
+    takes = false;
+    for (const [f, p] of [['routes.point', { id: a, device: tv, port: 80 }], ['routes.rename', { id: a, address: 'a2.example.com' }], ['routes.visible', { id: b, visible: 'vpn' }], ['routes.switch', { id: b, on: false }], ['routes.delete', { id: gone }], ['routes.close', { address: 'e.werkstatt.example.com' }],
+      ['hosts.change', { id: h, name: 'h2' }], ['hosts.follow_domain', { id: h }], ['hosts.switch', { id: h, on: false }], ['hosts.delete', { id: h }]]) {
+      if (f === 'hosts.follow_domain') { w.db.prepare('UPDATE routes SET target_peer_id = ? WHERE bundle_id = ?').run(gw2, h); w.db.prepare('UPDATE service_bundles SET gateway_override = 1 WHERE id = ?').run(h); }
+      const x = await settle(await change(f, p));
+      assert.deepEqual([x.state, x.steps[0].code], ['needs_attention', 'not_served'], f);
+      assert.ok(x.steps[0].why, f);
+    }
+    // it is stored, as the page says
+    assert.deepEqual([row(a).domain, row(a).peer_id, row(b).external_enabled, row(b).enabled, row(gone)], ['a2.example.com', tv, 0, 0, undefined]);
+    assert.equal(sync.isPending(), true);
+    takes = true;
+    assert.equal(await sync.syncUntilDone('test'), true);
+    assert.equal(sync.isPending(), false);
+    await done(await change('routes.point', { id: a, device: nas, port: 81 }));
+    for (const l of ['de', 'en']) assert.ok(require(`../src/i18n/${l}.json`)['mcp.ui.reason.not_served']);
+  });
+
+  it('a new address or host is there, but nobody says that it can be opened', async (t) => {
+    const caddy = require('../src/services/caddyConfig');
+    const sync = require('../src/services/caddySync');
+    let takes = true;
+    t.mock.method(caddy, 'syncToCaddy', async () => takes);
+    t.after(() => { sync._resetForTest({ firstMs: 3000, maxMs: 60000 }); });
+    swap(t, 'reachable', async () => {});
+    await done(await change('hosts.create', { domain: zone, name: 'h1', host: '192.168.1.77', port: 8123 }));
+    const { id } = host('h1.example.com');
+    takes = false;
+    const settle = async (x) => (x.state === 'waiting' ? yes(x) : x);
+    let first;
+    for (const [f, p] of [['routes.add', { address: 'n1.example.com', device: nas, port: 5000, visible: 'vpn' }], ['routes.add', { address: 'n2.example.com', device: nas, port: 5000, visible: 'internet' }], ['routes.add_port', { protocol: 'tcp', listen: 7001, device: nas, port: 22, visible: 'vpn' }],
+      ['routes.create', { address: 'n3.werkstatt.example.com', port: 3000, visible: 'vpn' }], ['hosts.create', { domain: zone, name: 'h2', host: '192.168.1.78', port: 8123 }], ['hosts.add_entry', { id, kind: 'tcp', port: 22, listen: 7002 }]]) {
+      const x = await settle(await change(f, p));
+      assert.deepEqual([x.state, x.steps[0].code, x.can_be_taken_back], ['needs_attention', 'not_served', true], `${f} ${JSON.stringify(x)}`);
+      if (p.address === 'n1.example.com') first = x;
+    }
+    // all of it is stored, hers, and stays
+    assert.ok(at('n1.example.com') && at('n2.example.com').external_enabled === 1 && host('h2.example.com'));
+    assert.equal(at('n1.example.com').claude_ref, null);
+    assert.ok(web.openOf(access.id, 'n3.werkstatt.example.com'), 'still closed at its end, and by Claude');
+    assert.equal(sync.isPending(), true);
+    takes = true;
+    await done(await undo(first));
+    assert.equal(at('n1.example.com'), undefined);
+  });
+});
+
 it('nothing of it ever runs alone but in full access, and „Allein“ of the other areas stays what it was', () => {
   const { all } = require('../src/services/mcp/catalog/changes');
   const mine = [...all().values()].filter((f) => f.area === 'outward');
-  assert.equal(mine.length, 21);
+  assert.equal(mine.length, 33);
   assert.deepEqual(mine.filter((f) => f.always === false).map((f) => f.id).sort(), ['routes.check', 'routes.check_name', 'routes.switch']);
   for (const l of ['de', 'en']) for (const f of mine) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.fn.${f.id}`], `${l} ${f.id}`);
 });

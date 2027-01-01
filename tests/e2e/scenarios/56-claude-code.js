@@ -108,7 +108,7 @@ module.exports = (ctx) => {
         await page.click('.clc-dialog .gcd-foot .btn');
         step('claude: connected', await has('Claude ist verbunden') && await has('Konto demo auf debian-werkstatt'));
         const shown = await page.$$eval('.clc-seg button', (l) => l.map((n) => n.textContent + n.getAttribute('aria-pressed')).join());
-        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Fragenfalse,Austrue' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
+        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Fragenfalse,Austrue' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
         await pics('5-verbunden');
 
         // ── What it may do ──
@@ -294,6 +294,38 @@ module.exports = (ctx) => {
         await look('routes.point', { id: ids.open, device: ids.phone, port: 8080 }, 'Die Seite läuft jetzt auf dem anderen Gerät.', ['Führt bisher zu', 'Alle im Internet', 'landet danach bei diesem Ziel'], '23-ziel');
         await look('routes.add_port', { protocol: 'tcp', listen: 2222, device: ids.printer, port: 22, visible: 'internet' }, 'Für die Fernwartung.', ['Port ins Internet öffnen', 'Port 2222', 'fernsteuern'], '24-port');
         await look('routes.delete', { id: ids.inner }, 'Wird nicht mehr gebraucht.', ['Webadresse löschen', 'Alle Einstellungen gehen verloren', 'lässt sich nicht zurücknehmen'], '25-loeschen');
+        // ── Who gets in ──
+        await world({ claude: { entrance: true } });
+        await look('routes.set_sign_in', { id: ids.inner, minutes: 720 }, 'Damit nur du die Seite siehst.', ['Anmeldung vor eine Webadresse stellen', 'Code per E-Mail an kim@example.com', '12 Stunden'], '40-anmeldung');
+        await look('routes.set_sign_in', { id: ids.open, email: 'gast@example.com' }, 'Der Kunde soll sich anmelden können.', ['Anmeldung vor einer Webadresse ändern', 'gast@example.com', 'eine andere Adresse als deine'], '41-anmeldung-aendern');
+        await look('routes.remove_sign_in', { id: ids.open }, 'Die Seite soll für alle offen sein.', ['Anmeldung vor einer Webadresse entfernen', 'Alle im Internet', 'ohne sich anzumelden'], '42-anmeldung-weg');
+        await look('routes.allow_devices', { id: ids.inner, devices: `${ids.phone},${ids.printer}` }, 'Nur diese beiden brauchen sie.', ['welche Geräte eine Webadresse erreichen', 'Darf hinein', 'Alle anderen Geräte'], '43-geraete');
+        await look('routes.add_times', { id: ids.open, mode: 'allow', times: 'Mo-Fr 08:00-18:00', label: 'Arbeitszeit' }, 'Abends braucht sie niemand.', ['Zugriffszeit für eine Webadresse anlegen', 'Nur Mo-Fr 08:00-18:00', 'Uhr des Servers'], '44-zeiten');
+        const { claude: { link } } = await world({ claude: { entrance: 'link' } });
+        await look('routes.end_guest_link', { id: ids.open, link }, 'Der Kunde hat alles gesehen.', ['Freigabe-Link beenden', 'Vorschau für den Kunden', 'sofort abgemeldet'], '45-gastlink');
+        await world({ claude: { entrance: 'link' } });
+        await look('routes.end_guest_links', { id: ids.open }, 'Das Projekt ist fertig.', ['Alle Freigabe-Links einer Webadresse beenden', '2 Freigabe-Links', 'sofort abgemeldet', 'lässt sich nicht zurücknehmen'], '48-alle-gastlinks');
+        const { claude: { rule } } = await world({ claude: { entrance: 'times' } });
+        await look('routes.change_times', { id: ids.open, rule, mode: 'allow', times: 'Mo-Sa 08:00-20:00', label: 'Arbeitszeit' }, 'Der Kunde arbeitet auch samstags.', ['Zugriffszeit einer Webadresse ändern', 'Bisherige Zeit', 'Nur Mo-Sa 08:00-20:00'], '50-zeiten-aendern');
+        await look('routes.remove_times', { id: ids.open, rule }, 'Die Zeiten braucht niemand mehr.', ['Zugriffszeit einer Webadresse entfernen', 'immer erreichbar'], '51-zeiten-weg');
+        await world({ claude: { entrance: 'no_times' } });
+        await world({ claude: { entrance: 'list' } });
+        await look('routes.allow_devices', { id: ids.open, devices: '' }, 'Der Kunde soll von überall hinein.', ['Zugriffsliste einer Webadresse aufheben', 'Alle im Internet', 'Diese Grenze fällt weg'], '52-liste-weg');
+        await world({ claude: { entrance: 'no_list' } });
+        await look('routes.refusal', { show: 'elsewhere', url: 'https://www.example.org/hinweis' }, 'Besucher sollen eine Erklärung sehen.', ['Fehlerseite „Nicht gefunden“', 'Weiter zu https://www.example.org/hinweis', 'Prüfe, ob du sie kennst'], '46-sperrseite');
+        await look('routes.new_defaults', { access: 'vpn', firewall: false, same_key: 'block' }, 'So passt es besser zu deinem Alltag.', ['Vorgaben des Routenschutzes ändern', 'Gerät ausschalten', 'Das kann auch deins sein'], '49-vorgaben');
+        await world({ claude: { entrance: 'off' } });
+        await look('routes.accept_risk', { id: ids.open }, 'Die Seite ist absichtlich öffentlich.', ['Warnung des Routenschutzes bestätigen', 'Keine Anmeldung davor', 'warnt dich vor dieser Adresse nicht mehr'], '47-ist-absicht');
+        await world({ claude: { entrance: 'wanted' } });
+        await look('routes.warn_again', { id: ids.open }, 'Die Seite ist nicht mehr für alle gedacht.', ['Wieder vor einer Webadresse warnen', 'Keine Anmeldung davor'], '53-wieder-warnen');
+        // ── The home network ──
+        await look('home.open_for_alexa', { gateway: ids.gateway }, 'Alexa soll die Lampen schalten.', ['Alexa koppeln', '60 Sekunden lang jede neue App im Heimnetz und im VPN', 'lässt sich nicht zurücknehmen'], '39-alexa');
+        await look('home.switch', { gateway: ids.gateway, feature: 'internet_quality', on: false }, 'Die Messung stört gerade.', ['Internetqualität ausschalten', 'pi-keller', 'nicht mehr aufgezeichnet'], '41-heimnetz-schalter');
+        const { ids: more } = await world({ claude: { home: true } });
+        await look('home.rename_device', { gateway: ids.gateway, device: ids.inhouse, name: 'Tablet Küche' }, 'So findest du es leichter.', ['Gerät im Heimnetz umbenennen', 'android-7f3a', '02:00:00:00:00:41', 'noch nicht bestätigt'], '40-heimnetz-name');
+        await look('home.rename_device', { gateway: ids.gateway, device: more.console, name: 'laptop-alt' }, 'So steht es auf dem Aufkleber.', ['Spielkonsole', 'So heißt auch ein Gerät im VPN'], '42-heimnetz-gleicher-name');
+        await look('home.forget_device', { gateway: ids.gateway, device: more.console }, 'Die Konsole ist verkauft.', ['Gerät im Heimnetz vergessen', 'das Profil „Kinder“ nicht mehr', 'gerade pausiert'], '43-heimnetz-vergessen');
+        await look('home.switch', { gateway: ids.gateway, feature: 'internet_quality', on: true }, 'Wieder messen.', ['Internetqualität einschalten', 'viermal täglich', 'höchstens 12 GB am Tag', 'gerade offline'], '44-heimnetz-einschalten');
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));

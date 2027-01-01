@@ -165,7 +165,7 @@ describe('files of an SSH device in the apps', { skip: real.skip }, () => {
     assert.ok(!JSON.stringify(db.prepare('SELECT * FROM activity_log').all()).includes(a.ref));
     await a.act({ op: 'bye' });
     assert.equal(areas._areas.has(a.ref), false);
-    await a.act({ op: 'start' }); // the ticket stays
+    assert.equal((await a.act({ op: 'start' }, 410)).error, 'ended', 'an app that closed it does not come back');
   });
 
   it('only this person in this very app: no other device, no other person, no browser — also before it was opened', async () => {
@@ -360,10 +360,137 @@ describe('files of an SSH device in the apps', { skip: real.skip }, () => {
     assert.match(no.error || no.message, /wait to be opened \(20\)/);
     assert.equal((await ticket(p, { engine: 'term' })).code, 'ERR_REMOTE_LIMIT', 'terminals as well');
     await refOf(q);
-    await client(p.dev, many[0].result.ref).send({ op: 'bye' });
+    await client(p.dev, many[0].result.ref).act({ op: 'start' });
     await refOf(p); // room again
     await call('end', { user: p.id });
     await refOf(p);
+  });
+
+  /** As if everything of this person was last used `ms` earlier. */
+  const earlier = (refs, ms) => { for (const r of refs) { const t = sessions._ticketForTest(r); if (t) { t.claimedAt -= ms; t.usedAt -= ms; } } };
+  const drop = (...people) => { for (const p of people) sessions.endWhere((t) => t.userId === p.id, 'test'); };
+
+  it('open, bye, again and again: nothing stays behind, everybody else still gets in', async () => {
+    const [p, q] = [person('bye'), person('byeother')];
+    for (let i = 0; i < 200; i++) {
+      const a = client(p.dev, await refOf(p));
+      if (i % 20 === 0) await a.act({ op: 'start' });
+      await a.act({ op: 'bye' });
+      assert.equal(sessions._ticketForTest(a.ref), null);
+    }
+    await client(q.dev, await refOf(q)).act({ op: 'start' });
+    drop(p, q);
+  });
+
+  it('bye while a download runs: it comes to its end, then the ticket goes', async () => {
+    fs.writeFileSync(path.join(home, 'gross'), Buffer.alloc(40e6));
+    const p = person('late');
+    const a = client(p.dev, await refOf(p));
+    const { download } = await a.act({ op: 'download', dir: id(home), id: id('gross') });
+    const s = require('node:net').connect(port, '127.0.0.1');
+    s.on('error', () => {});
+    s.pause();
+    s.write(`GET ${BASE}/download/${download} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nX-API-Token: ${p.dev.raw}\r\n${REF}: ${a.ref}\r\n\r\n`);
+    for (let i = 0; i < 200 && !(areas._areas.get(a.ref) && areas._areas.get(a.ref).w.transfers); i++) await wait(10);
+    await a.act({ op: 'bye' });
+    areas.check();
+    assert.ok(sessions._ticketForTest(a.ref), 'still under way');
+    let n = 0;
+    s.on('data', (d) => { n += d.length; });
+    s.resume();
+    await new Promise((r) => { s.on('close', r); });
+    assert.ok(n > 40e6, 'whole');
+    for (let i = 0; i < 100 && areas._areas.has(a.ref) && areas._areas.get(a.ref).w.transfers; i++) await wait(10);
+    areas.check();
+    assert.equal(sessions._ticketForTest(a.ref), null);
+  });
+
+  it('60 tickets of one person: the one longest not used goes, never one that is open or was used just now', async () => {
+    const [p, q] = [person('sixty'), person('sixty2')];
+    const refs = [];
+    // terminals that were opened and are not connected
+    for (let i = 0; i < 59; i++) {
+      const ref = await refOf(p, { engine: 'term' });
+      await supertest(server).post('/api/v1/client/remote/term-token').set('X-API-Token', p.dev.raw).send({ ref }).expect(200);
+      refs.push(ref);
+    }
+    const open = client(p.dev, await refOf(p));
+    await open.act({ op: 'start' });
+    // all of them used just now, as after a change of the network: none goes
+    assert.equal((await ticket(p)).code, 'ERR_REMOTE_LIMIT');
+    assert.equal((await ticket(q)).ok, true, 'nobody else notices');
+    earlier([open.ref], 3 * 3600000); // the oldest, but open
+    earlier(refs, 10 * 60000);
+    earlier([refs[7]], 60000);
+    const one = await refOf(p);
+    assert.deepEqual([sessions._ticketForTest(refs[7]), !!sessions._ticketForTest(open.ref), refs.filter((r) => sessions._ticketForTest(r)).length], [null, true, 58]);
+    // the app of the one that went asks for its terminal again: gone for good, not „try again“
+    const gone = await supertest(server).post('/api/v1/client/remote/term-token').set('X-API-Token', p.dev.raw).send({ ref: refs[7] });
+    assert.deepEqual([gone.status, gone.body], [404, { ok: false, error: 'not_found' }]);
+    // the others connect again
+    await supertest(server).post('/api/v1/client/remote/term-token').set('X-API-Token', p.dev.raw).send({ ref: refs[0] }).expect(200);
+    await open.act({ op: 'list', dir: id(home) });
+    await client(p.dev, one).act({ op: 'start' });
+    drop(p, q);
+  });
+
+  it('the last places are the administrators\'', async () => {
+    const people = [];
+    const made = [];
+    // 480 of them, unopened ones count at once: 24 people
+    for (let i = 0; i < 24; i++) { const p = person('full' + i); people.push(p); for (let k = 0; k < 20; k++) made.push(ticket(p)); }
+    const all = await Promise.all(made);
+    const n = all.filter((t) => t.ok).length;
+    assert.ok(n > 400 && n <= 480, String(n));
+    const [user, admin] = [person('late1'), person('boss')];
+    for (let i = n; i < 480; i++) if (!(await ticket(people[0])).ok) break;
+    while ((await ticket(user)).ok) { /* what was left by other tests */ }
+    assert.equal((await ticket(user)).code, 'ERR_REMOTE_LIMIT');
+    db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(admin.id);
+    await client(admin.dev, await refOf(admin)).act({ op: 'start' });
+    drop(...people, user, admin);
+  });
+
+  it('all places taken: the one with far more than others makes room; nothing goes when that would not help', async () => {
+    sessions.endWhere(() => true, 'test');
+    const greedy = person('most');
+    const people = [greedy];
+    const mine = [];
+    for (let i = 0; i < 60; i++) { const ref = await refOf(greedy, { engine: 'term' }); sessions.claimApp(ref, greedy.id, greedy.dev.tokenId); mine.push(ref); }
+    const here = () => mine.filter((r) => sessions._ticketForTest(r)).length;
+    for (let i = 0; i < 21; i++) { const p = person('some' + i); people.push(p); for (let k = 0; k < 20; k++) await refOf(p); }
+    const next = person('next1');
+    people.push(next);
+    // 480, and everything of the greedy one was used just now
+    assert.equal((await ticket(next)).code, 'ERR_REMOTE_LIMIT');
+    assert.equal(here(), 60);
+    earlier(mine, 10 * 60000);
+    earlier([mine[5]], 60000);
+    await client(next.dev, await refOf(next)).act({ op: 'start' });
+    assert.deepEqual([here(), sessions._ticketForTest(mine[5])], [59, null]);
+    // an administrator takes one of the last places: the others still get what somebody with many has too much
+    const boss = person('boss2');
+    people.push(boss);
+    db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(boss.id);
+    for (let i = 0; i < 20; i++) await refOf(boss);
+    await refOf(next);
+    assert.equal(here(), 58);
+    // all 500: the one with 60 gives one of the own ones, and nobody else loses any
+    const held = () => people.map((p) => sessions.refsWhere((t) => t.userId === p.id).length);
+    for (const p of people.slice(1, 3)) sessions.endWhere((t) => t.userId === p.id, 'test');
+    for (let i = 0; i < 2; i++) { const ref = await refOf(greedy, { engine: 'term' }); sessions.claimApp(ref, greedy.id, greedy.dev.tokenId); mine.push(ref); }
+    for (const p of people.slice(1, 3)) for (let k = 0; k < 19; k++) await refOf(p);
+    assert.equal(held().reduce((a, b) => a + b), 500);
+    const was = held();
+    assert.equal(was[0], 60);
+    earlier([mine[9]], 3600000);
+    await refOf(greedy);
+    assert.deepEqual([held(), sessions._ticketForTest(mine[9])], [was, null]);
+    // used just now, all of them: nothing goes, for nobody
+    earlier(mine, -3600000 * 3);
+    for (const p of [greedy, next, boss]) assert.equal((await ticket(p)).code, 'ERR_REMOTE_LIMIT', p.username);
+    assert.deepEqual(held(), was);
+    drop(...people);
   });
 
   it('a download behind another one on the same connection: its place is free when the connection or the access ends', async () => {

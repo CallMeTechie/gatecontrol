@@ -94,6 +94,12 @@ async function computer(id) {
 }
 
 const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused', 'mcp_web_closed', 'mcp_brake'];
+/** What came of a step, in the words of its entry when it was less than what was wanted. */
+function came(s, t) {
+  const fn = require('./functions').get(s.function);
+  const less = (fn && fn.outcome && fn.outcome(store.parse(s.result) || {})) || {};
+  return { did: less.did ? { key: `mcp.did.${less.did}`, params: {} } : t.did, sum: less.sum ? { key: `mcp.did.${less.sum}.sum`, params: (t.sum || {}).params || {} } : t.sum || null };
+}
 /** What happened with an access: looked up per hour, and what was changed about the access itself. Newest first. */
 function log(id, lang, who) {
   if (!store.access(id)) throw new McpError('not_found');
@@ -117,7 +123,7 @@ function log(id, lang, who) {
       at: iso(r.ended_at || r.created_at), kind: 'request', id: r.id, state: r.state, via: r.via, by: r.decided_name, mine: r.decided_by != null && r.decided_by === who.userId, back: !!r.undo_of,
       did: store.steps(r.id).map((s) => { const t = store.parse(s.texts) || { lines: [] };
         // „changed“ only when it was; before that what it is about
-        return s.state === 'done' && t.did ? { done: true, did: t.did, sum: t.sum || null } : { done: false, did: t.title, sum: t.lines[0] && t.lines[0].params.value ? { key: 'mcp.ui.plain', params: { value: t.lines[0].params.value } } : null };
+        return s.state === 'done' && t.did ? { done: true, ...came(s, t) } : { done: false, did: t.title, sum: t.lines[0] && t.lines[0].params.value ? { key: 'mcp.ui.plain', params: { value: t.lines[0].params.value } } : null };
       }),
       done: store.steps(r.id).filter((s) => s.state === 'done').length, undone: !!back && back.state === 'done', undo: view(r, who).undo, final: r.state === 'done' && !r.undo_of && !requests.undoable(r.id).length,
     };

@@ -10,6 +10,7 @@ const logger = require('../../../../utils/logger');
 const web = require('../../web');
 const { same } = require('../../store');
 const { routeState, isPublic, linesOf, whoOf, nameOf } = require('./webstate');
+const served = require('./served');
 
 // ─── Addresses for the computer of the access ───
 
@@ -58,6 +59,7 @@ async function made(p, now, ctx, row) {
   }
   web.seal(id);
   const ends = web.mine(id).ends_at;
+  await served(); // it stays, with its end, and GateControl goes on trying
   return { id, url: `https://${p.address}`, visible: p.visible, login: p.login, ...(r.tls ? { certificate: r.tls.state } : {}), ends_at: ends ? new Date(ends).toISOString() : null };
 }
 
@@ -140,6 +142,7 @@ module.exports = {
       if (!w) throw new McpError('not_own');
       await ctx.call('DELETE /routes/:id', { params: { id: w.route_id } });
       web.closed(w.id);
+      await served();
       return { closed: p.address };
     },
   },
@@ -171,6 +174,7 @@ module.exports = {
       const own = !!w && web.untouched(w);
       const b = await ctx.call('POST /routes/bulk', { body: { ids: [p.id], set: { enabled: p.on } } });
       if (own) web.seal(p.id);
+      await served();
       return { changed: b.changed };
     },
   },

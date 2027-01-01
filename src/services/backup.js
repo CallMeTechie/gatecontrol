@@ -20,7 +20,7 @@ const BACKUP_VERSION = 5;
 const SUPPORTED_VERSIONS = [2, 3, 4, 5];
 // Settings never taken from a backup: the "unsigned plugins" switch needs a
 // typed confirmation on this server (a restore must not turn it on).
-const RESTORE_SKIP_SETTINGS = new Set(['plugins.allow_unsigned', 'route_list_off', 'route_list_told', 'peers.released_ips']);
+const RESTORE_SKIP_SETTINGS = new Set(['plugins.allow_unsigned', 'route_list_off', 'route_list_told', 'peers.released_ips', 'peers.access_ended_known', 'peers.access_ended_told']);
 
 // Tables intentionally skipped in backup: they are ephemeral (sessions,
 // activity_log, login_attempts, traffic_snapshots, peer_traffic_snapshots,
@@ -261,6 +261,7 @@ function exportTables(db) {
   const rawPeers = db.prepare('SELECT * FROM peers').all();
   const peers = rawPeers.map(p => {
     const entry = pickColumns(p, peerCols);
+    if (require('./deviceAccess').isEndedDone(p.id)) entry.access_ended_done = true; // looked through (deviceAccess.js accessEnded)
     entry.group_name = p.group_id
       ? (db.prepare('SELECT name FROM peer_groups WHERE id = ?').get(p.group_id)?.name || null)
       : null;
@@ -1102,6 +1103,8 @@ async function restoreBackup(backup) {
     // a network change on trial ends: what is in the backup counts (docs/feature-net-trial.md); not while one is being made
     require('./netTrial').mayRestore();
     require('./netTrial').dropAll();
+    // results of quick actions still to come: for accounts and plugins of before (docs/plugins.md "Results that come later")
+    require('./plugins/actionResults').dropAll();
     // Clear existing data in dependency order
     db.prepare('DELETE FROM route_peer_acl').run();
     db.prepare('DELETE FROM route_auth_otp').run();
@@ -1476,6 +1479,7 @@ async function restoreBackup(backup) {
     // their plugins): replaced only when the backup carries them.
     builtinRows = require('./builtinBackup').restoreAll(db, builtinIntegrations, { userIdByName });
     if (backup.data.empty_lists !== 'nobody') require('./emptyLists').asBefore(db, emptyBefore);
+    require('./deviceAccess').endedDone(peers.filter((p) => p.access_ended_done === true).map((p) => Number(peerIdMap.get(p.name))).filter(Boolean));
     require('./caddySync').release(today);
     settlePlans();
     settleMcp();
@@ -1532,6 +1536,7 @@ async function restoreBackup(backup) {
   require('./peerDns').settle();
   require('./unusedRedirects').report();
   require('./emptyLists').report();
+  require('./deviceAccess').reportEnded();
 
   // The restored settings may name another zone for the device names.
   try {

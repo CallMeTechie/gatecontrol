@@ -670,6 +670,7 @@ async function freshKeys(ids) {
       return true;
     })();
     if (!done) continue;
+    require('./deviceAccess').endedDone([p.id]);
     activity.log('peer_keys_rotated', `Keys of peer "${p.name}" renewed: its access had ended`, { source: 'system', severity: 'info', details: { peerId: p.id, publicKey: keyPrefix(k.publicKey), previousPublicKey: keyPrefix(p.public_key) } });
     await takeOut([p.public_key]);
     n += 1;

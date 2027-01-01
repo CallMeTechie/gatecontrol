@@ -20,14 +20,22 @@
 //   run(params, now, ctx)    instead of call, when it takes several steps; ctx.call(route, { params, body }) is an endpoint
 //   clean(params, ctx)       the same in one spelling, throws McpError params. ctx.undo: it leads back, take it as it is
 //   notFrom(params)          numbers of devices nobody may confirm it from: it would cut off their own way back
-//   notes(params, { access, who })  what is true for whoever looks right now, as words of mcp.warn.*; shown, not confirmed
+//   notes(params, { access, who })  what is true for whoever looks right now, as words of mcp.warn.*; shown, not confirmed;
+//                            [word, { values }] when it says something about a value
 //   behindSignIn(params)        the same with a login in front, null when it has one or needs none
-//   reached(params, now, before)  does the place hold what the step wanted? Asked when its answer came too late: without a
+//   reached(params, now, before, { access })  does the place hold what the step wanted? Asked when its answer came too late: without a
 //                            yes nobody can say whose change is there, and it cannot be taken back. Needed with `undo`
 //   slow(params)             it waits for something outside (a certificate): others go on meanwhile, its place stays taken
 //   trial                    a place of netTrial.js: it counts for three minutes and goes back unless the person keeps it. Alone in its request
 //   single (from plan)       it opens something to the internet: nothing else in its request, not even another opening
 //   isOver(params, accessId)  what it made ended by itself: nothing to take back
+//   patience                 how long the endpoint may take (ms), longer than what it waits for itself; else TIMEOUT_MS of dispatch.js
+//   unseen(error)            it did not work, and state() cannot show what it left behind (error null: nobody knows why):
+//                            true → „bitte nachsehen“ instead of „as before“
+//   outcome(result)          → { did?, sum? } other words for the log, when less came of it than `did` says
+//   right                    an area that has to be on as well („personal“: it would say who is at home). Until then it is
+//                            listed as not available yet, and every call answers the same (clean)
+//   aloneWith                the same only for running alone: without it, it asks
 //   deletes, rev             ../../brake.js; ../../functions.js loosened()
 //   out(body)                → what the model gets, named by hand
 //
@@ -37,7 +45,7 @@
 const { McpError } = require('../../errors');
 const plain = require('../../plain');
 
-const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'network'];
+const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'entrance', 'network', 'home'];
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
 const { shown } = plain;
 
@@ -51,7 +59,7 @@ function parse(entry, given, ctx = null) {
   for (const [k, t] of Object.entries(entry.params)) {
     const v = Object.hasOwn(g, k) ? g[k] : undefined;
     if (v === undefined || v === null) { if (t.optional) continue; throw bad(k, 'missing'); }
-    if (t.type === 'id' || t.type === 'int' ? !Number.isSafeInteger(v) || v < (t.min || 1) || v > (t.max || Number.MAX_SAFE_INTEGER)
+    if (t.type === 'id' || t.type === 'int' ? !Number.isSafeInteger(v) || v < (t.min ?? 1) || v > (t.max || Number.MAX_SAFE_INTEGER)
       : (t.type === 'boolean' ? typeof v !== 'boolean'
         : (t.type === 'choice' ? !t.of.includes(v)
           // a text with a hidden character is refused: what is shown has to be what is written
@@ -61,7 +69,7 @@ function parse(entry, given, ctx = null) {
   return entry.clean ? entry.clean(out, ctx) : out;
 }
 
-const TYPE = { int: (t) => ({ type: 'integer', minimum: t.min || 1, ...(t.max ? { maximum: t.max } : {}), description: t.say }), id: (t) => ({ type: 'integer', minimum: 1, description: t.say }), boolean: (t) => ({ type: 'boolean', description: t.say }), text: (t) => ({ type: 'string', maxLength: t.max, description: t.say }), choice: (t) => ({ type: 'string', enum: [...t.of], description: t.say }) };
+const TYPE = { int: (t) => ({ type: 'integer', minimum: t.min ?? 1, ...(t.max ? { maximum: t.max } : {}), description: t.say }), id: (t) => ({ type: 'integer', minimum: 1, description: t.say }), boolean: (t) => ({ type: 'boolean', description: t.say }), text: (t) => ({ type: 'string', maxLength: t.max, description: t.say }), choice: (t) => ({ type: 'string', enum: [...t.of], description: t.say }) };
 const schemaOf = (entry) => ({
   type: 'object', properties: Object.fromEntries(Object.entries(entry.params).map(([k, t]) => [k, TYPE[t.type](t)])), required: Object.keys(entry.params).filter((k) => !entry.params[k].optional), additionalProperties: false,
 });
@@ -126,7 +134,7 @@ function functionOf(id, e) {
         let through;
         const finished = new Promise((ok) => { through = ok; });
         let r;
-        try { r = await require('../../dispatch').call(route, given, { accessId: ctx.access.id, userId: ctx.userId, requestId: ctx.requestId }, () => through()); } catch (x) {
+        try { r = await require('../../dispatch').call(route, given, { accessId: ctx.access.id, userId: ctx.userId, requestId: ctx.requestId }, () => through(), e.patience); } catch (x) {
           // the endpoint may still be at work: nobody can say what holds (../../requests.js run)
           if (x instanceof McpError && ['timeout', 'too_large'].includes(x.code)) x.finished = finished;
           throw x;
