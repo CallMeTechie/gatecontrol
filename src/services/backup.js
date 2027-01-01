@@ -504,7 +504,7 @@ function exportTables(db, miss) {
   // … and without what only holds on this server right now: questions about the home that are open or were answered (backupKeep.js TODAY),
   // which would hold the address of a DNS provider in the clear as well
   const ofToday = require('./backupKeep').TODAY;
-  const settings = require('./netTrial').untried(db.prepare('SELECT key, value FROM settings').all()).filter((s) => !ofToday.includes(s.key));
+  const settings = require('./netTrial').untried(db.prepare('SELECT key, value FROM settings').all()).filter((s) => !ofToday.includes(s.key) && !require('./plugins/counters').ofHere(s.key));
 
   const rawWebhooks = db.prepare('SELECT * FROM webhooks').all();
   const webhooks = rawWebhooks.map(w => ({
@@ -1257,8 +1257,9 @@ async function putIn(backup, state) {
     kept.clear('routes');
     kept.clear('peers');
     kept.clear('peer_groups');
-    // what lies at the off-site targets is what it is today, whatever the file says
-    const notes = db.prepare('SELECT key, value FROM settings').all().filter((s) => require('./offsite').NOTES.includes(s.key));
+    // what lies at the off-site targets is what it is today, whatever the file says; so is what is noted of the plugins' databases
+    const ofHere = (key) => require('./offsite').NOTES.includes(key) || require('./plugins/counters').ofHere(key);
+    const notes = db.prepare('SELECT key, value FROM settings').all().filter((s) => ofHere(s.key));
     // a backup from before it was there: this installation stays what it is (services/installation.js)
     const own = db.prepare('SELECT key, value FROM settings WHERE key = ?').get(require('./installation').KEY);
     const peopleToday = db.prepare('SELECT id, created_at FROM users').all();
@@ -1601,7 +1602,7 @@ async function putIn(backup, state) {
       VALUES (?, ?, datetime('now'))
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
     `);
-    for (const s of [...settings.filter((x) => !require('./offsite').NOTES.includes(x.key)), ...notes]) {
+    for (const s of [...settings.filter((x) => !ofHere(x.key)), ...notes]) {
       if (RESTORE_SKIP_SETTINGS.has(s.key)) continue;
       if (!s.key || !SAFE_KEY_RE.test(s.key)) {
         parts.lost('settings', 'not a valid key', s.key);
@@ -1663,6 +1664,7 @@ async function putIn(backup, state) {
     const inFile = stored && settings.some((s) => s.key === require('./installation').KEY && s.value === stored.value) ? stored.value : null;
     if (further || ahead.elsewhere({ own: own ? own.value : null, file: inFile, today: peopleToday, people: users })) ahead.goOn(db);
     timeRules.done();
+    require('./restoreCounters').goOn(db);
     zones.ways({ peerIdMap, poolId: targets.poolId });
 
     // Tables of the former built-in integrations (kept until imported into
