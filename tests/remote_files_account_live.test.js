@@ -564,6 +564,7 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
           s._ask = (...y) => { if (++n === k) process.kill(pid, 'SIGKILL'); return _ask.apply(s, y); };
           const had = rootBin().length;
           const code = await codeOf(upload(c, 'x', { taken: 'replace' }));
+          s._ask = _ask; // the channel lives on when k was never reached
           if (n < k) { assert.equal(code, 'ok'); break; }
           const f = path.join(c.dir, 'x');
           const now = () => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
@@ -584,7 +585,7 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         s.rename = (from, to) => { if (String(to) !== f) return rename.call(s, from, to); s.close(); return Promise.reject(new SftpError('closed')); };
         log.length = 0;
         assert.equal(await codeOf(upload(c, 'x', { taken: 'replace' })), 'account_lost');
-        assert.ok(!fs.existsSync(f));
+        assert.ok(!fs.existsSync(f), fs.existsSync(f) && fs.readFileSync(f, 'utf8') + JSON.stringify(log));
         const line = log.find(([x]) => x === 'replace_broken');
         assert.ok(line && line[1].by === 'gcwkim' && fs.readFileSync(line[1].in_bin, 'utf8') === 'alt', JSON.stringify(log));
         if (way0.bin) { await w.rootOn(PW); a = w.root; assert.equal(at(c, 'x')[3], 'alt', 'the next administrator brings it back, over a new channel of the account'); assert.ok(log.some(([x, d]) => x === 'restore' && d.by === 'gcwkim'), JSON.stringify(log)); } else { await end(); await area(); }
