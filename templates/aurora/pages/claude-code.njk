@@ -1,14 +1,14 @@
 {% extends theme + "/layout.njk" %}
 
 {#- Access for Claude Code on one computer (docs/feature-mcp.md „Oberfläche“): connect, what Claude may do, log, stop.
-    Without a computer: the choice of one, or one request to confirm. Static shell; public/js/claude-code.js draws from /api/v1/mcp (textContent only).
+    Or one request to confirm. The list of computers is the section „MCP-Zugang“ of the settings (settings-mcp.js). Static shell; public/js/claude-code.js draws from /api/v1/mcp (textContent only).
     It shows only what can be used so far. -#}
 
 {% block content %}
 {% if claudeRequest or claudeTimePage %}
 <div class="clc clc-ask" id="clc"{% if claudeRequest %} data-request="{{ claudeRequest }}"{% else %} data-access="{{ claudeTimePage.id }}" data-what="{{ claudeTimePage.what }}"{% endif %}>
   <header class="clc-askhead">
-    <a class="clc-x" id="clc-x" href="/claude-code" aria-label="{{ t('mcp.ui.back') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></a>
+    <a class="clc-x" id="clc-x" href="/settings/mcp" aria-label="{{ t('mcp.ui.back') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></a>
     <h2 class="clc-title" id="clc-asktitle">{{ t('mcp.ui.ask') if claudeRequest else t('mcp.ui.time') }}</h2>
     <time class="clc-muted" id="clc-time"></time>
   </header>
@@ -17,6 +17,7 @@
 </div>
 {% elif claudePeer %}
 <div class="clc" id="clc" data-peer-id="{{ claudePeer.id }}" data-peer-name="{{ claudePeer.name }}">
+  <a class="clc-back" href="/settings/mcp"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>{{ t('st.nav.mcp') }}</a>
   <header class="clc-head">
     <span class="clc-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></span>
     <div>
@@ -24,25 +25,8 @@
       <p class="clc-sub" id="clc-state"></p>
     </div>
   </header>
-  <nav class="clc-tabs" aria-label="{{ claudePeer.name }}"><a href="/peers/{{ claudePeer.id }}/claude" aria-current="page">Claude Code</a></nav>
   <div class="clc-body" id="clc-body" aria-busy="true"><p class="clc-muted">{{ t('common.loading') }}</p></div>
   <p class="st-sr" id="clc-live" aria-live="polite"></p>
-</div>
-{% else %}
-<div class="clc">
-  <section class="clc-card">
-    <h2 class="clc-title">{{ t('mcp.ui.choose') }}</h2>
-    {% if claudeComputers.length %}
-    <ul class="clc-choice">
-      {%- for c in claudeComputers %}
-      <li><a href="/peers/{{ c.id }}/claude"><b>{{ c.name }}</b><span class="clc-chip{{ ' ok' if c.connected }}">{{ t('mcp.ui.on') if c.connected else t('mcp.ui.not_set_up') }}</span></a></li>
-      {%- endfor %}
-    </ul>
-    {% else %}
-    <p class="clc-muted">{{ t('mcp.ui.none') }}</p>
-    <div><a class="btn btn-primary" href="/peers">{{ t('mcp.ui.to_peers') }}</a></div>
-    {% endif %}
-  </section>
 </div>
 {% endif %}
 <script type="application/json" id="clc-i18n" data-prefixes="mcp.ui. mcp.area. mcp.ask. mcp.line. mcp.word. mcp.warn. mcp.did. mcp.fn." nonce="{{ cspNonce }}">{{ claudeI18n | default('{}') | safe }}</script>

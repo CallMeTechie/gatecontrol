@@ -391,7 +391,7 @@ function netTrialProblem() {
   const t = require('./netTrial').stuck();
   if (t) return [{ id: 'net_trial', kind: 'net_trial_stuck', severity: 'error', href: '/logs', since: t.since }];
   const w = require('./netTrial').waitsLong();
-  return w ? [{ id: 'net_trial', kind: 'net_trial_waits', severity: 'warning', href: w.request ? `/claude-code/${w.request}` : '/logs', since: w.since }] : [];
+  return w ? [{ id: 'net_trial', kind: 'net_trial_waits', severity: 'warning', href: w.request ? `/settings/mcp/requests/${w.request}` : '/logs', since: w.since }] : [];
 }
 
 /** A gateway that handed out the addresses at home was deleted, and it is not known who does it since (services/homeDhcp.js). */

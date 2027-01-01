@@ -308,7 +308,7 @@ router.get('/portal/claude/:id', portalPageLimiter, (req, res) => {
   noStore(res);
   const m = /^req_([0-9a-f]{24})$/.exec(String(req.params.id));
   if (!m) return res.redirect('/portal');
-  return res.redirect(`${String(config.app.baseUrl).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent(`/claude-code/req_${m[1]}`)}`);
+  return res.redirect(`${String(config.app.baseUrl).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent(`/settings/mcp/requests/req_${m[1]}`)}`);
 });
 
 // „Anmeldung ansehen“ on the notice about a new passkey or 2FA (services/mcp/factors.js): the own account
