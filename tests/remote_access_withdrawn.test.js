@@ -680,6 +680,45 @@ describe('the playback of a recording', () => {
       assert.equal(await got, 'ECONNRESET');
     } finally { recordings.content = original; }
   });
+
+  it('the browser goes while the next piece is read: nothing waits for it any more; a slow one gets all, without a pile of listeners', async () => {
+    const p = await person('plays2');
+    const web = await login(p.username);
+    const recordings = require('../src/services/remote/recordings');
+    const { ref } = sessions.createPlayback({ id: ID }, { user: p.id, recording: { id: 'rr_' + 'b'.repeat(32), format: 'asciicast', protocol: 'ssh', targetId: 'srv' } });
+    await web.get('/remote/session/' + ref).expect(200);
+    const cookie = web.jar.getCookies({ domain: '127.0.0.1', path: '/', secure: false, script: false }).toValueString();
+    const listening = http.createServer(app);
+    await new Promise((r) => { listening.listen(0, '127.0.0.1', r); });
+    const ask = () => new Promise((resolve, reject) => { const q = http.get({ host: '127.0.0.1', port: listening.address().port, path: `/remote/session/${ref}/recording`, headers: { Cookie: cookie } }, (res) => { res.on('error', () => {}); resolve({ q, res }); }); q.on('error', reject); });
+    const original = recordings.content;
+    const t = sessions._ticketForTest(ref);
+    const heard = [];
+    const warn = (w) => heard.push(w.name);
+    process.on('warning', warn);
+    let next = null;
+    try {
+      recordings.content = () => ({ type: 'application/x-asciicast', chunks: async function* chunks() { yield 'one'; await new Promise((r) => { next = r; }); yield Buffer.alloc(4e6); } });
+      const { q, res } = await ask();
+      assert.equal(res.statusCode, 200);
+      for (let i = 0; i < 100 && !next; i++) await wait(10);
+      assert.equal(t.sending, 1);
+      q.on('error', () => {});
+      q.destroy();
+      await wait(100);
+      next();
+      for (let i = 0; i < 100 && t.sending; i++) await wait(10);
+      assert.equal(t.sending, 0);
+      recordings.content = () => ({ type: 'application/x-asciicast', chunks: async function* chunks() { for (let i = 0; i < 40; i++) yield Buffer.alloc(1e6); } });
+      const slow = await ask();
+      let n = 0;
+      for await (const d of slow.res) n += d.length;
+      assert.equal(n, 40e6);
+      await wait(20);
+      assert.deepEqual(heard.filter((x) => x === 'MaxListenersExceededWarning'), []);
+      assert.equal(t.sending, 0);
+    } finally { process.off('warning', warn); recordings.content = original; listening.close(); listening.closeAllConnections(); }
+  });
 });
 
 describe('the pages say why', () => {
