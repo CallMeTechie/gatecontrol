@@ -384,6 +384,7 @@ async function wsConnect(plugin, args, ctx) {
     m.delete(id);
     ctx.emit({ t: 'ws', id, ev: 'close', code: Number(code) || 1006, reason: String(reason || '').slice(0, 123) });
   });
+  ws.resume();
   return { id, protocol: ws.protocol || '' };
 }
 

@@ -111,11 +111,12 @@ function send(msg) {
 }
 
 // `timeoutMs`: longer for the calls moving big files (the host allows them as long, hostApi.callTimeout)
-function hostCall(api, args, timeoutMs = HOST_TIMEOUT_MS) {
+// `make`: what becomes of the answer, before any later message of the host is looked at (a connection: its events follow at once)
+function hostCall(api, args, timeoutMs = HOST_TIMEOUT_MS, make = null) {
   const id = ++seq;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { pending.delete(id); reject(new Error(`host call ${api} timed out`)); }, Math.max(HOST_TIMEOUT_MS, timeoutMs));
-    pending.set(id, { resolve, reject, timer });
+    pending.set(id, { resolve: make ? (v) => { try { resolve(make(v)); } catch (e) { reject(e); } } : resolve, reject, timer });
     send({ t: 'host', id, api, args: args === undefined ? {} : args });
   });
 }
@@ -139,6 +140,32 @@ function fmt(args) {
 const EventEmitter = require('node:events');
 const sockets = new Map();
 
+const HELD_MAX = 1000;
+/**
+ * A connection the host holds. Who asked for it gets it a moment after the host's answer and sets its listeners then: events that
+ * come before are held for this one turn and follow in their order (more than HELD_MAX: at once).
+ */
+class HostConnection extends EventEmitter {
+  #held = [];
+  constructor() {
+    super();
+    setImmediate(() => this.#release());
+  }
+  #release() {
+    // one that a listener throws at ends the process as always
+    while (this.#held && this.#held.length) this.#held.shift()();
+    this.#held = null;
+  }
+  /** fn tells the listeners */
+  static deliver(c, fn) {
+    if (!c.#held) { fn(); return; }
+    c.#held.push(fn);
+    if (c.#held.length > HELD_MAX) c.#release();
+  }
+}
+/** make for hostCall: the connection `C` of the host's answer, known in `all` at once */
+const opened = (C, all) => (r) => { const c = new C(r.id, r); all.set(r.id, c); return c; };
+
 /**
  * A connection of the host failed. Who listens for 'error' gets it. Without a listener the event would end the whole process: then the
  * host writes it down (runtime.js 'unheard') and the connection is closed; 'close' comes as always.
@@ -149,7 +176,7 @@ function connectionError(c, kind, m, text, close) {
   close();
 }
 
-class PluginSocket extends EventEmitter {
+class PluginSocket extends HostConnection {
   constructor(id, info) {
     super();
     this.id = id;
@@ -168,7 +195,9 @@ class PluginSocket extends EventEmitter {
 
 function onSocketEvent(m) {
   const s = sockets.get(m.id);
-  if (!s) return;
+  if (s) HostConnection.deliver(s, () => socketEvent(s, m));
+}
+function socketEvent(s, m) {
   if (m.ev === 'data') s.emit('data', Buffer.from(String(m.b64 || ''), 'base64'));
   else if (m.ev === 'timeout') s.emit('timeout');
   else if (m.ev === 'error') connectionError(s, 'socket', m, 'socket error', () => s.destroy());
@@ -178,7 +207,7 @@ function onSocketEvent(m) {
 // Proxied WebSockets (gc.http.websocket): the host holds the real connection.
 const websockets = new Map();
 
-class PluginWebSocket extends EventEmitter {
+class PluginWebSocket extends HostConnection {
   constructor(id, info) {
     super();
     this.id = id;
@@ -195,7 +224,9 @@ class PluginWebSocket extends EventEmitter {
 
 function onWebSocketEvent(m) {
   const w = websockets.get(m.id);
-  if (!w) return;
+  if (w) HostConnection.deliver(w, () => webSocketEvent(w, m));
+}
+function webSocketEvent(w, m) {
   if (m.ev === 'message') w.emit('message', typeof m.b64 === 'string' ? Buffer.from(m.b64, 'base64') : String(m.text || ''));
   else if (m.ev === 'error') connectionError(w, 'websocket', m, 'websocket error', () => w.close());
   else if (m.ev === 'close') { w.closed = true; websockets.delete(m.id); w.emit('close', m.code, m.reason || ''); }
@@ -207,8 +238,8 @@ function onWebSocketEvent(m) {
 const mailSessions = new Map();
 const MAIL_LONG_MS = 11 * 60 * 1000;
 
-class MailSession extends EventEmitter {
-  constructor(r) {
+class MailSession extends HostConnection {
+  constructor(_id, r) {
     super();
     this.id = r.id;
     this.capabilities = Array.isArray(r.capabilities) ? r.capabilities.slice() : [];
@@ -240,7 +271,10 @@ class MailSession extends EventEmitter {
 
 function onMailEvent(m) {
   const s = mailSessions.get(m.id);
-  if (!s) return;
+  if (s) HostConnection.deliver(s, () => mailEvent(s, m));
+}
+function mailEvent(s, m) {
+  if (s.closed) return; // ended by the plugin meanwhile
   if (m.ev === 'close') { s.closed = true; mailSessions.delete(m.id); s.emit('close'); return; }
   if (m.ev === 'error') {
     const d = m.data || {};
@@ -264,10 +298,7 @@ function makeMail(features) {
       connect: async (opts) => {
         const o = opts && typeof opts === 'object' ? opts : {};
         const t = Number.isFinite(o.timeoutMs) ? Math.min(60000, o.timeoutMs) : 30000;
-        const r = await hostCall('mail.imap.connect', { host: o.host, port: o.port, security: o.security, auth: o.auth, timeoutMs: o.timeoutMs }, t + 15000);
-        const s = new MailSession(r);
-        mailSessions.set(r.id, s);
-        return s;
+        return hostCall('mail.imap.connect', { host: o.host, port: o.port, security: o.security, auth: o.auth, timeoutMs: o.timeoutMs }, t + 15000, opened(MailSession, mailSessions));
       },
     }),
     smtp: Object.freeze({
@@ -1083,10 +1114,7 @@ function makeGc(info) {
        */
       websocket: async (url, opts) => {
         const o = opts || {};
-        const r = await hostCall('ws.connect', { url: String(url), opts: { headers: o.headers, protocols: o.protocols, timeoutMs: o.timeoutMs } });
-        const w = new PluginWebSocket(r.id, r);
-        websockets.set(r.id, w);
-        return w;
+        return hostCall('ws.connect', { url: String(url), opts: { headers: o.headers, protocols: o.protocols, timeoutMs: o.timeoutMs } }, undefined, opened(PluginWebSocket, websockets));
       },
       ...(features.images ? { fetchImage } : {}),
     }),
@@ -1098,10 +1126,7 @@ function makeGc(info) {
       /** tcpTarget(id, { index, port, timeoutMs }) → socket (EventEmitter: data, close, error, timeout; write/end/destroy/setTimeout) */
       tcpTarget: async (id, opts) => {
         const o = opts || {};
-        const r = await hostCall('target.tcp', { target: String(id), index: o.index, port: o.port, timeoutMs: o.timeoutMs });
-        const sock = new PluginSocket(r.id, r);
-        sockets.set(r.id, sock);
-        return sock;
+        return hostCall('target.tcp', { target: String(id), index: o.index, port: o.port, timeoutMs: o.timeoutMs }, undefined, opened(PluginSocket, sockets));
       },
       /** udpTarget(id, Buffer, { index, port, timeoutMs }) → [{ address, port, data }] answers of that target */
       udpTarget: async (id, data, opts) => {
