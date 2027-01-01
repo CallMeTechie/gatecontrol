@@ -479,7 +479,10 @@
 
   // ── Disable / enable (PUT /api/v1/peers/:id/toggle) ──
   function setEnabled(id, on, name) {
-    var ask = on ? Promise.resolve(true) : D.confirm({ title: T('gwm.disable_title'), message: T('gwm.disable_confirm', { name: name || '' }), danger: true, okLabel: T('gwm.disable_ok') });
+    // it goes on with its last settings: who hands out addresses has to stop before. Not known: asked without it
+    var ask = on ? Promise.resolve(true) : api('GET', '/api/v1/peers/' + encodeURIComponent(id) + '/delete-impact').catch(function () { return null; }).then(function (x) {
+      return D.confirm({ title: T('gwm.disable_title'), message: T('gwm.disable_confirm', { name: name || '' }) + (x && x.dhcp ? ' ' + T('gwm.disable_dhcp') : ''), danger: true, okLabel: T('gwm.disable_ok') });
+    });
     return ask.then(function (ok) {
       if (!ok) return;
       return api('GET', '/api/v1/peers/' + encodeURIComponent(id)).then(function (r) {

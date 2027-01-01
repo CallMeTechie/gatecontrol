@@ -427,6 +427,17 @@
     });
     return b;
   }
+  /** Somebody has looked who hands out the addresses at home now (services/homeDhcp.js). */
+  function doneButton(p) {
+    var b = el('button', { type: 'button', class: 'db-btn db-btn-sm', text: t('problems.dhcp_nobody_done') });
+    b.addEventListener('click', function () {
+      b.disabled = true;
+      window.api.post('/api/v1/system/notices/dhcp-nobody/dismiss', { id: p.notice }).catch(function () {
+        if (window.showToast) window.showToast(t('dashboard.pihole_removed.dismiss_failed'), 'error');
+      }).then(function () { run('problems'); });
+    });
+    return b;
+  }
   function problemRow(p) {
     var d = describe(p);
     var sev = p.severity === 'error' ? 'crit' : p.severity === 'warning' ? 'warn' : 'info';
@@ -442,6 +453,7 @@
         p.href ? el('div', { class: 'db-prow-actions' }, [
           el('a', { class: 'db-btn db-btn-sm', href: p.href, text: t(p.kind === 'child_vpn' && p.child && p.child.why === 'device' ? 'problems.open' : ACTION_KEY[p.kind] || 'problems.open') }),
           p.kind === 'child_vpn' ? hideButton(p) : null,
+          p.kind === 'dhcp_nobody' ? doneButton(p) : null,
           p.kind === 'list_empty' && p.reason === 'off' ? meantButton(p) : null,
         ]) : null,
       ]),

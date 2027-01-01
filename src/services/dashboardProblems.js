@@ -26,7 +26,7 @@
 //   gateway_vpn_cert_stale  a gateway in "Darf abholen" still holds an older
 //                        wildcard of the VPN names for more than 24 h
 //                        (vpnCert.staleGateways — a short delay is no problem)
-//   dhcp_nobody          nobody hands out the addresses at home since the gateway that did was deleted
+//   dhcp_nobody          the gateway that handed out the addresses at home was deleted: does somebody do it now?
 //   net_trial_stuck      a network change on trial was put back, but what follows from it fails (netTrial.js)
 //   sign_in_blocked      the sign-in in front of an entry lets nobody in: a second
 //                        factor after a code, which needs a password nobody has set, or one
@@ -391,11 +391,11 @@ function netTrialProblem() {
   return t ? [{ id: 'net_trial', kind: 'net_trial_stuck', severity: 'error', href: '/logs', since: t.since }] : [];
 }
 
-/** A gateway that handed out the addresses at home was deleted, and nobody does it since (services/homeDhcp.js). */
+/** A gateway that handed out the addresses at home was deleted, and it is not known who does it since (services/homeDhcp.js). */
 function nobodyProblems(now) {
   let list;
   try { list = require('./homeDhcp').nobody(now); } catch (err) { logger.warn({ err: err.message }, 'problems: address assignment unavailable'); return []; }
-  return list.map((x, i) => ({ id: 'dhcp_nobody:' + i, kind: 'dhcp_nobody', severity: 'error', href: x.gateway ? '/gateways#gw/' + x.gateway + '/lte' : '/gateways', since: x.since, gateway: { peer_id: null, name: x.name } }));
+  return list.map((x) => ({ id: 'dhcp_nobody:' + x.id, kind: 'dhcp_nobody', severity: 'warning', href: '/gateways#gw/' + x.gateway + '/lte', since: x.since, gateway: { peer_id: x.gateway, name: x.name }, notice: x.id }));
 }
 
 function backupProblems(db) {

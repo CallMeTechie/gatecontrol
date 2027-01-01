@@ -369,39 +369,77 @@ describe('backup button and access', () => {
 });
 
 describe('the gateway that hands out the addresses is deleted', () => {
-  it('said before, with what is lost, and in the list of problems until somebody does it again', async () => {
-    const problems = async (now) => (await require('../src/services/dashboardProblems').list(...(now ? [{ now }] : []))).problems.filter((p) => p.kind === 'dhcp_nobody');
-    const range = { rangeStart: '198.51.100.100', rangeEnd: '198.51.100.199' };
+  const problems = async () => (await require('../src/services/dashboardProblems').list()).problems.filter((p) => p.kind === 'dhcp_nobody');
+  const range = { rangeStart: '198.51.100.100', rangeEnd: '198.51.100.199' };
+  const gateways = () => require('../src/services/gateways');
+  const on = async (id, more = {}) => {
+    await adminApi('put', id, '/dhcp').send({ ...range, excludes: [], ...more }).expect(200);
+    for (const step of ['prepare', 'start']) await adminApi('post', id, `/dhcp/${step}`).expect(200);
+  };
+  const remove = (id) => agent.delete(`/api/v1/peers/${id}`).set('X-CSRF-Token', csrf).expect(200);
+  const servers = (g, ip, at, list) => setTelemetry(g, tel(ip, { platformCheckRun: { at }, platformCheck: { ...tel(ip).platformCheck, dhcpServers: { ok: true, servers: list, count: list.length } } }));
+  let home;
+  const join = (...list) => { home = list; homeNetwork.homeOf = (id) => (home.includes(Number(id)) ? home.slice() : [Number(id)]); homeNetwork.gatewayHomes = () => [home]; homeNetwork.homeMap = () => new Map(home.map((x) => [x, home])); };
+
+  it('said before, with what is lost; afterwards a warning until the self-test of another one finds a server', async () => {
+    join(A.peer.id, B.peer.id, C.peer.id);
     for (const [g, ip] of [[A, IP.A], [B, IP.B], [C, IP.C]]) setTelemetry(g, tel(ip));
-    await adminApi('put', A.peer.id, '/dhcp').send({ ...range, excludes: [], reservations: [{ mac: '00:00:5e:00:53:99', ip: '198.51.100.60' }] }).expect(200);
-    for (const step of ['prepare', 'start']) await adminApi('post', A.peer.id, `/dhcp/${step}`).expect(200);
+    await on(A.peer.id, { reservations: [{ mac: '00:00:5e:00:53:99', ip: '198.51.100.60' }] });
     await adminApi('put', A.peer.id, '/dhcp/ha').send({ standby: B.peer.id, backup: null }).expect(200);
     const impact = async (id) => (await agent.get(`/api/v1/peers/${id}/delete-impact`).expect(200)).body.dhcp;
     const said = await impact(A.peer.id);
     assert.deepEqual([said.reservations, said.partners, said.house], [1, ['NAS zwei'], false]);
     assert.equal(await impact(B.peer.id), null);
+    // switched off it goes on with its old settings: said as well
+    db.prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(A.peer.id);
+    assert.ok(await impact(A.peer.id));
+    db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(A.peer.id);
     assert.deepEqual(await problems(), []);
     assert.ok(await config(B), 'the partner has an order');
-    await agent.delete(`/api/v1/peers/${A.peer.id}`).set('X-CSRF-Token', csrf).expect(200);
+    await remove(A.peer.id);
+    join(B.peer.id, C.peer.id);
     assert.equal(await config(B), undefined, 'and none any more');
     const [p] = await problems();
-    assert.deepEqual([p.severity, p.gateway.name, p.href], ['error', 'NAS eins', `/gateways#gw/${B.peer.id}/lte`]);
+    assert.deepEqual([p.severity, p.gateway.name, p.href], ['warning', 'NAS eins', `/gateways#gw/${B.peer.id}/lte`]);
     // a self-test from before says nothing, one from after does
-    const servers = (at, count) => setTelemetry(C, tel(IP.C, { platformCheckRun: { at }, platformCheck: { ...tel(IP.C).platformCheck, dhcpServers: { ok: true, servers: [], count } } }));
-    servers(Date.now() - 1000, 1);
-    assert.equal((await problems()).length, 1);
-    servers(Date.now() + 3600000, 0);
-    assert.equal((await problems()).length, 1);
-    servers(Date.now() + 3600000, 1);
-    assert.equal((await problems()).length, 0);
+    const router = [{ router: true, vendor: null }];
+    for (const [at, list, n] of [[Date.now() - 1000, router, 1], [Date.now() + 3600000, [], 1], [Date.now() + 3600000, router, 0]]) { servers(C, IP.C, at, list); assert.equal((await problems()).length, n); }
     setTelemetry(C, tel(IP.C));
-    assert.equal(dhcp.nobody(Date.now() + 8 * 86400000).length, 0, 'the home router tells nobody: not for ever');
-    await adminApi('put', B.peer.id, '/dhcp').send(range).expect(200);
-    for (const step of ['prepare', 'start']) await adminApi('post', B.peer.id, `/dhcp/${step}`).expect(200);
-    assert.deepEqual(await problems(), [], 'another gateway does it');
-    // several at once
-    const batch = await agent.post('/api/v1/peers/batch').set('X-CSRF-Token', csrf).send({ action: 'delete', ids: [B.peer.id, D.peer.id] });
+    assert.equal(dhcp.nobody(Date.now() + 8 * 86400000).length, 0, 'not for ever');
+  });
+
+  it('over when somebody says so, and when a new device in its place does it, whatever number it has', async () => {
+    const [p] = await problems();
+    assert.equal((await agent.post('/api/v1/system/notices/dhcp-nobody/dismiss').set('X-CSRF-Token', csrf).send({ id: 1 })).status, 404);
+    await agent.post('/api/v1/system/notices/dhcp-nobody/dismiss').set('X-CSRF-Token', csrf).send({ id: p.notice }).expect(200);
+    assert.deepEqual(await problems(), []);
+    await on(B.peer.id);
+    await remove(B.peer.id);
+    join(C.peer.id);
+    assert.deepEqual((await problems()).map((x) => x.gateway.name), ['NAS zwei']);
+    const anew = await gateways().createGateway({ name: 'NAS neu' });
+    setTelemetry(anew, tel(IP.B));
+    // not known yet as one home with the other one: the same network and home router say it
+    await on(anew.peer.id);
+    assert.deepEqual(await problems(), []);
+    await adminApi('post', anew.peer.id, '/dhcp/stop').expect(200);
+    assert.equal((await problems()).length, 1);
+    join(C.peer.id, anew.peer.id);
+    db.prepare('UPDATE gateway_features SET settings = json_set(settings, ?, ?, ?, ?) WHERE peer_id = ?').run('$.dhcp.stage', 'on', '$.dhcp.stageAt', 1, anew.peer.id);
+    assert.deepEqual(await problems(), [], 'it belongs to the home of today');
+  });
+
+  it('the home router does it already, or nobody is left who could tell: nothing stays in the list', async () => {
+    const id = home[1];
+    const g = { peer: { id } };
+    db.prepare("DELETE FROM settings WHERE key = 'dhcp_nobody'").run();
+    servers(g, IP.B, Date.now() + 1000, [{ router: true, vendor: null }]);
+    await remove(id);
+    join(C.peer.id);
+    assert.deepEqual(await problems(), []);
+    await on(C.peer.id);
+    const batch = await agent.post('/api/v1/peers/batch').set('X-CSRF-Token', csrf).send({ action: 'delete', ids: [C.peer.id, D.peer.id] });
     assert.equal(batch.status, 200);
-    assert.deepEqual((await problems()).map((x) => x.gateway.name), ['NAS zwei'], 'one home, one line');
+    assert.deepEqual(await problems(), []);
   });
 });
