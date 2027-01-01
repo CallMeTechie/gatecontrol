@@ -411,7 +411,7 @@ function _setTransportForTest(fn) {
 }
 
 module.exports = {
-  status, info, refresh, seatLimits, checkThirdParty, setKey, revalidateIfMissing, serverId, REFRESH_GAP_MS, kindOf, mask, maskMatches, validKey, GRACE_MS, LICENSED_STATES, AUTO_REFRESH_GAP_MS,
+  status, info, refresh, seatLimits, checkThirdParty, setKey, revalidateIfMissing, installSecret, serverId, REFRESH_GAP_MS, kindOf, mask, maskMatches, validKey, GRACE_MS, LICENSED_STATES, AUTO_REFRESH_GAP_MS,
   startRetries, stopRetries,
   _setTransportForTest, _setRefreshForTest,
 };

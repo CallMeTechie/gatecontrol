@@ -4,8 +4,8 @@
  * Own profile picture and favourite colour of the apps (docs/feature-avatars.md):
  *
  *   GET    /api/v1/client/me/profile
- *     200 { ok, user: { id, name, initials, color, colorHex, avatarUrl|null }, palette: [{ key, hex }], profile }
- *     (profile since the user profile, docs/feature-user-profile.md — its other endpoints: routes/api/profileApi.js)
+ *     200 { ok, user: { id, name, initials, color, colorHex, avatarUrl|null }, palette: [{ key, hex }], profile, installation? }
+ *     (installation: docs/feature-installation.md; profile since the user profile, docs/feature-user-profile.md — its other endpoints: routes/api/profileApi.js)
  *   PUT    /api/v1/client/me/avatar   raw body (image/png | image/jpeg | image/webp, ≤ 96 KB)
  *     200 { ok, avatarUrl }
  *   DELETE /api/v1/client/me/avatar   → { ok }
@@ -45,7 +45,7 @@ const h = handlers((req) => req.avatarUserId, (req) => ({ actorId: req.avatarUse
 // `profile`; PATCH /me/profile, /me/profile/phones…, /me/profile/emails…, GET /me/profile/export, /me/profile/places…
 // and /me/places/search ("Meine Orte").
 // exceptToken: the device that changed "Meine Orte" gets no control event `places` for it
-const p = profileApi.handlers((req) => req.avatarUserId, (req) => ({ actorId: req.avatarUserId, ip: req.ip, source: 'api', exceptToken: req.tokenId }));
+const p = profileApi.handlers((req) => req.avatarUserId, (req) => ({ actorId: req.avatarUserId, ip: req.ip, source: 'api', exceptToken: req.tokenId }), { also: require('../../../services/installation').forDevice });
 router.get('/me/profile', guard, p.get);
 const sub = Router();
 profileApi.mount(sub, p, { write: [clientProfileLimiter, guard], read: [guard] });

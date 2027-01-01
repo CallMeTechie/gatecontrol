@@ -71,6 +71,8 @@ function pickColumns(row, cols) {
  * missing, with the reason (plugins/backup.incompleteOf).
  */
 async function collectBackup() {
+  // every backup says which installation it is from (services/installation.js)
+  require('./installation').clientId();
   const missing = [];
   const miss = missingParts(missing);
   const tables = exportTables(getDb(), miss);
@@ -1257,6 +1259,8 @@ async function putIn(backup, state) {
     kept.clear('peer_groups');
     // what lies at the off-site targets is what it is today, whatever the file says
     const notes = db.prepare('SELECT key, value FROM settings').all().filter((s) => require('./offsite').NOTES.includes(s.key));
+    // a backup from before it was there: this installation stays what it is (services/installation.js)
+    const own = db.prepare('SELECT key, value FROM settings WHERE key = ?').get(require('./installation').KEY);
     db.prepare('DELETE FROM settings').run();
     db.prepare('DELETE FROM webhooks').run();
     parts.empty('tags', () => db.prepare('DELETE FROM tags').run());
@@ -1603,6 +1607,9 @@ async function putIn(backup, state) {
       }
       insertSetting.run(s.key, s.value);
     }
+    // what is stored now counts, not what the file has somewhere: it may have it twice
+    const held = own && db.prepare('SELECT value FROM settings WHERE key = ?').get(own.key);
+    if (own && !(held && /^[0-9a-f]{64}$/.test(held.value))) insertSetting.run(own.key, own.value);
     // A backup from before the Pi-hole integration was removed: its settings
     // (with the instances' passwords) and token scopes are not taken over.
     try { require('./piholeRemoval').purge(db); }
