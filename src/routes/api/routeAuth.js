@@ -3,7 +3,6 @@
 const { Router } = require('express');
 const logger = require('../../utils/logger');
 const { getDb } = require('../../db/connection');
-const { syncToCaddy } = require('../../services/routes');
 const {
   getAuthForRoute,
   createOrUpdateAuth,
@@ -139,12 +138,8 @@ router.post('/', requireFeature('route_auth'), (req, res) => {
     );
 
     // Sync Caddy config to apply forward auth
-    try {
-      await syncToCaddy();
-    } catch (syncErr) {
-      // Auth config saved but Caddy sync failed — log but don't fail
-      require('../../utils/logger').warn({ err: syncErr }, 'Caddy sync failed after route auth update');
-    }
+    // stored in any case: tried on until the web server has it, and the answer says so (caddySync.js)
+    await require('../../services/caddySync').syncUntilDone('route auth');
 
     const { password_hash, totp_secret_encrypted, ...rest } = result;
     res.json({
@@ -164,11 +159,8 @@ router.delete('/', (req, res) => {
   (async () => {
     const routeId = req.params.id;
     deleteAuth(routeId, req.ip);
-    try {
-      await syncToCaddy();
-    } catch (syncErr) {
-      require('../../utils/logger').warn({ err: syncErr }, 'Caddy sync failed after route auth delete');
-    }
+    // stored in any case: tried on until the web server has it, and the answer says so (caddySync.js)
+    await require('../../services/caddySync').syncUntilDone('route auth');
     res.json({ ok: true });
   })().catch((err) => { logger.error({ err: err.message }, 'route-auth handler failed'); res.status(500).json({ ok: false, error: req.t('common.error') }); });
 });

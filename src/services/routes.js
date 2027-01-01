@@ -4,8 +4,11 @@ const { getDb } = require('../db/connection');
 const config = require('../../config/default');
 const { validateDomain, validatePort, validateLanHost, validateDescription, validateBasicAuthUser, validateBasicAuthPassword, validateIp, sanitize, validateL4Protocol, validateL4ListenPort, validateL4TlsMode, isPortBlocked, isLoopbackHost, parsePortRange } = require('../utils/validate');
 const bcrypt = require('bcryptjs');
-const { syncToCaddy, buildCaddyConfig, caddyApi, getAclPeers, setAclPeers } = require('./caddyConfig');
-const { restoreRouteRow, reinsertRouteRow } = require('./routesRollback');
+const { buildCaddyConfig, caddyApi, getAclPeers, setAclPeers } = require('./caddyConfig');
+// looked up when it is called, like in hosts.js and domainZones.js
+const syncToCaddy = () => require('./caddyConfig').syncToCaddy();
+const rowsUndo = require('./rowsUndo');
+const { inTurn } = require('./inTurn');
 const { validateIfProvided, validateBrandingFields, validateBotBlockerConfig, validateExternalBlockUrl, resolveHstsFields, hasHstsInput, hstsDefaultToFields, parseHstsDefault, resolveSecurityFields, resolveWafFields, hasWafInput, wafModeChanged, parseWafDefault, wafDefaultToFields, resolveBackendFingerprint, normalizeLabel, onDemandFlag, validateIpFilter, validateL4ConnRate, validateCustomHeaders } = require('./routesValidation');
 const { withCaddySync } = require('./routesSync');
 const routeHold = require('./routeHold');
@@ -537,6 +540,7 @@ async function create(data, opts = {}) {
   // made by Claude Code: its end stands in the row from the first moment (services/mcp/web.js)
   const claude = require('./mcp/web').markFor({ domain, targetIp, port: parseInt(data.target_port, 10) });
 
+  const undo = rowsUndo.begin(db);
   const result = db.prepare(`
     INSERT INTO routes (domain, target_ip, target_port, description, peer_id,
                         https_enabled, backend_https, basic_auth_enabled, basic_auth_user, basic_auth_password_hash,
@@ -660,10 +664,8 @@ async function create(data, opts = {}) {
   // several rows pass skipSync and run one sync (plus their own rollback)
   // at the end instead.
   if (!opts.skipSync) {
-    await withCaddySync(syncToCaddy, () => {
-      db.prepare('DELETE FROM route_peer_acl WHERE route_id = ?').run(routeId);
-      db.prepare('DELETE FROM routes WHERE id = ?').run(routeId);
-    }, 'route create');
+    undo.written({ routes: [routeId] });
+    await withCaddySync(syncToCaddy, () => undo.back(), 'route create');
     if (data.acl_enabled) require('./emptyLists').report();
   }
 
@@ -739,8 +741,6 @@ async function update(id, data, opts = {}) {
     if (data[f] != null) throw new Error('conflicting_target: ' + f + ' is both set and cleared');
   }
 
-  // Snapshot for rollback
-  const snapshot = { ...route };
 
   // below the zone of the device names: internal only (also when the name stays)
   if (internalOnlyDomain(data.domain !== undefined ? data.domain : route.domain)) data = { ...data, external_enabled: false };
@@ -1004,6 +1004,7 @@ async function update(id, data, opts = {}) {
 
   const tls = tlsBecomes ? await guardTls(nextDomain) : null;
 
+  const undo = rowsUndo.begin(db, { routes: [id] });
   db.prepare(`
     UPDATE routes SET
       domain = COALESCE(?, domain),
@@ -1189,7 +1190,7 @@ async function update(id, data, opts = {}) {
 
   // Explicitly cleared fields (opts.clear, CLEARABLE_ON_UPDATE): the
   // COALESCE above kept their stored value. Before the Caddy sync, so the
-  // config is built from the clean row; the snapshot rollback restores them.
+  // config is built from the clean row; rowsUndo.js restores them.
   for (const f of clear) db.prepare(CLEARABLE_ON_UPDATE[f]).run(id);
 
   // Persons and groups (docs/groups.md "Zugriff per Gruppe"): sent = set or
@@ -1247,14 +1248,10 @@ async function update(id, data, opts = {}) {
     }
   }
 
-  // Sync to Caddy — rollback DB update on failure. Use a full-column
-  // snapshot restore so security-critical fields (ip_filter_*, acl_*,
-  // bot_blocker_*, monitoring_*, branding_*, retry_*, ...) aren't
-  // silently reset to defaults when the rollback path fires.
-  await withCaddySync(syncToCaddy, () => {
-    restoreRouteRow(db, id, snapshot);
-    if (data.group_ids !== undefined) groupAccess.setRouteGroups(id, oldGroupIds);
-  }, 'route update');
+  // Sync to Caddy — on failure everything written above is taken back, lists of
+  // devices and groups included (rowsUndo.js).
+  undo.written();
+  await withCaddySync(syncToCaddy, () => undo.back(), 'route update');
   require('./emptyLists').report();
 
   activity.log('route_updated', `Route "${route.domain}" updated`, {
@@ -1304,33 +1301,21 @@ async function remove(id) {
   if (!route) throw new Error('Route not found');
   routeHold.assertFree(route.id);
 
-  // Snapshot the access rules before deleting so a sync-failure rollback can
-  // restore them. Without this, a rolled-back delete brings the route row back
-  // but drops its time-based access windows — a route that was only protected
-  // by a schedule would silently become reachable around the clock.
-  const accessRulesSnapshot = require('./accessRules').listRules('route', id);
-  // route_group_acl goes with the row (FK cascade); a rollback brings it back.
-  const groupSnapshot = require('./groupAccess').routeGroupIds(id);
   // Captured before the delete: the last entry takes its host with it.
   const refs = hostRefs(db, [route.bundle_id]);
 
   // Delete the row and its access rules atomically.
+  const undo = rowsUndo.begin(db, { routes: [id] });
   db.transaction(() => {
     db.prepare('DELETE FROM routes WHERE id = ?').run(id);
     require('./accessRules').deleteForTarget('route', id);
   })();
 
-  // Sync to Caddy — rollback DB delete on failure. Re-insert every
-  // column of the original row (not just the hard-coded core set),
-  // otherwise a rollback throws away ACLs / IP-filter / bot-blocker
-  // config that the admin set up and leaves a half-castrated route.
-  // The access rules are restored alongside the row.
+  undo.written();
+
+  // Sync to Caddy — on failure the row comes back with everything that hung on it.
   try {
-    await withCaddySync(syncToCaddy, () => {
-      reinsertRouteRow(db, route);
-      require('./accessRules').restoreRules(accessRulesSnapshot);
-      if (groupSnapshot.length) require('./groupAccess').setRouteGroups(id, groupSnapshot);
-    }, 'route delete');
+    await withCaddySync(syncToCaddy, () => undo.back(), 'route delete');
   } catch (err) {
     // The row is back. Pages reload on the routes event; `sync: 'failed'`
     // tells the one that deleted it (answered 202 before the sync ended,
@@ -1384,12 +1369,12 @@ async function setEnabled(id, on) {
   routeHold.assertFree(route.id);
   const newState = on ? 1 : 0;
   if ((route.enabled ? 1 : 0) === newState) return getById(id);
+  const undo = rowsUndo.begin(db, { routes: [id] });
   db.prepare("UPDATE routes SET enabled = ?, updated_at = datetime('now') WHERE id = ?").run(newState, id);
+  undo.written();
 
   // Sync to Caddy — rollback toggle on failure
-  await withCaddySync(syncToCaddy, () => {
-    db.prepare("UPDATE routes SET enabled = ?, updated_at = ? WHERE id = ?").run(route.enabled, route.updated_at, id);
-  }, 'route toggle');
+  await withCaddySync(syncToCaddy, () => undo.back(), 'route toggle');
 
   // Push the new config to the linked gateway-companion so it picks up
   // the toggle immediately instead of waiting for the next 300 s poll.
@@ -1442,21 +1427,11 @@ async function batch(action, ids) {
 
   routeHold.assertFree(existing.map((r) => r.id));
   const domains = existing.map(r => r.domain);
-  // Full-row snapshots so we can restore every column (not just enabled)
-  // if syncToCaddy throws. A partial rollback would leave security flags
-  // out of sync between DB and Caddy, same problem the single-row paths
-  // already solved.
   const snapshots = db.prepare(`SELECT * FROM routes WHERE id IN (${placeholders})`).all(...ids);
-  const aclSnapshots = db.prepare(`SELECT * FROM route_peer_acl WHERE route_id IN (${placeholders})`).all(...ids);
-  const groupAclSnapshots = db.prepare(`SELECT * FROM route_group_acl WHERE route_id IN (${placeholders})`).all(...ids);
-  // Access rules must also survive a delete-rollback (see remove()); a restored
-  // route would otherwise lose its scheduled access windows.
-  const accessRuleSnapshots = action === 'delete'
-    ? db.prepare(`SELECT * FROM access_rules WHERE target_type = 'route' AND target_id IN (${placeholders})`).all(...ids)
-    : [];
   // Realtime refs captured before a delete can remove the hosts.
   const refs = hostRefs(db, snapshots.map((r) => r.bundle_id));
 
+  const undo = rowsUndo.begin(db, { routes: ids });
   if (action === 'enable') {
     db.prepare(`UPDATE routes SET enabled = 1, updated_at = datetime('now') WHERE id IN (${placeholders})`).run(...ids);
   } else if (action === 'disable') {
@@ -1470,22 +1445,9 @@ async function batch(action, ids) {
     })();
   }
 
+  undo.written();
   try {
-    await withCaddySync(syncToCaddy, () => {
-      const tx = db.transaction(() => {
-        if (action === 'delete') {
-          for (const row of snapshots) reinsertRouteRow(db, row);
-          const insertAcl = db.prepare('INSERT OR IGNORE INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)');
-          for (const a of aclSnapshots) insertAcl.run(a.route_id, a.peer_id);
-          const insertGroupAcl = db.prepare('INSERT OR IGNORE INTO route_group_acl (route_id, group_id) VALUES (?, ?)');
-          for (const a of groupAclSnapshots) insertGroupAcl.run(a.route_id, a.group_id);
-          require('./accessRules').restoreRules(accessRuleSnapshots);
-        } else {
-          for (const row of snapshots) restoreRouteRow(db, row.id, row);
-        }
-      });
-      tx();
-    }, `batch ${action}`);
+    await withCaddySync(syncToCaddy, () => undo.back(), `batch ${action}`);
   } catch (err) {
     // A delete answered 202 before the sync ended (routes / hosts API):
     // `sync: 'failed'` with each restored route_id tells the page that
@@ -1651,10 +1613,10 @@ async function relocate(targetPeerId, items) {
       SET target_peer_id = ?, target_pool_id = NULL, original_peer_id = NULL,
           target_lan_host = ?, target_lan_port = ?, updated_at = datetime('now')
       WHERE id = ? AND target_kind = 'gateway'`);
+  const undo = rowsUndo.begin(db, { routes: before.map((r) => r.id) });
   db.transaction(() => { for (const it of items) upd.run(targetPeerId, it.host, it.port, it.id); })();
-  await withCaddySync(() => require('./caddyConfig').syncToCaddy(), () => {
-    db.transaction(() => { for (const row of before) restoreRouteRow(db, row.id, row); })();
-  }, 'routes relocate');
+  undo.written();
+  await withCaddySync(() => require('./caddyConfig').syncToCaddy(), () => undo.back(), 'routes relocate');
   const moved = before.map((r) => r.id);
   activity.log('route_updated', `${moved.length} route(s) moved to another gateway`, { source: 'admin', severity: 'info', details: { routeIds: moved, targetPeerId } });
   // the gateways of before and the new one: without it the new one hears of it only at its next poll
@@ -1675,25 +1637,23 @@ async function bulkUpdate(input) {
   if (todo.length === 0) {
     // Who may reach a route: stored like that already, but the web server may run something else (a reload that did not
     // happen). Asked for by hand it has to get there, or be said.
-    if ((set.external_enabled !== undefined || set.enabled !== undefined) && (await require('./caddyConfig').syncToCaddy()) === false) {
-      throw new Error('Caddy did not take the configuration');
-    }
+    // It is stored, so nothing is refused: the answer says when it is not there yet, and it is tried on (caddySync.js).
+    if (set.external_enabled !== undefined || set.enabled !== undefined) await require('./caddySync').syncUntilDone('routes bulk update');
     return { updated: ids, changed: 0 };
   }
 
   const setSql = BULK_COLUMNS.map((c) => `${c} = ?`).join(', ');
   const stmt = db.prepare(`UPDATE routes SET ${setSql}, updated_at = datetime('now') WHERE id = ?`);
+  const undo = rowsUndo.begin(db, { routes: todo.map((p) => p.row.id) });
   db.transaction(() => {
     for (const p of todo) stmt.run(...BULK_COLUMNS.map((c) => p.next[c]), p.row.id);
   })();
 
+  undo.written();
+
   // Looked up at call time (like domainZones) so a stub of
   // caddyConfig.syncToCaddy applies.
-  await withCaddySync(() => require('./caddyConfig').syncToCaddy(), () => {
-    db.transaction(() => {
-      for (const p of todo) restoreRouteRow(db, p.row.id, p.row);
-    })();
-  }, 'routes bulk update');
+  await withCaddySync(() => require('./caddyConfig').syncToCaddy(), () => undo.back(), 'routes bulk update');
 
   const changedIds = todo.map((p) => p.row.id);
   activity.log('routes_bulk_update', `Bulk update of ${changedIds.length} route(s): ${Object.keys(set).join(', ')}`, {
@@ -1781,7 +1741,7 @@ function userIdsColumn(v) {
 }
 
 module.exports = {
-  relocate,
+  relocate: inTurn((peerId, items) => items.map((it) => it.id), relocate),
   assertDomainAvailable,
   gatewayPeersOf,
   cleanupEmptyBundles,
@@ -1789,19 +1749,19 @@ module.exports = {
   getAll,
   getById,
   create,
-  update,
-  remove,
-  toggle,
-  setEnabled,
+  update: inTurn((id) => [id], update),
+  remove: inTurn((id) => [id], remove),
+  toggle: inTurn((id) => [id], toggle),
+  setEnabled: inTurn((id) => [id], setEnabled),
   getCount,
   syncToCaddy,
   buildCaddyConfig,
   caddyApi,
   getAclPeers,
   setAclPeers,
-  batch,
+  batch: inTurn((action, ids) => (Array.isArray(ids) ? ids : []), batch),
   planBulkUpdate,
-  bulkUpdate,
+  bulkUpdate: inTurn((input) => (input && Array.isArray(input.ids) ? input.ids : []), bulkUpdate),
   BULK_MAX_IDS,
   getForUser,
   resolveCompanionUrl,

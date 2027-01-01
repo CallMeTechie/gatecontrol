@@ -11,7 +11,7 @@
  *   POST /api/v1/client/actions/:plugin/:id
  *     body { source?: 'app' | 'notification', control?: string, value?: number | string,
  *            state?: 'on' | 'off' }
- *     200 { ok, message, state, widget, unchanged }
+ *     200 { ok, message, state, widget, unchanged, pending? }   pending: true — under way, not done yet (only then there)
  *     400 { ok: false, error: 'invalid_source' }  source not one of those
  *     400 { ok: false, error: 'invalid_state' }   state not 'on'/'off', with control, or on a button
  *     400 { ok: false, error: 'invalid_control' } control: not a control of the action's widget
@@ -93,13 +93,14 @@ router.post('/actions/:plugin/:id', clientActionLimiter, async (req, res) => {
     // the plugin); of a control run the control's id, never its value; the
     // requested state ('on'/'off' only) and whether the run was skipped
     try {
-      activity.log('plugin_quick_action', `Quick action "${actionId}" of plugin "${pluginId}" (${r.status === 200 && r.body.ok ? 'ok' : 'failed'})`, {
+      activity.log('plugin_quick_action', `Quick action "${actionId}" of plugin "${pluginId}" (${r.status === 200 && r.body.ok ? (r.body.pending ? 'pending' : 'ok') : 'failed'})`, {
         source: 'api', severity: 'info', ipAddress: req.ip,
         details: {
           plugin: pluginId, action: actionId, userId: v.user.id, ok: r.status === 200 && r.body.ok === true, via: source,
           ...(opts.control !== undefined ? { control: String(opts.control) } : {}),
           ...(quickActions.TOGGLE_STATES.has(opts.state) ? { state: opts.state } : {}),
           ...(r.status === 200 && r.body.unchanged === true ? { unchanged: true } : {}),
+          ...(r.status === 200 && r.body.pending === true ? { pending: true } : {}),
         },
       });
     } catch (err) { logger.debug({ err: err.message }, 'quick action: activity log failed'); }

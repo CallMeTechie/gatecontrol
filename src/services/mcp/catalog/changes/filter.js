@@ -40,7 +40,7 @@ const state = (g, piece, more = {}) => { const f = filterOf(g, piece); return { 
  */
 function nothing(f, p, now, ctx, piece, did) {
   if (knows(ctx)) throw new McpError('no_change');
-  return { target: target(now, piece), did: [did, { device: now.name }], lines: [line(p.gateway), ['stays', { word: 'like_that_already' }]], warnings: [], undo: { function: f, params: p } };
+  return { target: target(now, piece), did: [did, { device: now.name }], lines: [line(p.gateway), ['filter_stays', { word: 'like_that_already' }]], warnings: [], undo: { function: f, params: p } };
 }
 
 /** 'a.example.com, *.b.example' → in the spelling of the filter. Throws McpError params. */
@@ -95,7 +95,7 @@ function rules(p, was) {
       const lost = was.schedules.filter((x) => x.allowAlways.length && !kept.has(times.key(x)));
       can = !lost.length;
       after.schedules = next;
-      lines.push(...timesOf('times_was', was.schedules), ...timesOf('times_is', next), ...lost.flatMap((x) => x.allowAlways.slice(0, MAX).map((d) => ['time_exception_gone', d])));
+      lines.push(...timesOf('block_times_was', was.schedules), ...timesOf('block_times_is', next), ...lost.flatMap((x) => x.allowAlways.slice(0, MAX).map((d) => ['time_exception_gone', d])));
       back.times = times.write(was.schedules) || 'none';
     }
   }
@@ -238,7 +238,7 @@ module.exports = {
       const { after } = rules(p, EMPTY(p.profile));
       return {
         target: target(now, `new:${names.fold(p.profile)}`), did: ['profile_added', { name: p.profile }],
-        lines: [line(p.gateway), ['profile', p.profile], ['blocked_is', listsOf(after.lists)], ['safe_search', { word: after.safeSearch ? 'switched_on' : 'switched_off' }], ...timesOf('times_is', after.schedules)],
+        lines: [line(p.gateway), ['profile', p.profile], ['blocked_is', listsOf(after.lists)], ['safe_search', { word: after.safeSearch ? 'switched_on' : 'switched_off' }], ...timesOf('block_times_is', after.schedules)],
         warnings: ['profile_empty', ...general(p.gateway, now)], undo: { function: 'home.profile_delete', params: { gateway: p.gateway, profile: p.profile } },
       };
     },

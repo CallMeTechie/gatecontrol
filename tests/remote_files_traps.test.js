@@ -663,6 +663,22 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
     assert.deepEqual(fs.readdirSync(bin).filter((f) => f.startsWith('.gc-')), [`.gc-${'b'.repeat(24)}.part`]);
   });
 
+  it('a name whose id begins with digits and a low line is not taken for one in the bin of an account', async () => {
+    for (const n of ['\u04cf\u0434.txt', 'x']) {
+      make({ eigen: { [n]: 'x' } });
+      if (n !== 'x') assert.match(id(n), /^\d+_/);
+      await failedOf(w.remove(id(p('eigen')), [id(n)]));
+      const [i] = (await w.bin(id(p('eigen')))).items;
+      assert.ok(!i.id.includes('~') && !i.whose);
+      await failedOf(w.binDo(id(p('eigen')), 'restore', [i.id]));
+      assert.ok(fs.existsSync(p('eigen', n)), n);
+      await failedOf(w.remove(id(p('eigen')), [id(n)]));
+      await failedOf(w.binDo(id(p('eigen')), 'remove', [(await w.bin(id(p('eigen')))).items[0].id]));
+      assert.deepEqual((await w.bin(id(p('eigen')))).items, []);
+      fs.rmSync(p('eigen'), { recursive: true });
+    }
+  });
+
   it('who we are is said by the device, not by whose the home is', async () => {
     assert.equal(await owners.whoami(w.sftp), process.getuid());
     assert.equal(w.trash.root, process.getuid() === 0);

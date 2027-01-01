@@ -153,6 +153,22 @@ async function control(b) {
   }
   // five times no within an hour is a pause: the pictures want to go on
   if (b.claude && b.claude.calm) db().prepare("DELETE FROM mcp_requests WHERE state = 'rejected'").run();
+  if (b.claude && b.claude.entrance) {
+    require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, l4_routes: -1, api_tokens: true, route_auth: true, access_windows: true, peer_acl: true, share_links: true });
+    for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '25'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, v);
+    const id = db().prepare("SELECT id FROM routes WHERE domain = 'vorschau.example.com'").get().id;
+    // as it was afterwards: what comes later is taken back only when nobody changed it
+    if (b.claude.entrance === 'link') { const made = require('../../src/services/shareLinks').createShareLink(id, { expiresInHours: 72, label: 'Vorschau für den Kunden' }); return { claude: { link: made.id } }; }
+    if (b.claude.entrance === 'times') { const rules = require('../../src/services/accessRules'); rules.deleteForTarget('route', id); return { claude: { rule: rules.createRule({ target_type: 'route', target_id: id, mode: 'allow', schedule: 'Mo-Fr 08:00-18:00', label: 'Arbeitszeit' }).id } }; }
+    if (b.claude.entrance === 'no_times') { require('../../src/services/accessRules').deleteForTarget('route', id); return {}; }
+    // and exactly as it was again: update() writes more of the row than what it is given
+    if (b.claude.entrance === 'list') { db().prepare('UPDATE routes SET acl_enabled = 1 WHERE id = ?').run(id); db().prepare("INSERT INTO route_peer_acl (route_id, peer_id) SELECT ?, id FROM peers WHERE name LIKE 'telefon%'").run(id); return {}; }
+    if (b.claude.entrance === 'no_list') { db().prepare('UPDATE routes SET acl_enabled = 0 WHERE id = ?').run(id); db().prepare('DELETE FROM route_peer_acl WHERE route_id = ?').run(id); return {}; }
+    if (b.claude.entrance === 'wanted') { require('../../src/services/routeGuard').acknowledge(id); return {}; }
+    if (b.claude.entrance === 'off') db().prepare('DELETE FROM route_auth_share_links WHERE route_id = ?').run(id);
+    if (b.claude.entrance === 'off') db().prepare('DELETE FROM route_auth WHERE route_id = ?').run(id);
+    else db().prepare("INSERT OR IGNORE INTO route_auth (route_id, auth_type, email, session_max_age) VALUES (?, 'email_code', 'kim@example.com', 86400000)").run(id);
+  }
   if (b.claude && b.claude.more) db().prepare("UPDATE mcp_accesses SET alone = '{}', brake_at = ?").run(Date.now());
   if (b.claude && b.claude.home) { // the person lets it read who is at home; a device there with a profile, the gateway away
     const store = require('../../src/services/mcp/store');
