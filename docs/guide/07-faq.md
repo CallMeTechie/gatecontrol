@@ -371,6 +371,12 @@ GateControl has three kinds of backup. You find them all under “Settings” �
 
 **Not in it:**
 
+- the **settings of the home network**: DNS filter with profiles and times, devices with names and
+  people, address assignment, house failover, backup line, Wi-Fi guard, cameras and printers. If
+  you put the backup in on the same server, every gateway keeps what is set up today. On a new
+  server you set this up again. Before it goes in, the page names the gateways this is about. If
+  one of them hands out the addresses, switch the address assignment (DHCP) on in the home router
+  first;
 - the files of Drive and plugins on a **storage target** (NAS, cloud) – they
   stay there, the backup only knows their list;
 - short-lived data such as sessions, logs, login attempts and traffic
@@ -383,6 +389,16 @@ GateControl has three kinds of backup. You find them all under “Settings” �
   in the plugin and make the backup again. Until then, download the last
   complete backup (without ⚠) and keep it. Before the download you confirm with
   your passkey or 2FA code, without either with your password.
+
+**Before you restore:** afterwards everything is as the file says. Devices you deleted since
+then get back into the VPN. Delete them once more. Locked devices and accounts stay locked
+if GateControl recognises them in the backup. The preview names all others. It also names who
+becomes administrator again and what is reachable from the internet again. Devices keep the
+access they have today.
+
+On the same server time rules, profiles, passkeys and connected accounts (such as Google) stay
+as they are today. If you restore because a stranger had access, go through the passkeys and
+connected accounts of your users afterwards.
 
 **Check:** under “Local backup files” the newest backup has no ⚠; for the
 off-site target “Test restore” reports no warning.

@@ -265,6 +265,7 @@ function exportTables(db) {
     entry.group_name = p.group_id
       ? (db.prepare('SELECT name FROM peer_groups WHERE id = ?').get(p.group_id)?.name || null)
       : null;
+    entry.access_rules = require('./backupRules').rulesOf(db, 'peer', p.id);
     delete entry.id;
     delete entry.group_id;
     delete entry.announce_by;
@@ -289,6 +290,7 @@ function exportTables(db) {
     try {
       entry.group_refs = db.prepare('SELECT group_id FROM route_group_acl WHERE route_id = ? ORDER BY group_id').all(r.id).map(g => g.group_id);
     } catch { entry.group_refs = []; }
+    entry.access_rules = require('./backupRules').rulesOf(db, 'route', r.id);
     delete entry.id;
     delete entry.peer_id;
     delete entry.target_peer_id;
@@ -886,6 +888,7 @@ function validateBackup(backup) {
     if (r.l4_listen_port && !parsePortRange(String(r.l4_listen_port))) errors.push(`Route #${i + 1}: invalid listen port`);
   }
 
+  errors.push(...require('./backupRules').validate(backup.data));
   errors.push(...require('./plugins/backup').validate(backup.data.plugins));
   errors.push(...require('./builtinBackup').validate(backup.data.builtin_integrations));
   errors.push(...require('./bridges/backup').validate(backup.data.bridges));
@@ -907,6 +910,11 @@ function validateBackup(backup) {
 /**
  * Get summary of backup contents
  */
+function rulesLook(data) {
+  const { lost, without } = require('./backupRules').look(data, require('./backupKeep').known(data));
+  return { rules_lost: lost, rules_without: without };
+}
+
 function getBackupSummary(backup) {
   const d = backup.data || {};
   return {
@@ -939,6 +947,10 @@ function getBackupSummary(backup) {
     plugin_aware: backup.version >= 5 && Array.isArray(d.plugins),
     // the messenger bridges' state: { snapshot, at, bytes, rooms } or null
     bridges: require('./bridges/backup').summaryOf(d.bridges),
+    // what stays as it is today, and what does not come back (backupKeep.js)
+    ...require('./backupKeep').look(d),
+    // devices and entries whose time rules may find nobody in this file, and a file that has none (backupRules.js)
+    ...rulesLook(d),
   };
 }
 
@@ -1093,7 +1105,13 @@ async function restoreBackup(backup) {
   // the off-site targets stay; the peer / route of their "Verbindung" is found again by name / domain
   let offsiteVia = [];
   try { offsiteVia = require('./offsite').viaSnapshot(db); } catch (err) { logger.warn({ err: err.message }, 'backup restore: off-site connections not noted'); }
+  const looked = require('./backupKeep').look(backup.data);
+  const rulesLooked = rulesLook(backup.data);
+  // nobody could sign in to put it right
+  if (looked.no_admin) throw Object.assign(new Error('Backup restore refused: no active administrator would be left'), { code: 'no_admin' });
   const restore = db.transaction(() => {
+    // the times in which devices and entries may be reached go along to their new numbers (backupRules.js)
+    const timeRules = require('./backupRules').keep(db);
     // Plans of the assistant: no open one survives, the emergency stop does (docs/feature-ki-assistent-plaene.md)
     const settlePlans = require('./assistant/plans').beforeRestore();
     // addresses in the VPN of today: not for a new device until the web server has the restored lists
@@ -1105,6 +1123,8 @@ async function restoreBackup(backup) {
     require('./netTrial').dropAll();
     // results of quick actions still to come: for accounts and plugins of before (docs/plugins.md "Results that come later")
     require('./plugins/actionResults').dropAll();
+    // what is surely the same today keeps its row, and with it what hangs on it (backupKeep.js)
+    const kept = require('./backupKeep').keep(db, backup.data);
     // Clear existing data in dependency order
     db.prepare('DELETE FROM route_peer_acl').run();
     db.prepare('DELETE FROM route_auth_otp').run();
@@ -1113,12 +1133,13 @@ async function restoreBackup(backup) {
     try { db.prepare('DELETE FROM rdp_sessions').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing rdp_sessions failed (table may be absent)'); }
     try { db.prepare('DELETE FROM rdp_routes').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing rdp_routes failed (table may be absent)'); }
     try { db.prepare('DELETE FROM service_bundles').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing service_bundles failed (table may be absent)'); }
-    try { db.prepare('DELETE FROM api_tokens').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing api_tokens failed (table may be absent)'); }
+    // … but those of devices that stay: they have what they have today
+    kept.clearTokens();
     try { db.prepare('DELETE FROM gateway_meta').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing gateway_meta failed (table may be absent)'); }
     try { db.prepare('DELETE FROM gateway_locations').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing gateway_locations failed (table may be absent)'); }
-    db.prepare('DELETE FROM routes').run();
-    db.prepare('DELETE FROM peers').run();
-    db.prepare('DELETE FROM peer_groups').run();
+    kept.clear('routes');
+    kept.clear('peers');
+    kept.clear('peer_groups');
     db.prepare('DELETE FROM settings').run();
     db.prepare('DELETE FROM webhooks').run();
     try { db.prepare('DELETE FROM tags').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing tags failed (table may be absent)'); }
@@ -1128,7 +1149,7 @@ async function restoreBackup(backup) {
     if (Array.isArray(users) && users.length > 0) {
       // the assistant's history is in no backup, and the number of an account may mean somebody else now
       require('./assistant/store').wipe();
-      try { db.prepare('DELETE FROM users').run(); } catch (err) { logger.warn({ err: err.message }, 'backup restore: clearing users failed'); }
+      kept.clear('users');
     }
 
     // Restore peer_groups
@@ -1139,7 +1160,7 @@ async function restoreBackup(backup) {
       );
       for (const g of peerGroups) {
         const result = insertGroup.run(g.name, g.color || '#6b7280', g.description || null, g.created_at || null);
-        groupIdMap.set(g.name, result.lastInsertRowid);
+        groupIdMap.set(g.name, kept.settle('peer_groups', g, result.lastInsertRowid));
       }
     }
 
@@ -1155,7 +1176,9 @@ async function restoreBackup(backup) {
       row.new_keys = row.new_keys ? 1 : 0;
       row.announce_by = null; // a restored device is no new one (newDeviceNotice.js)
       const result = dynamicInsert(db, 'peers', ['group_name', 'private_key', 'preshared_key'], row);
-      peerIdMap.set(p.name, result.lastInsertRowid);
+      const id = kept.settle('peers', p, result.lastInsertRowid);
+      peerIdMap.set(p.name, id);
+      timeRules.row('peer', id, p.access_rules);
     }
 
     // Restore users — with their original id when the backup has it
@@ -1164,7 +1187,9 @@ async function restoreBackup(backup) {
     const userIdMap = new Map();
     let userRefs = false;
     if (Array.isArray(users) && users.length > 0) {
-      for (const u of olderRows(db, 'users', users.map((x) => (x && typeof x === 'object' ? { ...x, role: x.role || 'user' } : x)))) { // never an administrator by default
+      for (const given of users) {
+        const [u] = olderRows(db, 'users', [given && typeof given === 'object' ? { ...given, role: given.role || 'user' } : given]); // never an administrator by default
+        if (!u) continue;
         if (!u.username || !u.password_hash) continue;
         const ref = Number.isSafeInteger(u.user_ref) && u.user_ref > 0 ? u.user_ref : null;
         let result;
@@ -1177,7 +1202,8 @@ async function restoreBackup(backup) {
           } catch { result = null; }
         }
         if (!result) result = dynamicInsert(db, 'users', [], u);
-        if (ref) userIdMap.set(ref, Number(result.lastInsertRowid));
+        const id = kept.settle('users', given, result.lastInsertRowid);
+        if (ref) userIdMap.set(ref, id);
       }
     }
     const userIdByName = new Map(
@@ -1318,7 +1344,8 @@ async function restoreBackup(backup) {
         : (r.acl_people === 0 || r.acl_people === false || r.acl_people === '0' ? 0 : 1);
       row.user_ids = remapIdList(row.user_ids, remapUsers);
       const excluded = ['peer_name', 'target_peer_name', 'acl_peer_names', 'group_refs'];
-      const result = dynamicInsert(db, 'routes', excluded, row);
+      const result = { lastInsertRowid: kept.settle('routes', r, dynamicInsert(db, 'routes', excluded, row).lastInsertRowid) };
+      timeRules.row('route', result.lastInsertRowid, r.access_rules);
       if (Array.isArray(r.group_refs) && r.group_refs.length) {
         const insGroupAcl = db.prepare('INSERT OR IGNORE INTO route_group_acl (route_id, group_id) VALUES (?, ?)');
         const groupExists = db.prepare('SELECT 1 FROM groups WHERE id = ?');
@@ -1379,6 +1406,7 @@ async function restoreBackup(backup) {
 
     // Restore api_tokens (re-map peer_id, user_id)
     for (const t of apiTokens) {
+      if (kept.hasToken(t)) continue;
       try {
         const row = { ...t };
         row.peer_id = t.peer_name ? (peerIdMap.get(t.peer_name) || null) : null;
@@ -1475,6 +1503,9 @@ async function restoreBackup(backup) {
       }
     }
 
+    kept.done({ userIdByName });
+    timeRules.done();
+
     // Tables of the former built-in integrations (kept until imported into
     // their plugins): replaced only when the backup carries them.
     builtinRows = require('./builtinBackup').restoreAll(db, builtinIntegrations, { userIdByName });
@@ -1537,6 +1568,8 @@ async function restoreBackup(backup) {
   require('./unusedRedirects').report();
   require('./emptyLists').report();
   require('./deviceAccess').reportEnded();
+  // other numbers now
+  require('./accessReconciler').renumbered();
 
   // The restored settings may name another zone for the device names.
   try {
@@ -1603,6 +1636,8 @@ async function restoreBackup(backup) {
     plugins_skipped: pluginResult.skipped,
     plugins_removed: pluginResult.removed,
     bridges: bridgesResult,
+    ...looked,
+    ...rulesLooked,
   };
 }
 

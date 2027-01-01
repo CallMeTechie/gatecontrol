@@ -13,7 +13,8 @@ const { fill, WITHOUT } = require('./helpers/full-backup');
 
 let db; let backup; let whole;
 // a row that says nothing without it: a place used zero times, an access that may do nothing
-const EMPTY = ['user_place_usage.count', 'api_tokens.scopes'];
+// … and nobody is an administrator without it: refused
+const EMPTY = ['user_place_usage.count', 'api_tokens.scopes', 'users.role'];
 const copy = (x) => JSON.parse(JSON.stringify(x));
 const columns = (t) => db.prepare(`PRAGMA table_info(${t})`).all();
 const sizes = (b) => Object.fromEntries(Object.entries(b.data).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.length]));
@@ -33,6 +34,7 @@ describe('an older backup', () => {
   it('the file this server wrote before the access of a device had an end', async () => {
     const old = require('./fixtures/backup-before-device-access.json');
     assert.ok(old.data.peers.length && !old.data.peers.some((p) => 'new_keys' in p || 'off_reason' in p));
+    db.prepare('DELETE FROM peers').run(); // from another server: what is there today has a say otherwise
     await backup.restoreBackup(copy(old));
     const got = db.prepare('SELECT name, enabled, off_reason, new_keys FROM peers ORDER BY name').all();
     assert.deepEqual(got, [{ name: 'altes-handy', enabled: 0, off_reason: null, new_keys: 0 }, { name: 'handy', enabled: 1, off_reason: null, new_keys: 0 }, { name: 'pi', enabled: 1, off_reason: null, new_keys: 0 }]);
@@ -50,8 +52,9 @@ describe('an older backup', () => {
   it('an account without a role is no administrator', async () => {
     const b = copy(whole);
     for (const u of b.data.users) delete u.role;
+    b.data.users.push({ username: 'chefin', password_hash: 'x', role: 'admin' });
     await backup.restoreBackup(b);
-    assert.deepEqual(db.prepare('SELECT DISTINCT role FROM users').all(), [{ role: 'user' }]);
+    assert.deepEqual(db.prepare("SELECT DISTINCT role FROM users WHERE username <> 'chefin'").all(), [{ role: 'user' }]);
   });
 
   it('every column with a default may be missing: nothing is lost, and the default counts', async (t) => {
@@ -64,6 +67,7 @@ describe('an older backup', () => {
         n += 1;
         const b = copy(whole);
         for (const r of b.data[k]) delete r[c.name];
+        db.prepare('DELETE FROM peers').run(); // another server
         try {
           await backup.restoreBackup(b);
           const [had, has] = [sizes(whole), sizes(await backup.createBackup())];
