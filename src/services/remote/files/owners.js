@@ -3,6 +3,8 @@
 // Whose files these are, by name („Als Administrator“, docs/feature-ssh-files.md). The names come from /etc/passwd of
 // the device and are only to look at: what is given away goes by number.
 
+const { SftpError } = require('./sftp');
+
 const LIMIT = 256 * 1024;
 
 /** The text of a small file; there is none: ''. It is there and cannot be read: `odd`. */
@@ -69,11 +71,13 @@ async function whoami(sftp) {
 
 /**
  * The accounts and groups of the device as its own files name them → { users: [{ name, uid, gid, home, shell }], groups:
- * [{ name, gid, members }], shells: [path] | null } | null: one of the first two cannot be read. Whoever comes from
+ * [{ name, gid, members }], shells: [path] | null } | null: there is none, or more than is read. It is there and cannot be
+ * read: "account_unclear". Whoever comes from
  * somewhere else (LDAP) is not in it.
  */
 async function known(sftp) {
   const [passwd, group, shells] = await Promise.all(['/etc/passwd', '/etc/group', '/etc/shells'].map((f) => textOf(sftp, f, null)));
+  if (passwd === null || group === null) throw new SftpError('account_unclear');
   if (!passwd || !group || Math.max(passwd.length, group.length) >= LIMIT) return null;
   const rows = (t, n) => t.split('\n').map((l) => l.split(':')).filter((x) => x.length === n && /^[^\s:+-][^\s:]{0,63}$/.test(x[0]) && /^\d{1,10}$/.test(x[2]));
   return {

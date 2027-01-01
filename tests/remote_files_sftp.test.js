@@ -355,6 +355,13 @@ describe('a server that lies', () => {
     try { await assert.rejects(within(c.lstat('/x'), 3000), code('timeout')); } finally { clearInterval(timer); }
   });
 
+  it('S6: a limit of its own for one request (the channel of an account), whatever else is answered meanwhile', async () => {
+    const c = await Sftp.open(liar((id, type) => (type === 7 ? null : pkt(Buffer.from([105]), u32(id), u32(0)))), { timeoutMs: 20000 });
+    c.onceMs = 150;
+    const timer = setInterval(() => { c.stat('/x').catch(() => {}); }, 20);
+    try { await assert.rejects(within(c.lstat('/x'), 3000), code('timeout')); } finally { clearInterval(timer); }
+  });
+
   it('S7: a size nobody can count is unknown, the folder opens all the same', async () => {
     let n = 0;
     const huge = Buffer.concat([u32(1), Buffer.from('7fffffffffffffff', 'hex')]);

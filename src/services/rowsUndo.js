@@ -10,25 +10,37 @@
 const logger = require('../utils/logger');
 
 const ROOTS = { routes: 'routes', hosts: 'service_bundles', domains: 'domains' };
+const PARENTS = ['domains', 'service_bundles', 'routes']; // in this order
+const grants = () => require('./deviceGrants');
 /** Without a foreign key: table → the rows of these web addresses. */
 const LOOSE = Object.freeze({ access_rules: { column: 'target_id', where: "target_type = 'route'" } });
 
 const q = (name) => `"${String(name).replace(/"/g, '""')}"`;
 const same = (a, b) => (Buffer.isBuffer(a) && Buffer.isBuffer(b) ? a.equals(b) : a === b);
 
+// every table is asked for its foreign keys: once per schema, not at every change
+const known = new WeakMap(); // database → { version, links }
 /** → [{ table, parent, from, to }], parents before their children. A table can hang on several. */
 function linksOf(db) {
+  const version = db.pragma('schema_version', { simple: true });
+  const has = known.get(db);
+  if (has && has.version === version) return has.links;
+  const links = readLinks(db);
+  known.set(db, { version, links });
+  return links;
+}
+function readLinks(db) {
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((t) => t.name);
   const all = tables.flatMap((table) => db.pragma(`foreign_key_list(${q(table)})`).map((f) => ({ table, parent: f.table, from: f.from, to: f.to || 'id' })));
   const out = [];
-  const known = new Set(['routes', 'service_bundles']);
+  const reached = new Set(['routes', 'service_bundles']);
   for (let more = true; more;) {
     more = false;
     for (const l of all) {
       // the addresses of a host are named by the change itself: not everything of a host is part of every change
-      if (!known.has(l.parent) || out.includes(l) || l.parent === l.table || Object.values(ROOTS).includes(l.table)) continue;
+      if (!reached.has(l.parent) || out.includes(l) || l.parent === l.table || Object.values(ROOTS).includes(l.table)) continue;
       out.push(l);
-      if (!known.has(l.table)) known.add(l.table);
+      reached.add(l.table);
       more = true;
     }
   }
@@ -44,12 +56,15 @@ function keyOf(db, table) {
 /**
  * Right before the first write: → { written, back }.
  *   what     { routes, hosts, domains }: the numbers of the rows that are changed or deleted
+ *            rows: { table: [column, values] }: others, which nothing hangs on
  *   written(made)  right after the last write, before anything is waited for; made: the same for rows that are new
  *   back()   takes it back, all of it or nothing
  */
 function begin(db, what = {}) {
   const links = linksOf(db);
-  const order = [...new Set([...Object.values(ROOTS), ...links.map((l) => l.table), ...Object.keys(LOOSE)])];
+  const others = Object.entries(what.rows || {});
+  const since = grants().mark();
+  const order = [...new Set([...PARENTS, ...links.map((l) => l.table), ...Object.keys(LOOSE), ...others.map(([t]) => t)])];
   const keys = new Map(order.map((t) => [t, keyOf(db, t)]));
   const select = (t) => (keys.get(t)[0] === 'rowid' ? `SELECT rowid AS rowid, * FROM ${q(t)}` : `SELECT * FROM ${q(t)}`);
   const nameOf = (t, row) => JSON.stringify(keys.get(t).map((k) => row[k]));
@@ -65,6 +80,7 @@ function begin(db, what = {}) {
     const add = (t, rows) => { for (const r of rows) found.get(t).set(nameOf(t, r), r); };
     for (const [k, t] of Object.entries(ROOTS)) add(t, by(t, 'id', roots[k] || []));
     for (const l of links) add(l.table, by(l.table, l.from, [...found.get(l.parent).values()].map((r) => r[l.to])));
+    for (const [t, [column, values]] of others) add(t, by(t, column, values));
     for (const [t, x] of Object.entries(LOOSE)) add(t, by(t, x.column, roots.routes || [], x.where));
     // what was there before may hang on nothing now
     if (old) for (const [t, rows] of old) for (const [name, r] of rows) if (!found.get(t).has(name)) { const now = byKey(t, r); if (now) found.get(t).set(name, now); }
@@ -74,6 +90,20 @@ function begin(db, what = {}) {
   const roots = Object.fromEntries(Object.keys(ROOTS).map((k) => [k, (what[k] || []).map(Number)]));
   const before = look(roots);
   let after = null;
+  // the hosts of the addresses, in case one goes meanwhile: its last other address may be deleted at the same time
+  const homes = by('service_bundles', 'id', [...before.get('routes').values()].map((r) => r.bundle_id));
+
+  function insert(t, row) {
+    const cols = Object.keys(row);
+    db.prepare(`INSERT INTO ${q(t)} (${cols.map(q).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => row[c]));
+  }
+  /** Its host comes back before the address, without its domain when that is gone. */
+  function home(route) {
+    const host = homes.find((h) => h.id === route.bundle_id);
+    if (!host || byKey('service_bundles', host)) return;
+    const zone = host.domain_id !== null && db.prepare('SELECT 1 FROM domains WHERE id = ?').get(host.domain_id);
+    insert('service_bundles', zone ? host : { ...host, domain_id: null });
+  }
 
   function put(t, row, changed) {
     const cols = Object.keys(changed);
@@ -100,8 +130,8 @@ function begin(db, what = {}) {
             const now = byKey(t, was);
             if (!did) {
               if (now) continue; // somebody made it anew
-              const cols = Object.keys(was);
-              try { db.prepare(`INSERT INTO ${q(t)} (${cols.map(q).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => was[c])); } catch (e) {
+              if (t === 'routes') home(was);
+              try { insert(t, was); } catch (e) {
                 // what it hangs on is gone meanwhile (a deleted device); the address itself has to come back
                 if (Object.values(ROOTS).includes(t)) throw e;
                 logger.warn({ err: e.message, table: t }, 'a row of a refused change cannot be put back');
@@ -118,6 +148,8 @@ function begin(db, what = {}) {
             if (left.length) put(t, was, Object.fromEntries(left.map((c) => [c, was[c]])));
           }
         }
+        // a device that went to somebody else meanwhile does not get back what it lost with that
+        grants().again(since, [...before.get('routes').values()].map((r) => r.id));
       })();
     },
   };

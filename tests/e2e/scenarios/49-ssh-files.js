@@ -320,7 +320,10 @@ module.exports = (ctx) => {
         const locked = await dlg(p).getByRole('button', { name: 'Löschen' }).isDisabled();
         await ctx.shot(p, '49-files-system', false);
         await dlg(p).locator('input').fill('css');
+        // the question is closed before it is asked again with the name: what counts is that
+        const named = p.waitForResponse((x) => x.url().endsWith('/do') && x.request().postDataJSON().op === 'remove' && !!x.request().postDataJSON().confirm);
         await dlg(p).getByRole('button', { name: 'Löschen' }).click();
+        await named;
         await dlg(p).waitFor({ state: 'detached' });
         step('files: a system folder needs its name typed', locked && asked.length === 2 && asked[0].confirm === null && asked[1].confirm === 'css' && fs.existsSync(at('css')), JSON.stringify(asked));
         asked.length = 0;
