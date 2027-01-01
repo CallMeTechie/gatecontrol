@@ -547,8 +547,10 @@ function reconcileHomes() {
     db().transaction(() => {
       const rows = db().prepare(`SELECT * FROM netwatch_devices WHERE peer_id IN (${marks(ids)}) AND mac IN (
           SELECT mac FROM netwatch_devices WHERE peer_id IN (${marks(ids)}) GROUP BY mac HAVING COUNT(*) > 1) ORDER BY mac, id`).all(...ids, ...ids);
+      // another person or „Gast“ on one of them: somebody says first which holds (homeChoice.js)
+      const resting = require('./homeChoice').resting(ids);
       const byMac = new Map();
-      for (const r of rows) { if (!byMac.has(r.mac)) byMac.set(r.mac, []); byMac.get(r.mac).push(r); }
+      for (const r of rows) { if (resting.has(r.mac)) continue; if (!byMac.has(r.mac)) byMac.set(r.mac, []); byMac.get(r.mac).push(r); }
       for (const group of byMac.values()) {
         const m = mergedState(group);
         const notified = group.map((r) => r.notified_at).filter((x) => x != null);

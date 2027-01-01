@@ -265,10 +265,14 @@ describe('profiles', () => {
     const was = { ...dns.get(other), profiles: [dns.get(other).profiles[0]] };
     w.db.prepare('UPDATE gateway_dns SET settings = ? WHERE peer_id = ?').run(JSON.stringify(was), other);
     const before = [dns.get(first), dns.get(other)];
+    // alike before: only a moment. Never alike: a person says which one holds
+    const settings = require('../src/services/settings');
+    settings.set('home_choice', JSON.stringify({ agreed: [[first, other]] }));
     assert.equal((await yes(waiting)).state, 'changed');
     assert.equal((await undo(done)).error, 'home_differs');
     for (const [f, p] of [['home.dns_switch', { on: false }], ['home.dns_settings', { provider: 'cloudflare' }], ['home.dns_exceptions', { add: 'b.example.com' }], ['home.dns_standard', { block: 'none' }],
-      ['home.profile_add', { profile: 'Neu' }], ['home.profile_change', { profile: 'Kinder', block: 'none' }], ['home.profile_delete', { profile: 'Kinder' }]]) assert.equal((await change(f, p)).error, 'home_differs', f);
+      ['home.profile_add', { profile: 'Neu' }], ['home.profile_change', { profile: 'Kinder', block: 'none' }], ['home.profile_delete', { profile: 'Kinder' }]]) for (const agreed of [[[first, other]], []]) { settings.set('home_choice', JSON.stringify({ agreed })); assert.equal((await change(f, p)).error, agreed.length ? 'home_differs' : 'home_choice', f); }
+    assert.equal((await undo(done)).error, 'home_choice');
     assert.deepEqual([dns.get(first), dns.get(other)], before);
   });
 

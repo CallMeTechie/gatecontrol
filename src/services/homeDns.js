@@ -253,10 +253,18 @@ function audit(type, g, message, details, { ip, user } = {}) {
  * (those that do not carry it yet) and tell each to pull. → whether the
  * gateway's own settings changed.
  */
-function changed(peerId, before, after) {
+function changed(peerId, before, after, actor = {}) {
   const id = Number(peerId);
   const text = JSON.stringify(after);
   const own = JSON.stringify(before) !== text;
+  // which filter holds at home is still open: saving here says it, when the person was told what the others lose
+  const choice = require('./homeChoice');
+  const q = choice.open(id);
+  if (q && q.filter) {
+    if (!own) return false;
+    if (actor.home !== q.digest) throw Object.assign(new DnsError('home_choice', 'the gateways of this home are set up differently: say first which one holds'), { choice: choice.viewAfter(id, after) });
+    choice.settle(q, id, actor);
+  }
   const at = Date.now();
   for (const other of homeIds(id)) {
     if (other === id ? !own : JSON.stringify(get(other)) === text) continue;
@@ -266,15 +274,27 @@ function changed(peerId, before, after) {
   return own;
 }
 
+/** These settings on every gateway of a home (homeChoice.js). */
+function writeHome(ids, settings) {
+  const s = normalize(settings);
+  const at = Date.now();
+  for (const id of ids) {
+    if (row(id) && JSON.stringify(get(id)) === JSON.stringify(s)) continue;
+    save(id, s, at);
+    require('./gatewayFeatures').notifyGateway(id);
+  }
+}
+
 /**
  * Settings of the gateways of one home network that differ: the settings
  * changed last (gateway_dns.updated_at) go to the others (keeping that time),
  * which are told to pull. Gateways never set up (no updated_at) never win.
+ * Came together for the first time and both set up: a person says which holds (homeChoice.js); until then only those alike before.
  * Idempotent. → number of gateways changed
  */
 function reconcileHomes() {
   let homes;
-  try { homes = require('./homeNetwork').gatewayHomes().filter((ids) => ids.length > 1); } catch (e) {
+  try { homes = require('./homeNetwork').gatewayHomes().filter((ids) => ids.length > 1).flatMap((ids) => require('./homeChoice').together(ids)).filter((ids) => ids.length > 1); } catch (e) {
     logger.warn({ err: e.message }, 'home networks of the gateways unknown — DNS settings not compared');
     return 0;
   }
@@ -339,7 +359,7 @@ function setGeneral(peerId, patch, actor = {}) {
   }
   if (!any) throw new DnsError('invalid', 'nothing to change');
   const after = normalize(out);
-  if (changed(g.id, before, after)) {
+  if (changed(g.id, before, after, actor)) {
     const keys = ['enabled', 'logQueries', 'upstream', 'allowAll', 'vpnNames'].filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
     audit('gateway_dns_changed', g, `DNS filter settings changed on "${g.name}" (${keys.join(', ')})`, { changed: keys, enabled: after.enabled }, actor);
   }
@@ -402,7 +422,7 @@ function createProfile(peerId, body, actor = {}) {
   const p = validateProfile(body, s, g.id, null);
   p.id = 'p' + crypto.randomBytes(4).toString('hex');
   const after = normalize({ ...s, profiles: [...s.profiles, p] });
-  changed(g.id, s, after);
+  changed(g.id, s, after, actor);
   audit('gateway_dns_profile_created', g, `DNS profile "${p.name}" created on "${g.name}"`, { profile: p.id }, actor);
   return after.profiles.find((x) => x.id === p.id);
 }
@@ -415,7 +435,7 @@ function updateProfile(peerId, pid, body, actor = {}) {
   if (!cur) throw new DnsError('not_found', 'profile not found');
   const p = validateProfile(body, s, g.id, cur);
   const after = normalize({ ...s, profiles: s.profiles.map((x) => (x.id === pid ? p : x)) });
-  if (changed(g.id, s, after)) {
+  if (changed(g.id, s, after, actor)) {
     const keys = Object.keys(body || {}).filter((k) => JSON.stringify(cur[k]) !== JSON.stringify(p[k]));
     audit('gateway_dns_profile_changed', g, `DNS profile "${p.name}" changed on "${g.name}" (${keys.join(', ')})`, { profile: pid, changed: keys }, actor);
   }
@@ -430,7 +450,7 @@ function deleteProfile(peerId, pid, actor = {}) {
   if (!cur) throw new DnsError('not_found', 'profile not found');
   if (pid === DEFAULT_ID) throw new DnsError('default_profile', 'the default profile cannot be deleted');
   const after = normalize({ ...s, profiles: s.profiles.filter((x) => x.id !== pid) });
-  changed(g.id, s, after);
+  changed(g.id, s, after, actor);
   audit('gateway_dns_profile_deleted', g, `DNS profile "${cur.name}" deleted on "${g.name}"`, { profile: pid }, actor);
   return { removed: true };
 }
@@ -469,9 +489,11 @@ function assignment(peerId, s, devs) {
   for (const p of s.profiles.slice(1)) {
     for (const id of p.devices) { const mac = macOf.get(id); if (mac && !out.has(mac)) out.set(mac, p.id); }
   }
+  // whose device it is: as this gateway knows it, when it does (they differ while homeChoice.js has a question open)
+  const own = new Set(devs.filter((d) => d.peer_id === Number(peerId)).map((d) => d.mac));
   for (const p of s.profiles.slice(1)) {
     const users = new Set(p.users);
-    for (const d of devs) if (d.owner_user_id != null && users.has(d.owner_user_id) && !out.has(d.mac)) out.set(d.mac, p.id);
+    for (const d of devs) if (d.owner_user_id != null && users.has(d.owner_user_id) && !out.has(d.mac) && !(own.has(d.mac) && d.peer_id !== Number(peerId))) out.set(d.mac, p.id);
   }
   return out;
 }
@@ -798,6 +820,8 @@ function view(peerId, now = Date.now()) {
       home: others.map((id) => ({ id, name: gatewayName(id) || '#' + id })),
     },
     settings: s,
+    choice: require('./homeChoice').view(g.id),
+    replaced: require('./homeChoice').replacedView(g.id),
     catalog: {
       lists: catalog.LISTS.map((l) => ({ id: l.id, url: l.url, format: l.format, entries: l.entries, source: l.source, home: l.home, license: l.license, defaultOn: l.defaultOn })),
       categories: catalog.CATEGORIES,
@@ -931,5 +955,5 @@ module.exports = {
   normSchedule, patterns, patternsSoft, cleanText: text,
   normPattern, normalize, get, setGeneral, createProfile, updateProfile, deleteProfile,
   configPayload, profileOfUser, nextSchedule, allDay, ALL_DAY, dayKey, zoned, ingest, retention, telemetryDns, view, test, checkDown, outageOf,
-  assignment, devicesOf, gatewayName, validDohUrl, reconcileHomes, putBack,
+  assignment, devicesOf, gatewayName, validDohUrl, needGateway, reconcileHomes, writeHome, putBack,
 };

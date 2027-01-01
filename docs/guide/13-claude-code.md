@@ -93,7 +93,8 @@ the hour. Read that carefully when children are concerned. If you change from Qu
 the provider itself no longer blocks known malicious sites.
 
 With several gateways at home the filter goes for all of them. While they are set up differently,
-Claude changes nothing and tries again later.
+Claude changes nothing. Choose yourself first which filter holds, in the tab “DNS filter” of one
+of the gateways. Claude cannot do that for you.
 
 #### TVs
 
@@ -269,7 +270,8 @@ There are two exceptions:
 
 #### Claude says it cannot change anything right now
 
-- **Gateways are being made alike:** Your gateways at home have different DNS filters. Wait a few
+- **Gateways are being made alike:** Your gateways at home have different DNS filters. If the tab
+  “DNS filter” asks which one holds, choose there. Otherwise wait a few
   minutes.
 - **Another trial is running:** End it first with “Works” or “Put back now”.
 - **The gateway is on the backup line:** Wait until the main line works again.

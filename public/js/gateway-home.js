@@ -134,7 +134,7 @@
   }
   function enableBtn(label, fk, run) {
     const b = h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': fk }, [U.icon('power', 16), label]);
-    b.addEventListener('click', () => { b.disabled = true; run().catch((e) => { b.disabled = false; D.alert({ message: errText(e), danger: true }); }); });
+    b.addEventListener('click', () => { b.disabled = true; run().catch((e) => { b.disabled = false; if (e && e.left) return; D.alert({ message: errText(e), danger: true }); }); });
     return b;
   }
   function field(id, label, control, hint) {
@@ -160,8 +160,22 @@
   }
 
   // ─── Settings ─────────────────────────────────────────────────────────
+  /**
+   * Every change of the filter. While the gateways of the home are set up differently the server asks first (409 home_choice,
+   * services/homeChoice.js): the person reads what the others lose, and saving is the answer. Left: rejected with `left`.
+   */
+  function writeDns(id, method, rest, body) {
+    return U.api(method, url(id, '/dns' + (rest || '')), body).catch((e) => {
+      const c = e && e.code === 'home_choice' && e.body && e.body.choice;
+      if (!c) throw e;
+      return saveForAll(id, c).then((yes) => {
+        if (!yes) throw Object.assign(new Error('left'), { left: true });
+        return U.api(method, url(id, '/dns' + (rest || '') + '?home=' + encodeURIComponent(c.digest)), body);
+      });
+    });
+  }
   function putDns(id, patch, okMsg) {
-    return U.api('PUT', url(id, '/dns'), patch).then((j) => {
+    return writeDns(id, 'PUT', '', patch).then((j) => {
       if (okMsg) U.toast(okMsg);
       return reload('dns', id).then(() => j);
     });
@@ -179,6 +193,7 @@
     return run(next).catch((e) => {
       btn.disabled = false;
       btn.setAttribute('aria-checked', next ? 'false' : 'true');
+      if (e && e.left) return;
       D.alert({ message: errText(e), danger: true });
     });
   }
@@ -189,6 +204,7 @@
     const s = d.settings;
     const out = [];
     if (sup.dns === false) out.push(tooOld(sup));
+    out.push(...choiceNotes(g, d));
     if (!s.enabled) {
       out.push(U.bigNote('grey', 'shield', t('gwh.dns.off_title'), t('gwh.dns.off_text'),
         [enableBtn(t('gwh.dns.enable'), 'gwh-dns-on', () => putDns(g.peer_id, { enabled: true }, t('gwh.dns.on_done')))]));
@@ -205,10 +221,131 @@
     return out;
   }
 
+  // ─── Which settings hold at home (services/homeChoice.js) ─────────────
+  const MORE = 6;
+  function capped(list) { return list.length > MORE ? list.slice(0, MORE - 1).concat(t('gwh.choice.more', { n: list.length - MORE + 1 })) : list; }
+  function providerOf(u) { return providerLabel({ upstream: u }); }
+  /** One change in a whole sentence. */
+  function goneText(x) {
+    const key = x.key === 'dev_owner' && !x.from ? 'dev_to' : x.key;
+    const text = t('gwh.gone.' + key, { ...x, list: x.list ? listName(x.list) : '', provider: x.provider ? providerOf(x) : '', when: x.time ? scheduleTitle(x.time) : '' });
+    return x.profile && x.key !== 'profile' && x.key !== 'vpn' ? t('gwh.gone.prefix', { profile: x.profile, text }) : text;
+  }
+  function goneList(list, max) {
+    const l = list.map(goneText);
+    return h('ul', { class: 'gwh-gone' }, (l.length > max ? l.slice(0, max - 1).concat(t('gwh.choice.more', { n: l.length - max + 1 })) : l).map((x) => h('li', { text: x })));
+  }
+  function choiceNotes(g, d) {
+    const out = [];
+    if (d.choice) {
+      const b = h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': 'gwh-choice', text: t('gwh.choice.open') });
+      b.addEventListener('click', () => choiceDialog(g, d.choice));
+      const n = U.bigNote('warn', 'shield', t('gwh.choice.title_' + d.choice.kind), t('gwh.choice.lead_' + d.choice.kind, { names: joinAnd(d.choice.sides.map((x) => x.name)) }), [b]);
+      n.setAttribute('data-home-choice', d.choice.kind);
+      out.push(n);
+    } else if (d.replaced) {
+      out.push(h('div', { class: 'gwh-foot-note', 'data-home-replaced': '' }, U.note('info', [h('strong', { text: t('gwh.choice.done_b', { name: d.replaced.by }) }), ...d.replaced.sides.flatMap((s) => {
+        const back = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-fk': 'gwh-back:' + s.id, text: t('gwh.choice.back') });
+        back.addEventListener('click', () => bringBack(g, d.replaced, s));
+        return [' ' + t('gwh.choice.done', { name: s.name, until: dayOf(d.replaced.until) }) + ' ', back];
+      })])));
+    }
+    return out;
+  }
+  function dayOf(iso) { return new Date(iso).toLocaleDateString(LOCALE, { day: 'numeric', month: 'long' }); }
+  function changedAt(side) {
+    if (!side.at) return t('gwh.choice.never');
+    const at = new Date(side.at);
+    return at.toDateString() === new Date().toDateString() ? t('gwh.choice.at_today', { at: clock(side.at) }) : t('gwh.choice.at', { at: dayOf(side.at) });
+  }
+  function timeLine(x) { return t('gwh.choice.time', { when: scheduleTitle(x), what: x.block === 'all' ? t('gwh.choice.time_all') : t('gwh.choice.blocked', { list: joinAnd(catNames(x.categories)) }) }); }
+  function ruleLines(p) {
+    const what = p.lists.map(listName).concat(p.safeSearch ? [t('gwh.prof.safesearch_short')] : []);
+    return [...p.schedules.map(timeLine), ...(p.deny.length ? [t('gwh.choice.blocked', { list: capped(p.deny).join(', ') })] : []), ...(p.allow.length ? [t('gwh.choice.allowed', { list: capped(p.allow).join(', ') })] : []), what];
+  }
+  /** What one gateway has: only what differs. */
+  function sideRows(s) {
+    const row = (k, lines) => h('div', null, [h('dt', { text: k }), ...lines.map((x) => h('dd', { text: x }))]);
+    const rows = [];
+    const on = (v) => t(v ? 'gwh.choice.on' : 'gwh.choice.off');
+    if (s.enabled !== undefined) rows.push(row(t('gwh.choice.row.enabled'), [on(s.enabled)]));
+    if (s.upstream) rows.push(row(t('gwh.choice.part.upstream'), [providerOf(s.upstream) + (s.upstream.fallbackRouter ? ' · ' + t('gwh.priv.fallback') : '')]));
+    if (s.logQueries !== undefined) rows.push(row(t('gwh.choice.part.logQueries'), [on(s.logQueries)]));
+    if (s.vpnNames !== undefined) rows.push(row(t('gwh.choice.part.vpnNames'), [on(s.vpnNames)]));
+    if (s.standard) { const l = ruleLines(s.standard); const what = l.pop(); rows.push(row(t('gwh.choice.row.always'), [what.length ? what.join(', ') : t('gwh.choice.none'), ...l])); }
+    (s.profiles || []).forEach((p) => {
+      const l = ruleLines(p);
+      const what = l.pop();
+      rows.push(row(t('gwh.choice.row.profile', { name: p.name }), [p.members.length ? capped(p.members).join(', ') : t('gwh.choice.no_members'), ...l, ...(what.length ? [t('gwh.choice.blocked', { list: joinAnd(what) })] : [])]));
+    });
+    if (s.allowAll) rows.push(row(t('gwh.choice.row.allow'), s.allowAll.length ? capped(s.allowAll) : [t('gwh.choice.none')]));
+    if (s.devices) rows.push(row(t('gwh.choice.row.devices'), s.devices.length ? capped(s.devices.map((x) => t('gwh.choice.dev', { device: x.device, who: x.guest ? t('gwh.choice.guest') : x.owner || t('gwh.choice.nobody') }))) : [t('gwh.choice.none')]));
+    return rows;
+  }
+  function choiceDialog(g, c) {
+    const dlg = U.openDialog({ title: t('gwh.choice.title_' + c.kind), wide: true, cls: 'gwh-choicedlg', returnFk: 'gwh-choice' });
+    const same = c.same.map((k) => t('gwh.choice.part.' + k));
+    let win = null;
+    const then = h('div', { role: 'status', 'aria-live': 'polite' });
+    const err = U.errorBox();
+    const ok = h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': 'gwh-choice-ok', text: t('gwh.choice.take_none') });
+    ok.disabled = true;
+    const pick = (s) => {
+      win = s;
+      ok.disabled = false;
+      ok.textContent = t('gwh.choice.take', { name: s.name });
+      then.replaceChildren(U.note('warn', [
+        h('strong', { text: t('gwh.choice.then', { name: s.name, all: t(c.sides.length === 2 ? 'gwh.choice.both' : 'gwh.choice.all_n') }) }),
+        ...s.changes.flatMap((x) => (x.list.length ? [' ' + t('gwh.choice.at_other', { name: x.name }), goneList(x.list, 30)] : [' ' + t('gwh.choice.nothing_lost', { name: x.name })])),
+        h('p', { text: t('gwh.choice.adds', { name: s.name }) + ' ' + t('gwh.choice.kept') }),
+      ]));
+    };
+    dlg.body.append(h('p', { class: 'gwe-intro', text: t('gwh.choice.only') + (same.length ? ' ' + t(same.length === 1 ? 'gwh.choice.same_1' : 'gwh.choice.same_n', { list: joinAnd(same) }) : '') }),
+      h('div', { class: 'gwh-sides', role: 'radiogroup', 'aria-label': t('gwh.choice.title_' + c.kind) }, c.sides.map((s) => {
+        const r = h('input', { type: 'radio', name: 'gwh-side', value: String(s.id) });
+        r.disabled = !s.can;
+        r.addEventListener('change', () => pick(s));
+        return h('label', { class: 'gwh-side' }, [h('span', { class: 'gwh-side-h' }, [r, h('strong', { text: s.name })]), h('span', { class: 'gwe-d', text: s.can ? changedAt(s) : t('gwh.choice.cannot') }), h('dl', null, sideRows(s))]);
+      })), then, err);
+    ok.addEventListener('click', () => {
+      ok.disabled = true;
+      U.showErr(err, '');
+      U.api('POST', url(win.id, '/dns/home-choice'), { digest: c.digest }).then(() => { dlg.close(true); U.toast(t('gwh.choice.taken', { name: win.name })); reload('dns', g.peer_id); }, (e) => {
+        if (e.code !== 'choice_changed') { ok.disabled = false; U.showErr(err, errText(e)); return; }
+        dlg.close(null);
+        D.alert({ message: errText(e) });
+        reload('dns', g.peer_id);
+      });
+    });
+    dlg.foot.classList.add('gwh-foot');
+    dlg.foot.append(h('button', { type: 'button', class: 'btn btn-ghost', text: t('gwh.choice.later'), on: { click: () => dlg.close(null) } }), ok);
+    return dlg;
+  }
+  /** Saving before the answer → true when it holds for all of them. */
+  function saveForAll(id, c) {
+    const others = c.changes.map((x) => x.name);
+    const two = others.length === 1;
+    const dlg = U.openDialog({ title: t(two ? 'gwh.choice.save_title' : 'gwh.choice.save_title_n'), wide: false, cls: 'gwh-saveall' });
+    dlg.body.append(h('p', { class: 'gwe-intro', text: t('gwh.choice.save_text', { names: joinAnd([c.name].concat(others)), me: c.name, others: joinAnd(others) }) }),
+      ...c.changes.filter((x) => x.list.length).flatMap((x) => [h('strong', { text: t('gwh.choice.at_other', { name: x.name }) }), goneList(x.list, 30)]),
+      U.note('info', [t('gwh.choice.kept_short')]));
+    const see = h('button', { type: 'button', class: 'btn btn-ghost', text: t('gwh.choice.see') });
+    see.addEventListener('click', () => load('dns', id, true).then((d) => { if (d.choice) choiceDialog({ peer_id: id }, d.choice); else dlg.close(false); }, () => {}));
+    dlg.foot.classList.add('gwh-foot');
+    dlg.foot.append(h('button', { type: 'button', class: 'btn btn-ghost', text: t('common.cancel'), on: { click: () => dlg.close(false) } }), see,
+      h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': 'gwh-saveall-ok', text: t(two ? 'gwh.choice.save_ok' : 'gwh.choice.save_ok_n'), on: { click: () => dlg.close(true) } }));
+    return dlg.promise.then((x) => x === true);
+  }
+  async function bringBack(g, r, s) {
+    const lines = s.list.map(goneText);
+    if (!await D.confirm({ title: t('gwh.choice.back_q', { name: s.name }), message: [t(lines.length ? 'gwh.choice.back_lead' : 'gwh.choice.back_same'), ...lines.map((x) => '• ' + x), t('gwh.choice.back_kept')], okLabel: t('gwh.choice.back') })) return;
+    U.api('POST', url(g.peer_id, '/dns/home-choice/restore'), { side: s.id, at: r.at }).then(() => { U.toast(t('gwh.choice.back_done', { name: s.name })); reload('dns', g.peer_id); }, (e) => { D.alert({ message: errText(e), danger: true }); reload('dns', g.peer_id); });
+  }
+
   // the other gateways of the home network (failover pool, same LAN): the settings hold for them as well
   function homeNote(d) {
     const home = (d.gateway && d.gateway.home) || [];
-    if (!home.length) return null;
+    if (!home.length || (d.choice && d.choice.kind !== 'devices')) return null;
     return h('div', { class: 'gwh-foot-note', 'data-fk': 'gwh-home' }, U.note('info', [h('strong', { text: t('gwh.dns.home_b') }), ' ',
       t('gwh.dns.home', { gateways: home.map((x) => x.name).join(', ') })]));
   }
@@ -630,9 +767,9 @@
       if (!isDefault) { body.users = p.users; body.devices = p.devices; }
       ok.disabled = true;
       U.showErr(err, '');
-      const req = isNew ? U.api('POST', url(g.peer_id, '/dns/profiles'), body) : U.api('PUT', url(g.peer_id, '/dns/profiles/' + encodeURIComponent(p.id)), body);
+      const req = isNew ? writeDns(g.peer_id, 'POST', '/profiles', body) : writeDns(g.peer_id, 'PUT', '/profiles/' + encodeURIComponent(p.id), body);
       req.then(() => { dlg.close(true); U.toast(t('gwh.pd.saved', { name: nm })); reload('dns', g.peer_id); })
-        .catch((e) => { ok.disabled = false; U.showErr(err, errText(e)); });
+        .catch((e) => { ok.disabled = false; if (!e.left) U.showErr(err, errText(e)); });
     });
     dlg.foot.classList.add('gwn-foot-split');
     const right = h('div', { class: 'gwn-foot-r' }, [cancel, ok]);
@@ -640,9 +777,9 @@
       const del = h('button', { type: 'button', class: 'btn btn-ghost gwn-forget', text: t('gwh.pd.delete') });
       del.addEventListener('click', async () => {
         if (!await D.confirm({ title: t('gwh.pd.delete_q', { name: p.name }), message: t('gwh.pd.delete_msg'), okLabel: t('gwh.pd.delete'), danger: true })) return;
-        U.api('DELETE', url(g.peer_id, '/dns/profiles/' + encodeURIComponent(p.id)))
+        writeDns(g.peer_id, 'DELETE', '/profiles/' + encodeURIComponent(p.id))
           .then(() => { dlg.close(true); U.toast(t('gwh.pd.deleted', { name: p.name })); reload('dns', g.peer_id); })
-          .catch((e) => U.showErr(err, errText(e)));
+          .catch((e) => { if (!e.left) U.showErr(err, errText(e)); });
       });
       dlg.foot.append(del, right);
     } else dlg.foot.append(right);
@@ -675,9 +812,9 @@
     const ok = h('button', { type: 'button', class: 'btn btn-primary', text: t('common.save') });
     ok.addEventListener('click', () => {
       ok.disabled = true;
-      U.api('PUT', url(g.peer_id, '/dns'), { allowAll: K.parsePatterns(ta.value) })
+      writeDns(g.peer_id, 'PUT', '', { allowAll: K.parsePatterns(ta.value) })
         .then(() => { dlg.close(true); U.toast(t('gwn.feat.saved')); reload('dns', g.peer_id); })
-        .catch((e) => { ok.disabled = false; U.showErr(err, errText(e)); });
+        .catch((e) => { ok.disabled = false; if (!e.left) U.showErr(err, errText(e)); });
     });
     dlg.foot.append(cancel, ok);
     ta.focus();
@@ -750,9 +887,9 @@
       const body = { upstream: { provider: prov, fallbackRouter: fb.checked, ...(prov === 'custom' ? { url: urlIn.value.trim() } : {}) } };
       if (prov === 'custom' && !/^https:\/\/[^\s/]+/.test(urlIn.value.trim())) { U.showErr(err, t('gwh.err.invalid_url')); urlIn.focus(); return; }
       ok.disabled = true;
-      U.api('PUT', url(g.peer_id, '/dns'), body)
+      writeDns(g.peer_id, 'PUT', '', body)
         .then(() => { dlg.close(true); U.toast(t('gwn.feat.saved')); reload('dns', g.peer_id); })
-        .catch((e) => { ok.disabled = false; U.showErr(err, errText(e)); });
+        .catch((e) => { ok.disabled = false; if (!e.left) U.showErr(err, errText(e)); });
     });
     dlg.foot.append(cancel, ok);
     const first = radios.find((x) => x.r.checked) || radios[0];
