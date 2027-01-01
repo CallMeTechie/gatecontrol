@@ -141,7 +141,12 @@ describe('from a backup, decided at the gateway', () => {
     const r = await api('delete', a, '/house').expect(200);
     assert.deepEqual([r.body.from.parts.map((p) => p.kind), JSON.stringify(features.get(a)) === was], [['dhcp', 'uplink'], true]);
     assert.equal((await api('delete', a, '/house')).status, 404);
-    for (const k of ['x', '__proto__', 'constructor']) assert.equal((await api('post', a, '/' + k)).status, 404, k);
+    // only these three parts, whatever else an object would answer to
+    for (const k of ['x', '__proto__', 'constructor', 'toString', 'hasOwnProperty', 'DHCP', 'dhcp_trial', 'at', 'peer_id']) for (const m of ['post', 'delete']) {
+      const bad = await api(m, a, '/' + k);
+      assert.deepEqual([bad.status, bad.body.code], [400, 'unknown_kind'], `${m} ${k}`);
+    }
+    assert.equal(from.view(a).parts.length, 2);
     const token = require('../src/services/tokens').create({ name: 'voll', scopes: ['full-access'] }, '127.0.0.1').rawToken;
     for (const m of ['get', 'post', 'delete']) assert.equal((await require('supertest')(agent.app)[m](`/api/v1/gateways/${a}/from-backup${m === 'get' ? '' : '/dhcp'}`).set('X-API-Token', token)).status, 403, m);
   });

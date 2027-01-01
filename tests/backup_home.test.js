@@ -206,8 +206,13 @@ describe('a restore', () => {
     }
     const odd = await copy();
     odd.data.home = { version: 1, gateways: [{ gateway: 'pi-keller', filter: { profiles: [null, { name: 'x', people: 'x', macs: [{}] }], upstream: 5, allowAll: { a: 1 } }, devices: [null, { mac: 'x' }, { mac: TABLET, name: 7, person: {}, guest: 'x' }] }] };
+    // names an ordinary object would answer to
+    const proto = JSON.parse('{"__proto__":{"polluted":1},"gateway":"__proto__","filter":{"__proto__":{"enabled":true},"profiles":[{"id":"__proto__","name":"constructor","people":["__proto__","toString"],"macs":["__proto__"]}]},"devices":[{"mac":"__proto__","name":"x"}]}');
+    odd.data.home.gateways.push(proto, { ...proto, gateway: 'constructor' }, { ...proto, gateway: 'pi-dachboden' });
+    odd.data.home.homes = [['__proto__', 'pi-keller'], 'x', null];
     const c = home().look(odd.data);
     await backup.restoreBackup(odd, { homes: c.homes.map((h) => h.key) });
+    assert.equal({}.polluted, undefined);
   });
 
   it('through the page: the preview in sentences, the choice, and a choice that cannot be read', async () => {

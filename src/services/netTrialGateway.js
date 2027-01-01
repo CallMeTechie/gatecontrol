@@ -52,8 +52,8 @@ function write(values) {
 }
 /** The same values by gateway: '<kind>:<peer id>' → { field: value } */
 function fieldsOf(values) {
-  const out = {};
-  for (const [key, v] of Object.entries(values)) { const k = parse(key); if (k && v !== null) (out[`${k.kind}:${k.id}`] ||= {})[k.field] = JSON.parse(v); }
+  const out = Object.create(null);
+  for (const [key, v] of Object.entries(values)) { const k = parse(key); if (k && v !== null) (out[`${k.kind}:${k.id}`] ||= Object.create(null))[k.field] = JSON.parse(v); }
   return out;
 }
 /** The gateways fetch their settings; one that is away does it when it is back. Nothing here is worth a second try. */

@@ -6,7 +6,7 @@
 //   GET    /:id/from-backup            { from: { at, parts } | null }
 //   POST   /:id/from-backup/:kind      dhcp | house | uplink: take it over → { from, trial: <id> | null }
 //   DELETE /:id/from-backup/:kind      leave it
-//        404 not_found · 409 cannot, on_trial, trial_running, and what the settings themselves refuse
+//        400 unknown_kind · 404 not_found · 409 cannot, on_trial, trial_running, and what the settings themselves refuse
 
 const { Router } = require('express');
 const { requireAdminSession, requirePerson } = require('../../middleware/auth');
@@ -26,6 +26,7 @@ const handle = (fn) => async (req, res) => {
   } catch (e) {
     const code = e && e.code;
     if (code === 'not_found') return res.status(404).json({ ok: false, code, error: e.message });
+    if (code === 'unknown_kind') return res.status(400).json({ ok: false, code, error: req.t('error.settings.invalid_input') });
     if (e instanceof service.ProposalError || (typeof code === 'string' && /^[a-z_0-9]+$/.test(code))) return res.status(409).json({ ok: false, code, ...(e.cannot ? { cannot: e.cannot } : {}), error: e.message });
     logger.error({ err: e && e.message }, 'settings from a backup: API failed');
     return res.status(500).json({ ok: false, code: 'internal', error: req.t('common.error') });
