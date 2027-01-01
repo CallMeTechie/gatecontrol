@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.388.1] — 2027-01-01
+
+### Fixes
+- „Gerät vergessen“ nennt, was wegfällt, und stößt das Gateway an (#760)
+
+---
+
 ## [1.388.0] — 2027-01-01
 
 ### Features
