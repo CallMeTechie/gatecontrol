@@ -99,7 +99,7 @@ function formatTimestamp(date) {
  * that (POST /targets/:id/run uploads to one target itself).
  */
 function runBackup(opts) {
-  return withTask('backup.auto', () => runBackupNow(opts));
+  return during(() => withTask('backup.auto', () => runBackupNow(opts)));
 }
 
 async function runBackupNow({ offsite = true } = {}) {
@@ -121,19 +121,28 @@ async function runBackupNow({ offsite = true } = {}) {
   try { afterWrite(filename, incomplete); } catch (err) { err.backupFile = filename; throw err; }
 
   if (offsite) {
-    setImmediate(() => {
+    const upload = during(() => new Promise((done, failed) => {
       // marked: a stall during the upload names it (loopStall)
-      withTask('backup.offsite', () => require('./offsite').uploadAfterBackup(filepath))
-        .catch((err) => logger.warn({ err: err.message }, 'Off-site upload hook failed'));
-    });
+      setImmediate(() => withTask('backup.offsite', () => require('./offsite').uploadAfterBackup(filepath)).then(done, failed));
+    }));
+    upload.catch((err) => logger.warn({ err: err.message }, 'Off-site upload hook failed'));
   }
 
   return filename;
 }
 
+// how many backups are being made or uploaded to a storage target, whoever started them
+let going = 0;
+/** fn() as one of them: until it is through no update of GateControl is asked for (autoUpdate.requestUpdate). */
+async function during(fn) {
+  going++;
+  try { return await fn(); } finally { going--; }
+}
+const busy = () => going > 0;
+
 /** → { filename, incomplete }. Throws { code: 'NO_SPACE' | … }, then there is no file */
 function runBeforeRestore() {
-  return withTask('backup.before_restore', async () => {
+  return during(() => withTask('backup.before_restore', async () => {
     ensureDir();
     let at = Date.now();
     const nameOf = () => `gatecontrol-before-restore-${formatTimestamp(new Date(at))}.json`;
@@ -142,7 +151,7 @@ function runBeforeRestore() {
     const { incomplete } = await backup.writeBackupFile(path.join(BACKUP_DIR, filename), { mode: PRIVATE_FILE_MODE, check: true });
     logger.info({ filename }, 'Backup before a restore created');
     return { filename, incomplete: incomplete || [] };
-  });
+  }));
 }
 /** Once the restore is through. keep: names that stay in any case, as the file that was just put in */
 function pruneBeforeRestore(keep = []) {
@@ -225,11 +234,7 @@ function surplus(files, keep) {
  * Enforce retention limit — delete what surplus() names
  */
 function enforceRetention() {
-  const cfg = getSettings();
-  // one made before Claude Code got access for a while stays a week longer than that
-  let kept = new Set();
-  try { kept = require('./mcp/grants').backups(); } catch (err) { logger.warn({ error: err.message }, 'Backups of an access for a while not known, nothing deleted'); return; }
-  const toDelete = surplus(filesWithInfo().filter((f) => !kept.has(f.filename)), cfg.retention);
+  const toDelete = doomed(filesWithInfo());
   if (toDelete.length) {
     for (const f of toDelete) {
       try {
@@ -241,6 +246,16 @@ function enforceRetention() {
     }
   }
 }
+
+/** What the limit takes of these files (newest first). */
+function doomed(files) {
+  // one made before Claude Code got access for a while stays a week longer than that
+  let kept = new Set();
+  try { kept = require('./mcp/grants').backups(); } catch (err) { logger.warn({ error: err.message }, 'Backups of an access for a while not known, nothing deleted'); return []; }
+  return surplus(files.filter((f) => !kept.has(f.filename)), getSettings().retention);
+}
+/** What goes when one more is made, and that one can be read and is complete. */
+const goesWithNext = () => doomed([{ filename: 'next', incomplete: [] }, ...filesWithInfo()]);
 
 /**
  * List backup files sorted by modification time (newest first)
@@ -414,6 +429,9 @@ function restartScheduler() {
 }
 
 module.exports = {
+  during,
+  busy,
+  goesWithNext,
   getSettings,
   updateSettings,
   runBackup,

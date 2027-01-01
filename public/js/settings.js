@@ -3345,7 +3345,7 @@
     busy(b, true);
     const r = await post('/api/v1/system/auto-update/trigger');
     busy(b, false);
-    const reasons = { cooldown: 'autoupdate.trigger_cooldown', stale_no_cron: 'autoupdate.not_configured', not_manual_mode: 'autoupdate.trigger_not_manual' };
+    const reasons = { cooldown: 'autoupdate.trigger_cooldown', stale_no_cron: 'autoupdate.not_configured', not_manual_mode: 'autoupdate.trigger_not_manual', backup_running: 'autoupdate.err.backup_running' };
     if (r.queued) toast(t('autoupdate.trigger_queued'));
     else toast(t(reasons[r.reason] || 'autoupdate.err.generic'), 'error');
   });

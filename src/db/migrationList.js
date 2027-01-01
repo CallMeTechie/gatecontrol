@@ -5458,7 +5458,15 @@ const migrations = [
     detect: (db) => tableExists(db, 'mcp_grants') && tableExists(db, 'mcp_device_since') && tableExists(db, 'mcp_freed_names') && hasColumn(db, 'mcp_requests', 'grant_id'),
   },
   {
-    version: 198,
+    version: 197,
+    name: 'mcp_maintenance_off',
+    // Claude Code may start backups and updates (docs/feature-mcp.md „Sicherung und Updates (F7)“): for an access from before only
+    // once its person has switched it on. Until now the area had nothing in it.
+    sql: `UPDATE mcp_accesses SET areas = json_set(areas, '$.maintenance', 'off') WHERE json_valid(areas) AND json_type(areas) = 'object';`,
+    detect: () => false,
+  },
+  {
+    version: 201,
     name: 'plugin_media_areas_found',
     // Files GateControl does not know in the folder of an area on a storage target (services/plugins/mediaFound.js). Areas from before: 0,
     // never asked.

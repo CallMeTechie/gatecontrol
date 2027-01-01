@@ -12,6 +12,7 @@
   const body = document.getElementById('clc-body');
   const peerId = Number(box.dataset.peerId);
   const computer = box.dataset.peerName;
+  const AGENT = 'https://github.com/CallMeTechie/gatecontrol-linux-agent/releases/latest';
   const COMMAND = 'claude mcp add --scope user gatecontrol -- gatecontrol-agent mcp';
   const ACCOUNT_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
   let L = {};
@@ -35,7 +36,7 @@
     paths.forEach((d) => { const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); s.append(p); });
     return s;
   }
-  const IC = { log: ['M4 6h16M4 12h16M4 18h10'], back: ['M19 12H5M11 6l-6 6 6 6'], info: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 11v5M12 8h.01'], stop: ['M7 7h10v10H7z'], copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'], wait: ['M20 11a8 8 0 1 0-2 6', 'M20 5v6h-6'], ok: ['m5 12 5 5 9-10'], warn: ['M12 4 2.5 20h19L12 4z', 'M12 10v4M12 17h.01'], lock: ['M6 11h12v9H6z', 'M9 11V8a3 3 0 0 1 6 0v3'], web: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'], device: ['M4 5h16v11H4z', 'M9 20h6M12 16v4'], clock: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 7v5l3 2'],
+  const IC = { save: ['M5 4h11l3 3v13H5z', 'M8 4v5h7V4', 'M8 20v-6h8v6'], log: ['M4 6h16M4 12h16M4 18h10'], back: ['M19 12H5M11 6l-6 6 6 6'], info: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 11v5M12 8h.01'], stop: ['M7 7h10v10H7z'], copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'], wait: ['M20 11a8 8 0 1 0-2 6', 'M20 5v6h-6'], ok: ['m5 12 5 5 9-10'], warn: ['M12 4 2.5 20h19L12 4z', 'M12 10v4M12 17h.01'], lock: ['M6 11h12v9H6z', 'M9 11V8a3 3 0 0 1 6 0v3'], web: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'], device: ['M4 5h16v11H4z', 'M9 20h6M12 16v4'], clock: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 7v5l3 2'],
     activity: ['M2 12s3.600-7 10-7 10 7 10 7-3.600 7-10 7S2 12 2 12z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'], home: ['m4 11 8-7 8 7', 'M6 10v10h12V10'], traffic: ['M7 20V10M12 20V4M17 20v-7'], notices: ['M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7', 'M10 20h4'], plugins: ['M6 3h9l4 4v14H6z', 'M9 12h7M9 16h7'], ai: ['M12 3v4M12 17v4M3 12h4M17 12h4', 'M12 9l3 3-3 3-3-3z'] };
   const button = (label, ic, fn, cls = '') => el('button', { type: 'button', class: `btn ${cls}`.trim(), on: { click: fn } }, [ic ? icon(...IC[ic]) : null, label]);
   const link = (label, href, cls = 'btn btn-primary') => el('a', { class: cls, href, text: label });
@@ -122,7 +123,7 @@
   // ─── One request ───
 
   const LIVE = ['approved', 'running'];
-  const iconOf = (fn) => el('span', { class: 'clc-ic small', 'aria-hidden': 'true' }, [icon(...(/^(?:routes|network)\./.test(fn) ? IC.web : IC.device))]);
+  const iconOf = (fn) => el('span', { class: 'clc-ic small', 'aria-hidden': 'true' }, [icon(...(/^(?:routes|network)\./.test(fn) ? IC.web : /^backups\./.test(fn) ? IC.save : IC.device))]);
 
   /** A name Claude gave a device in the last days never stands alone. */
   function valueOf(p) {
@@ -138,8 +139,9 @@
   }
   /** A sentence of GateControl with its first words in bold: **…** */
   const rich = (x) => phrase(x).split(/\*\*(.+?)\*\*/).map((t, i) => (i % 2 ? el('b', { text: t }) : t));
+  const linesOf = (lines) => lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, }, l.params.word ? [T(l.params.word, { ...spelled(l.params), ...(l.params.at ? { when: when(l.params.at) } : {}) })] : valueOf(l.params))]));
   function stepCard(s, many, warn = true) {
-    const rows = s.texts.lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, }, l.params.word ? [T(l.params.word, { ...spelled(l.params), ...(l.params.at ? { when: when(l.params.at) } : {}) })] : valueOf(l.params))]));
+    const rows = linesOf(s.texts.lines);
     return [
       el('div', { class: 'clc-what' }, [iconOf(s.function), el('h3', { text: phrase(s.texts.title) })]),
       el('section', { class: 'clc-card' }, [el('dl', { class: 'clc-facts' }, rows), many && s.state !== 'waiting' ? el('p', { class: 'clc-muted', text: T(`mcp.ui.did_step.${s.state}`) }) : null]),
@@ -188,6 +190,7 @@
       const more = r.decision && r.decision.by && ['rejected', 'done'].includes(r.state) ? T(good ? 'mcp.ui.confirmed_by' : 'mcp.ui.rejected_by', { name: r.decision.by, when: when(r.decision.at) }) : null;
       const why = r.steps.map((s) => L[`mcp.ui.reason.${s.code}`]).find(Boolean) || null;
       return [card(two(h(text, good ? 'green' : LIVE.includes(r.state) ? 'amber' : r.state === 'needs_attention' ? 'red' : 'grey'), [part, part && r.state !== 'needs_attention' ? T('mcp.ui.part_why') : null, why, more, r.undone ? T('mcp.ui.undone') : null].filter(Boolean).join(' · '))),
+        ...r.steps.filter((x) => x.facts).map((x) => el('section', { class: 'clc-card' }, [h(T('mcp.ui.result')), el('dl', { class: 'clc-facts' }, linesOf(x.facts))])),
         r.forAWhile && r.forAWhile.until ? card(two(el('b', { text: phrase(r.steps[0].texts.sum) }), T('mcp.ui.until', { time: timeOf(Date.parse(r.forAWhile.until)) }), button(T('mcp.ui.end_it'), null, (e) => press(e, () => call('DELETE', `/accesses/${r.access.id}/personal/${r.forAWhile.kind}`)), 'clc-red'))) : null,
         LIVE.includes(r.state) ? null : el('div', { class: 'clc-askbuttons' }, [r.undo ? button(T('mcp.ui.undo'), 'back', (e) => press(e, () => undo(id))) : null, link(T('mcp.ui.to_log'), logOf(), 'btn')])];
     }
@@ -363,8 +366,9 @@
   function goOn() {
     clearTimeout(beat);
     const all = mine().flatMap((a) => [a.full, ...a.personal]).filter(Boolean);
-    if (!all.length) return;
-    const first = Math.min(...all.map((g) => g.secondsLeft));
+    const waits = state.computer.agent && !state.computer.ready && !state.computer.old;
+    if (!all.length && !waits) return;
+    const first = Math.min(...all.map((g) => g.secondsLeft), ...(waits ? [10] : []));
     beat = setTimeout(() => { if (document.querySelector('.gcd-dialog') || window.location.hash) goOn(); else load(); }, Math.max(1000, Math.min(30000, first * 1000 + 300)));
   }
   function head() {
@@ -411,7 +415,9 @@
 
   /** Its agent does not know Claude Code: said at once, instead of waiting for a call that cannot come. */
   function agentOld() {
-    return card(h(T('mcp.ui.agent_old')), el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_sub', { computer, v: state.computer.agent || '–' }) }), el('div', {}, [button(T('mcp.ui.again'), null, load)]));
+    // new enough, it has only not said so yet
+    if (state.computer.agent && !state.computer.old) return card(h(T('mcp.ui.agent_waits')), el('p', { class: 'clc-muted', role: 'status', text: T('mcp.ui.agent_waits_sub', { computer, v: state.computer.agent }) }));
+    return card(h(T('mcp.ui.agent_old')), el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_sub', { computer, v: state.computer.agent || '–' }) }), el('div', { class: 'clc-buttons' }, [el('a', { class: 'btn', href: AGENT, target: '_blank', rel: 'noopener noreferrer', text: T('mcp.ui.agent_get') }), button(T('mcp.ui.again'), null, load)]));
   }
 
   function stopped() {

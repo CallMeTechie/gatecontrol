@@ -10,7 +10,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden** |
 | D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
 | E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | E1 **vorhanden**: Ablauf, Bestätigungsseite, Protokoll mit „Rückgängig“ und zwei Funktionen (`peers.rename`, `routes.switch`). E2 **vorhanden**: Webadresse anlegen und schließen (`web.js`), „Lieber mit Anmeldung davor“, Domain je Zugang, Bremse (`brake.js`), Migration 188 |
-| F | die übrigen Funktionen, in Gruppen | F1 **vorhanden**: Geräte und Gateways im Alltag (`devices.js`, `gateways.js`). F2 **vorhanden**: Webadressen und Hosts (`addresses.js`, `hosts.js`). F3 **vorhanden**: Wer hineinkommt (`entrance.js`). F4 **vorhanden**: Heimnetz im Alltag (`home.js`). F5a, F5b **vorhanden**. F6 **vorhanden**: Verbünde und Gateway-Update (`pools.js`, `updates.js`). F5c, F7 bis F12 geplant |
+| F | die übrigen Funktionen, in Gruppen | F1 **vorhanden**: Geräte und Gateways im Alltag (`devices.js`, `gateways.js`). F2 **vorhanden**: Webadressen und Hosts (`addresses.js`, `hosts.js`). F3 **vorhanden**: Wer hineinkommt (`entrance.js`). F4 **vorhanden**: Heimnetz im Alltag (`home.js`). F5a, F5b **vorhanden**. F6 **vorhanden**: Verbünde und Gateway-Update (`pools.js`, `updates.js`). F7 **vorhanden**: Sicherung und Updates (`backups.js`). F5c, F7 bis F12 geplant |
 | G | Persönliches je Art, Zugriff auf Zeit | fertig |
 | H | Funktionen der Plugins | geplant |
 
@@ -386,6 +386,24 @@ Alles fragt immer, auch im Vollzugriff. Bereich „Geräte und Gateways“.
 - **Port:** GateControl stellt ihn nur bei sich um. Der Port der Gateway-Verwaltung und Ports bekannter anderer Dienste werden abgelehnt (`services/gatewayPort.js`), auch auf der Seite und beim Anlegen.
 - **`bare`** (Endpunkte ohne `ok`): Als erledigt zählt eine Antwort mit Inhalt ohne `ok: false` oder Status 204.
 
+### Sicherung und Updates (F7)
+
+Alles fragt immer, auch im Vollzugriff und bei Zugriff auf Zeit. Eigener Bereich `maintenance`: nur „Fragen“ oder „Aus“. Bei Zugängen von vor dieser Version ist er aus (Migration `mcp_maintenance_off`), bis die Person ihn einschaltet.
+
+| Funktion | Was die Rückfrage zeigt |
+|---|---|
+| `backups.run` | letzte Sicherung, wohin die neue geht (Server und eingeschaltete Speicherziele), wie viele aufgehoben werden, und wenn dafür ältere gelöscht werden, auf dem Server und auf jedem Speicherziel. Antwortet ein Speicherziel nicht, steht da, wie viele dort bleiben |
+| `backups.verify` (ein Speicherziel) | Speicherziel, neueste Sicherung dort mit Größe. Gelesen wird nur zur Probe |
+| `server.update`, steht allein in seiner Anfrage | Version vorher und nachher, letzte Sicherung und was über sie bekannt ist, was solange weg ist |
+
+- **Ergebnis:** `facts(result)` eines Eintrags sind Zeilen wie die der Rückfrage. Die Seite der Anfrage zeigt sie, sobald sie erledigt ist. Dass eine Sicherung nicht lesbar oder unvollständig ist, ist ein Ergebnis und kein Fehler.
+- **Läuft eine Sicherung** oder ihr Hochladen, wer immer sie gestartet hat, wird kein Update angefordert (`autobackup.busy`, `backup_running`), auch nicht über die Oberfläche. Im Modus „Automatisch“ beginnt das Update-Skript auf dem Server von selbst, darauf wirkt das nicht.
+- **Hat die Prüfung genau dieser Sicherung** ergeben, dass sie nicht lesbar ist, steht das in Rot statt „Nie geprüft“.
+- **„Geprüft“** steht nur da, wenn genau die letzte Sicherung von einem Speicherziel zurückgelesen wurde (`services/lastBackup.js`, `backup_targets.last_verify_detail.file`). Liegt sie nur auf dem Server, steht das als Auskunft da: Prüfen geht nur auf einem Speicherziel.
+- **Alt** ist eine Sicherung ab 24 Stunden. Dann warnt die Rückfrage vor dem Update, verbietet es aber nicht; ebenso ohne Sicherung, und wenn darin etwas fehlt.
+- **Update:** Es beginnt das Skript auf dem Server (`update.sh`), nicht GateControl selbst. Läuft es nicht, kommen Updates ohnehin von selbst oder gibt es nichts Neues, wird vor der Rückfrage abgelehnt (`no_updater`, `updates_itself`, `no_change`).
+- **Von Hand bleiben** (`exceptions.js` `by_hand`): Sicherungen einspielen und löschen, Kopien vor Updates löschen, Protokolle löschen.
+
 ### Webadressen und Hosts (F2)
 
 Alles steht im Bereich „Ins Internet öffnen“ und **fragt immer**. Es sind Adressen der Person.
@@ -702,7 +720,7 @@ Mit dem Gerätetoken wie alle Aufrufe des Agenten (Bindung an den Rechner einges
 - `gcm_`-Schlüssel gelten 15 Minuten, nur für `/mcp` und die Freigaben, nur von der VPN-Adresse des Rechners. Die übrige API nimmt sie nicht an: `requireAuth` kennt nur `gc_`.
 - Der Agent hält sie im Speicher und gibt sie nicht an Claude Code weiter. Bei 401 holt er **einmal** einen neuen und wiederholt den Aufruf.
 - Er reicht Anfragen und Ströme unverändert durch, wertet keine Werkzeuge aus und entscheidet nichts. Schließt Claude Code die Eingabe, bricht er offene HTTP-Anfragen ab.
-- Er schickt bei allen Aufrufen `X-Client-Features: mcp` mit. Daran erkennt der Server einen Agenten, der `gatecontrol-agent mcp` kennt (`mcp_agents`, `services/mcp/agents.js`). Fehlt es, sagt die Seite „Agent zu alt“ und wartet nicht. Erlaubt oder verboten wird danach nichts.
+- Er schickt bei allen Aufrufen `X-Client-Features: mcp` mit. Daran erkennt der Server einen Agenten, der `gatecontrol-agent mcp` kennt (`mcp_agents`, `services/mcp/agents.js`). Gemerkt wird es immer zusammen mit der Version (`middleware/appSays.js`: Push-Kanal, Plugin-Aufrufe, alle anderen). Fehlt es bei einer Version unter 1.4.0, sagt die Seite „Agent zu alt“ und wartet nicht. Ab 1.4.0 sagt sie, dass sich der Agent gerade neu meldet, und sieht alle 10 Sekunden nach. Erlaubt oder verboten wird danach nichts.
 - Zwischen stdio und HTTP übersetzt er nur, was die Übertragungswege verlangen: Kopfzeilen aus dem Körper bilden, `notifications/cancelled` als Schließen des Stroms.
 
 Die Befehle für Freigaben (`publish`, `unpublish`, `shares`) und ihre Endpunkte kommen als eigener Abschnitt mit dem Paket Freigaben; sie benutzen denselben Schlüssel.

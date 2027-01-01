@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.409.3] — 2027-01-01
+
+### Fixes
+- Nach einem Update des Linux-Agenten zeigt die Claude-Code-Seite ihn sofort als bereit (#807)
+
+---
+
+## [1.409.2] — 2027-01-01
+
+### Fixes
+- Zähler gehen nach dem Einspielen einer Sicherung über den früheren weiter (#806)
+
+---
+
+## [1.409.1] — 2027-01-01
+
+### Fixes
+- Einblendungen am Handy lesbar und über der unteren Leiste (#805)
+
+---
+
+## [1.409.0] — 2027-01-01
+
+### Features
+- Claude Code startet und prüft Sicherungen und aktualisiert GateControl, immer mit Bestätigung (#803)
+
+---
+
 ## [1.408.2] — 2027-01-01
 
 ### Fixes

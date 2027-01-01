@@ -45,6 +45,7 @@ Für jeden Bereich stellst du ein, was gilt:
 | Ins Internet öffnen | Webadressen und Hosts anlegen, ändern, ein- und ausschalten, löschen; festlegen, wer hineinkommt | Fragen, Aus |
 | Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen und aktualisieren, Gateway-Verbünde einrichten, Geräte ein- und ausschalten | Allein, Fragen, Aus |
 | Heimnetz | Sensoren umbenennen, Geräte und Drucker suchen, Zigbee und WLAN messen, Funktionen eines Gateways schalten, Werbefilter, Adressvergabe, Notleitung und WLAN-Wächter einstellen | Allein, Fragen, Aus |
+| Sicherung und Updates | Sicherung starten und prüfen, GateControl aktualisieren | Fragen, Aus |
 | Server und Schutz | DNS-Server für alle Geräte ändern, auf Probe | Fragen, Aus |
 
 „Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
@@ -92,6 +93,23 @@ steht oder du ihm Zugriff auf Zeit gegeben hast.
 
 Das Update kann trotzdem laufen. Starte es nicht noch einmal, sondern sieh nach ein paar
 Minuten auf der Seite „Gateways“ nach, welche Version dort steht.
+
+### Sicherung und Updates
+
+Claude kann eine Sicherung starten, die neueste auf einem Speicherziel prüfen und
+GateControl aktualisieren. Dafür fragt es **immer**, auch bei Zugriff auf Zeit. War der
+Rechner schon verbunden, ist dieser Bereich zuerst aus; schalte ihn bei Bedarf auf „Fragen“.
+
+- **Sicherung starten:** Die Seite sagt dir, wohin die Sicherung geht und ob dafür eine
+  ältere gelöscht wird.
+- **Sicherung prüfen:** GateControl holt die Sicherung vom Speicherziel und öffnet sie zur
+  Probe. Das Ergebnis steht danach in der Anfrage. Eine Sicherung, die nur auf dem Server
+  liegt, lässt sich so nicht prüfen.
+- **GateControl aktualisieren:** Der Server ist danach einige Minuten weg, das VPN wird
+  getrennt und verbindet sich wieder. Ist die letzte Sicherung älter als ein Tag, warnt dich
+  die Seite. Starte dann zuerst eine neue.
+
+Sicherungen einspielen oder löschen und Protokolle löschen kannst nur du selbst.
 
 ### Im Heimnetz
 

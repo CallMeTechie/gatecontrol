@@ -70,7 +70,7 @@ function view(r, who) {
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
     undoOf: r.undo_of || null, replacedBy: r.replaced_by || null, braked: r.stage === 'ask' && !r.by_person && !!(access && access.brake_at), undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
     ...trialView(r, who), ...lookView(r),
-    steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
+    steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts), ...factsOf(s) })),
   };
 }
 /** One request; behindSignIn: the person can ask for a login in front instead. */
@@ -100,10 +100,19 @@ async function computer(id) {
   const row = require('../../db/connection').getDb().prepare('SELECT client_platform, client_version FROM peers WHERE id = ?').get(id);
   let online = false;
   try { online = (await require('../wireguard').getStatus()).peers.some((x) => x.publicKey === p.public_key && x.isOnline === true); } catch { online = false; }
-  return { id, name: p.name, online, agent: row.client_platform === 'linux' ? row.client_version || null : null, ready: row.client_platform === 'linux' && require('./agents').can(id) };
+  const agents = require('./agents');
+  const agent = row.client_platform === 'linux' ? row.client_version || null : null;
+  const ready = row.client_platform === 'linux' && agents.can(id);
+  return { id, name: p.name, online, agent, ready, old: !ready && agent !== null && agents.old(agent) };
 }
 
 const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused', 'mcp_web_closed', 'mcp_brake', 'mcp_grant_started', 'mcp_grant_ended'];
+/** What a step found out, when its entry has words for it. */
+function factsOf(s) {
+  const fn = s.state === 'done' ? require('./functions').get(s.function) : null;
+  const found = fn && fn.facts ? store.parse(s.result) : null;
+  return found ? { facts: fn.facts(found) } : {};
+}
 /** What came of a step, in the words of its entry when it was less than what was wanted. */
 function came(s, t) {
   const fn = require('./functions').get(s.function);

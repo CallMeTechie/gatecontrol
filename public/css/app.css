@@ -4649,8 +4649,17 @@ button.rt-tag{cursor:pointer; font-family:inherit}
 .tg-notice { background: var(--amber-bg); border-color: var(--amber-bd); border-radius: var(--r-sm); }
 .tg-link { color: var(--teal); }
 .tg-empty td { color: var(--muted); }
-.toast-warning { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-bd); }
+/* the tints let what is behind shine through: messages that float have the surface below their tint */
+.toast-warning { background: linear-gradient(var(--amber-bg), var(--amber-bg)), var(--surface); color: color-mix(in srgb, var(--amber) 60%, var(--text-1)); border-color: var(--amber-bd); }
+.gw-toast-done { background: linear-gradient(var(--green-bg), var(--green-bg)), var(--surface); }
+.gw-toast-failed { background: linear-gradient(var(--red-bg), var(--red-bg)), var(--surface); }
+.gw-toast-unknown { background: linear-gradient(var(--amber-bg), var(--amber-bg)), var(--surface); color: color-mix(in srgb, var(--amber) 60%, var(--text-1)); }
 .toast-web-server { bottom: 92px; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+/* … and they keep above the bar at the bottom of a phone (.bottom-nav) */
+@media (max-width: 900px) {
+  .toast, #gw-update-toast-stack { bottom: calc(64px + env(safe-area-inset-bottom) + 12px); }
+  .toast-web-server { bottom: calc(64px + env(safe-area-inset-bottom) + 80px); }
+}
 
 /* ─── HSTS (hs-) ─── */
 /* Aurora overrides for the HSTS controls and dialogs. The base hs- block
