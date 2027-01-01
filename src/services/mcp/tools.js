@@ -136,6 +136,7 @@ const SENTENCE = {
   stopped: 'The person has stopped Claude Code in GateControl.',
   invalid: 'The request does not fit. See the parameters of this tool.',
   no_change: 'It is like that already. Nothing to do.',
+  home_choice: 'The gateways of this home are set up differently, and the person has not said yet which DNS filter holds. Only they can: on the page of a gateway in GateControl, tab "DNS-Filter". Tell them.',
   home_differs: 'The gateways of this home are just being made alike. Try again in a few minutes.',
   too_soon: 'This was done for the same gateway a moment ago. Wait as long as `seconds` says.',
   managed: 'This belongs to another program that manages it. It has to be changed there.',

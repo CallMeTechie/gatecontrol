@@ -250,6 +250,12 @@ in GateControl erklärt das.
 
 **Prüfen:** In der „Prüfung“ der Anleitung steht „Router zeigt auf das Gateway“.
 
+**Zweites Gateway zu Hause:** Der Filter gilt für alle Gateways im Heimnetz. Waren beide schon
+verschieden eingerichtet, fragt der Reiter „DNS-Filter“: „Welcher Werbefilter gilt zu Hause?“ Bis
+du wählst, behält jedes Gateway seinen Stand. Der ersetzte Stand bleibt eine Woche aufgehoben,
+„Zurückholen“ bringt ihn zurück. Gehört ein Gerät an beiden verschiedenen Personen, steht es in
+derselben Auswahl.
+
 ## VPN-Namen im Heimnetz
 
 **Wofür:** Jedes VPN-Gerät hat einen Namen, zum Beispiel

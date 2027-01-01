@@ -63,6 +63,7 @@ const CORE_DEFAULTS = {
   dhcp_alarm: { priority: 'critical' },
   dhcp_warn: { priority: 'high' },
   dhcp_state: { priority: 'info' },
+  home_choice: { priority: 'high' },
   // step 4 „Ausfallschutz“: taken over / sync disturbed / backup took over high; partner back, sync fine silent (recovery)
   dhcp_ha: { priority: 'high' },
   // step 5 „Haus-Failover“: over LTE high, the all-clear silent (recovery); the router address moved high; volume normal

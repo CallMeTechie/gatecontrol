@@ -126,6 +126,7 @@ const CATALOGUE = [
     // phase 3b: the DNS filter of a gateway stopped answering (gateway offline
     // longer than 5 minutes, port 53 taken) — and its return
     { id: 'dns_filter', types: ['dns_filter_down', 'dns_filter_up'] },
+    { id: 'home_choice', types: ['home_choice'] },
     // Notleitung (docs/feature-uplink-failover.md): the landline of a home network is gone and the gateways
     // use the backup router ("Internet ausgefallen – Notleitung aktiv"), the silent all-clear ("wieder
     // normal"); the backup line itself failed / works again, the landline is unstable, the volume at 80 % / used up
