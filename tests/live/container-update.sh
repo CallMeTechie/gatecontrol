@@ -37,7 +37,7 @@ offer() { docker tag "$1" "$REPO:latest"; docker push -q "$REPO:latest" >/dev/nu
 
 say "1. an installation from before"
 cp "$DIR/old/deploy/.env.example" "$DIR/.env"
-sed -i 's#^GC_BASE_URL=.*#GC_BASE_URL=https://gate.internal#; s#^GC_ADMIN_PASSWORD=.*#GC_ADMIN_PASSWORD=Live-Test-Pass-1!#' "$DIR/.env"
+sed -i 's#^GC_BASE_URL=.*#GC_BASE_URL=https://gate.internal#; s#^GC_ADMIN_PASSWORD=.*#GC_ADMIN_PASSWORD=Live-Test-Pass-1!#; s#^GC_WG_HOST=.*#GC_WG_HOST=192.0.2.10#' "$DIR/.env"
 cat > "$DIR/docker-compose.yml" <<EOF
 services:
   gatecontrol:

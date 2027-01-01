@@ -142,16 +142,25 @@ describe('what an address gives', () => {
 });
 
 describe('the port', () => {
-  it('failures count together, however many addresses are named; over the web server each address has its own', async () => {
+  it('wrong passwords count together, however many addresses are named; one address alone shuts nobody out, and nothing else counts', async () => {
     const config = require('../config/default');
     config.auth.rateLimitLogin = 1;
     const most = config.auth.rateLimitLogin * 60;
-    const wrong = (where, i) => ask(where, '/api/v1/client/mcp/token', { method: 'POST', body: {}, headers: where === 'port' ? { 'x-forwarded-for': `203.0.${i >> 8}.${i & 255}` } : caddy(`203.0.${i >> 8}.${i & 255}`) });
+    const post = (where, url, ip, more = {}) => ask(where, url, { method: 'POST', body: { code: 'XXXX-XXXX' }, headers: { ...(where === 'port' ? { 'x-forwarded-for': ip } : caddy(ip)), ...more } });
+    const PAIR = '/api/v1/gateway/pair';
+    // nonsense, and one address that goes on and on
+    for (let i = 0; i < most + 10; i++) { assert.equal((await post('port', '/gibt-es-nicht', '93.184.216.1')).status === 429, false); await post('port', PAIR, '93.184.216.2'); }
+    assert.equal((await post('port', PAIR, '93.184.216.2')).status, 429, 'its own budget');
+    assert.notEqual((await post('port', PAIR, '93.184.216.3')).status, 429);
     let last;
-    for (let i = 0; i <= most; i++) { last = (await wrong('port', i)).status; if (last === 429) break; }
+    let n = 0;
+    for (; n <= most; n++) { last = (await post('port', PAIR, `93.184.217.${n}`)).status; if (last === 429) break; }
     assert.equal(last, 429);
-    assert.notEqual((await wrong(SOCK, 1)).status, 429);
-    assert.equal((await ask('port', '/health')).status !== 429, true, 'looking is not guessing');
+    assert.ok(n > most / 2, String(n));
+    // only guessing is held up, and only there
+    assert.notEqual((await post('port', '/api/v1/client/mcp/token', '93.184.216.4', { authorization: `Bearer ${token}` })).status, 429);
+    assert.notEqual((await ask('port', '/health')).status, 429);
+    assert.notEqual((await post(SOCK, PAIR, '93.184.216.5')).status, 429);
   });
 
   it('WebSockets work on both ways', async () => {
