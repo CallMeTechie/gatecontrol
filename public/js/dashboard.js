@@ -986,6 +986,7 @@
     cooldown: ['autoupdate.trigger_cooldown', 'Just requested — please wait a moment.'],
     stale_no_cron: ['autoupdate.not_configured', 'Auto-update not set up'],
     not_manual_mode: ['autoupdate.trigger_not_manual', 'Only in Manual mode or with a maintenance window.'],
+    backup_running: ['autoupdate.err.backup_running', 'A backup is running. Please wait until it is done.'],
   };
   function triggerAuUpdate() {
     window.api.post('/api/system/auto-update/trigger', {}).then(function (j) {

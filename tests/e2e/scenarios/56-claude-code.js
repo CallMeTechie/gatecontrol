@@ -108,7 +108,7 @@ module.exports = (ctx) => {
         await page.click('.clc-dialog .gcd-foot .btn');
         step('claude: connected', await has('Claude ist verbunden') && await has('Konto demo auf debian-werkstatt'));
         const shown = await page.$$eval('.clc-seg button', (l) => l.map((n) => n.textContent + n.getAttribute('aria-pressed')).join());
-        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Fragenfalse,Austrue,Fragenfalse,Austrue' && !(await page.$('#clc-body :disabled')) && await has('Zugriff auf Zeit'), shown);
+        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Fragentrue,Ausfalse,Fragenfalse,Austrue,Fragenfalse,Austrue' && !(await page.$('#clc-body :disabled')) && await has('Zugriff auf Zeit'), shown);
         await pics('5-verbunden');
 
         // ── What it may do ──
@@ -341,6 +341,20 @@ module.exports = (ctx) => {
         await look('pools.gateways', { pool: group.pool, gateways: `${group.second},${ids.gateway}` }, 'Das neue Gateway ist schneller.', ['Gateways eines Verbunds ändern', 'Arbeitet normalerweise', 'Springt ein', 'Das gilt sofort'], '61-verbund-reihenfolge');
         await look('pools.dissolve', { name: 'Zuhause', to: group.second }, 'Das alte Gateway kommt weg.', ['Gateway-Verbund auflösen', 'Führt danach über', 'hängt danach an diesem einen Gateway', 'lässt sich nicht zurücknehmen'], '62-verbund-weg');
         await world({ claude: { pool: false } });
+        // ── Backup and updates ──
+        await world({ claude: { backup: 'fresh' } });
+        await look('backups.run', {}, 'Ich will vor der Änderung an den Webadressen einen Stand zum Zurückgehen.', ['Sicherung starten', 'NAS im Keller', 'Nur die neueste', 'Ältere Sicherungen werden danach gelöscht'], '70-sicherung');
+        await look('server.update', {}, 'Die neue Version behebt den Fehler mit der Pinnwand.', ['GateControl aktualisieren', '1.406.0', '1.407.0', 'Geprüft, lesbar und vollständig', 'Das VPN wird getrennt', 'auch außerhalb des Wartungsfensters'], '71-update');
+        await world({ claude: { calm: true } });
+        const verify = await change('backups.verify', { target: 1 }, 'Die Sicherung wurde seit dem Umzug des NAS nicht geprüft.');
+        await page.goto(`${B}/claude-code/${verify.request}`);
+        await visible(page, '.clc-askbuttons .btn-primary');
+        await pics('72-sicherung-pruefen');
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: what the check found out', await has('Erledigt') && await has('Ergebnis') && await has('Lesbar und vollständig') && await has('Geräte: 14, Webadressen: 23, Personen: 4') && await has('48 MB'), await page.textContent('#clc-body'));
+        await pics('73-ergebnis');
+        await world({ claude: { backup: 'old' } });
+        await look('server.update', {}, 'Die neue Version behebt den Fehler mit der Pinnwand.', ['23 Tage alt', 'Starte vor dem Update zuerst eine neue', 'Liegt nur auf diesem Server'], '74-update-alte-sicherung');
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));
