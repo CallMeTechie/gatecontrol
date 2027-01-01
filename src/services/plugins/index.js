@@ -335,7 +335,7 @@ async function install(token, opts = {}) {
     // the database limit of this version (plugin.json storage.maxMB) — also for its migrations
     await storage.setLimit(m.id, m.storage ? m.storage.maxBytes : LIMITS.dbMaxBytes);
     if (a.migrations.length) {
-      await storage.forPlugin(m.id).call('migrate', { list: a.migrations.map(({ version, name, sql }) => ({ version, name, sql })) }, TIMEOUTS.db * 6);
+      await storage.forPlugin(m.id).call('migrate', { list: a.migrations.map(({ version, name, sql }) => ({ version, name, sql })), follow: require('./counters').followed(m.id) }, TIMEOUTS.db * 6);
     }
     if (fs.existsSync(finalDir)) rmrf(finalDir);
     fs.renameSync(tmpDir, finalDir);
@@ -537,6 +537,7 @@ async function removeInstalled(p, mode) {
     require('./legacy').forget(id);
     require('../kiosk').forgetPlugin(id);
     require('./setupNotices').forget(id);
+    require('./counters').forget(id);
   }
   // An uninstalled plugin marks nobody as a kiosk user any more.
   require('../kiosk').invalidate();
