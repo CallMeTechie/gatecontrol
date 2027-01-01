@@ -5367,6 +5367,28 @@ const migrations = [
       UPDATE peers SET last_user_id = COALESCE((SELECT id FROM users WHERE id = peers.user_id AND system_account IS NULL), 0);`,
     detect: (db) => hasColumn(db, 'peers', 'last_user_id'),
   },
+  {
+    version: 194,
+    name: 'plugin_action_runs',
+    // Quick actions one plugin ran through another whose result comes later (services/plugins/actionResults.js): open until the
+    // result was handed over, two hours at most. Times in milliseconds. In no backup.
+    sql: `
+      CREATE TABLE IF NOT EXISTS plugin_action_runs (
+        run_id TEXT PRIMARY KEY,
+        caller TEXT NOT NULL,
+        target TEXT NOT NULL,
+        action TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        interactive INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        result TEXT,
+        message TEXT,
+        reported_at INTEGER,
+        tries INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_plugin_action_runs_pair ON plugin_action_runs(caller, target);`,
+    detect: (db) => tableExists(db, 'plugin_action_runs'),
+  },
 ];
 
 module.exports = { migrations };
