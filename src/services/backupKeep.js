@@ -5,18 +5,23 @@
 // their number, stays as it is: time rules, profiles of the DNS filters, the settings of a gateway at home, passkeys, connected
 // accounts … Most of that is in no backup.
 //
-// The same is: a device with the same key (a gateway also by its sign-in), a person with the same user name, number and day it was
+// The same is: a device with the same key (a gateway also by its sign-in; with new keys since: the moment it was made, and its
+// name or address in the VPN), a person with the same user name, number and day it was
 // made, an entry with the same kind and domain (without one: protocol and port), a device group with the same name. Each of them only
 // once on both sides. Anything else comes back as new. The keys and the sign-in of a device are those of today: that is what it has.
 //
-// A lock never gets looser by it: who or what is locked today stays locked, and what only could be it (backupRules.js) as well.
+// A lock never gets looser by it: who or what is locked today stays locked, or ends when it does today, also what only could be it
+// (a device: backupRules.js; an account: the same number and moment, or the same name). Whoever is locked today and is nobody of
+// the file is named before. A device has the access it has today, or none; the one in the file does not come back.
 //
 //   look(data)                          for the preview and the summary after it
 //   keep(db, data)                      at the beginning of the restore, in its transaction
 //   kept.clear(table)                   instead of DELETE FROM table: all but the rows that stay
 //   kept.settle(table, fromFile, id)    the row was inserted as `id` → the number it has from now on
 //   kept.sameId(id)                     a device that keeps its row?
+//   kept.clearTokens(), .hasToken(t)    the accesses of the devices that stay, and whether one of the file is left out for them
 //   kept.done({ userIdByName })         everything is back
+//   known(data)                         { peer, route }: Map(number today → row in the file), for backupRules.js
 
 const { getDb } = require('../db/connection');
 const logger = require('../utils/logger');
@@ -33,16 +38,18 @@ const TABLES = Object.freeze({
   bridges: ['bridge_backlog', 'bridge_inbox', 'bridge_media', 'bridge_rooms', 'bridge_txns'],
   // hangs on a device, a person or an entry and is in no file: stays with them
   stays: ['admin_passkeys', 'cache_stats_day', 'client_layouts', 'cloud_connections', 'device_users', 'dhcp_events', 'dhcp_ha_certs', 'dhcp_leases', 'dns_reports', 'dns_stats_day', 'edge_assignments', 'edge_logs', 'gateway_ble_sensors',
-    'gateway_cache', 'gateway_dns', 'gateway_edge', 'gateway_features', 'gateway_pool_members', 'gateway_transcode', 'gateway_zigbee_devices', 'home_cache_have', 'home_camera_events', 'home_camera_gateways', 'home_cameras', 'home_internet',
+    'gateway_cache', 'gateway_dns', 'gateway_edge', 'gateway_features', 'gateway_transcode', 'gateway_zigbee_devices', 'home_cache_have', 'home_camera_events', 'home_camera_gateways', 'home_cameras', 'home_internet',
     'inetq_hourly', 'inetq_outages', 'inetq_samples', 'inetq_speedtests', 'mqtt_accounts', 'netwatch_devices', 'notify_email_subscriptions', 'notify_routes', 'peer_traffic_snapshots', 'plugin_kiosk_users', 'presence_consent', 'presence_state', 'print_devices', 'route_auth_share_links', 'uplink_events', 'user_bridge_accounts', 'user_bridge_selves',
     'wlan_events', 'wlan_incidents'],
+  // as today, and what only the file has is added (backupTargets.js, backupZones.js)
+  adds: ['domains', 'egress_routes', 'gateway_pool_members', 'gateway_pools'],
   // ends with a restore, also for those that stay: sign-ins, codes that wait, what somebody sent in or printed, and public links of
   // plugins: their data comes from the file, and a number may mean something else in it
   goes: ['assistant_conversations', 'assistant_runs', 'client_enrollment_codes', 'device_locations', 'directory_runs', 'directory_sync_state', 'gateway_pairing_codes', 'household_sessions', 'kiosk_devices', 'kiosk_pair_codes', 'mcp_agents',
     'mcp_factors', 'peer_endpoints_seen', 'plugin_action_runs', 'plugin_public_link_events', 'plugin_public_link_files', 'plugin_public_link_uploads', 'plugin_public_links', 'portal_pin_failures', 'print_jobs', 'portal_tickets', 'print_ocr', 'print_scans', 'rdp_sessions', 'route_app_tickets', 'route_auth_otp', 'route_auth_sessions', 'support_bundles', 'user_invites'],
   // in no file, and not touched: names others by their number, if at all
   alone: ['access_rules', 'activity_log', 'admin_totp_used', 'ai_requests', 'assistant_action_stats', 'assistant_experience', 'assistant_observations', 'assistant_orders', 'assistant_plan_events', 'assistant_plan_steps', 'assistant_plans',
-    'assistant_reports', 'assistant_watch_events', 'assistant_watch_memory', 'assistant_watch_mutes', 'backup_targets', 'con10er_installations', 'domains', 'egress_routes', 'gateway_pool_events', 'gateway_pools', 'home_alarm_events',
+    'assistant_reports', 'assistant_watch_events', 'assistant_watch_memory', 'assistant_watch_mutes', 'backup_targets', 'con10er_installations', 'gateway_pool_events', 'home_alarm_events',
     'home_cache_blobs', 'ip_block_failures', 'ip_block_strikes', 'log_problems', 'log_saved_views', 'login_attempts', 'mcp_accesses', 'mcp_actions', 'mcp_marks', 'mcp_reads', 'mcp_request_steps', 'mcp_requests', 'mcp_tokens', 'mcp_web',
     'migration_history', 'net_trials', 'notification_deliveries', 'notifications', 'notify_action_calls', 'notify_device_prefs', 'notify_family_routes', 'notify_media', 'notify_rules', 'notify_subscriptions', 'notify_user_prefs',
     'plugin_legacy_imports', 'plugin_licenses', 'plugin_logs', 'plugin_media', 'plugin_media_areas', 'plugin_media_changes', 'plugin_media_gone', 'plugin_notice_acks', 'remote_listeners', 'remote_recordings',
@@ -52,6 +59,12 @@ const TABLES = Object.freeze({
 
 /** Number and the moment it was made: the same account, whatever it is called now. */
 const personKey = (r, today) => { const n = today ? r.id : r.user_ref; return n && r.created_at ? `${n} ${r.created_at}` : null; };
+const address = (r) => String(r.allowed_ips || '').split(',')[0].split('/')[0].trim();
+/** The same kind of device, made in the same moment */
+const made = (r) => (r.created_at ? `${r.peer_type || 'regular'} ${r.created_at}` : null);
+const ends = (x) => { const t = x ? Date.parse(/Z|[+-]\d\d:?\d\d$/.test(x) || !/\d:\d/.test(x) ? x : `${x.replace(' ', 'T')}Z`) : NaN; return Number.isNaN(t) ? Infinity : t; };
+const sooner = (a, b) => (ends(a) <= ends(b) ? a || b || null : b);
+const on = (x) => !(x === 0 || x === false || x === '0');
 const list = (x) => (Array.isArray(x) ? x.filter((r) => r && typeof r === 'object') : []);
 const lower = (x) => String(x || '').trim().toLowerCase();
 /**
@@ -63,10 +76,12 @@ const KINDS = {
   peers: {
     rows: (d) => { const hash = new Map(list(d.gateway_meta).map((m) => [m.peer_name, m.api_token_hash])); return list(d.peers).map((p) => ({ ...p, _from: p, _hash: p.peer_type === 'gateway' ? hash.get(p.name) : null })); },
     today: (db) => db.prepare('SELECT p.*, gm.api_token_hash AS _hash FROM peers p LEFT JOIN gateway_meta gm ON gm.peer_id = p.id ORDER BY p.id').all(),
-    keys: [(r) => r.public_key && `${r.peer_type || 'regular'} ${r.public_key}`, (r) => r.peer_type === 'gateway' && r._hash],
+    keys: [(r) => r.public_key && `${r.peer_type || 'regular'} ${r.public_key}`, (r) => r.peer_type === 'gateway' && r._hash, made],
+    // with other keys: nobody else was made in that moment, and the name or the address in the VPN is the same
+    also: (f, t) => lower(f.name) === lower(t.name) || (!!address(f) && address(f) === address(t)),
     free: (db, id) => db.prepare("UPDATE peers SET public_key = 'restore:' || id, hostname = NULL WHERE id = ?").run(id),
     // locked today: stays so, whatever the file says
-    over: (was, row) => ({ public_key: was.public_key, private_key_encrypted: was.private_key_encrypted, preshared_key_encrypted: was.preshared_key_encrypted, keys_rotated_at: was.keys_rotated_at, keys_fetched_at: was.keys_fetched_at,
+    over: (was, row) => ({ public_key: was.public_key, private_key_encrypted: was.private_key_encrypted, preshared_key_encrypted: was.preshared_key_encrypted, keys_rotated_at: was.keys_rotated_at, keys_fetched_at: was.keys_fetched_at, expires_at: sooner(was.expires_at, row.expires_at),
       ...(!was.enabled && row.enabled ? { enabled: 0, off_reason: was.off_reason, license_disabled: was.license_disabled } : {}), ...(was.new_keys ? { new_keys: 1 } : {}) }),
   },
   users: {
@@ -83,6 +98,7 @@ const KINDS = {
   },
 };
 
+const lockedAccount = (today, f) => today.find((t) => !t.enabled && ((personKey(t, true) && personKey(t, true) === personKey(f, false)) || lower(t.username) === lower(f.username))) || null;
 const once = (rows, keyOf) => { const m = new Map(); for (const r of rows) { const k = keyOf(r); if (k) m.set(k, m.has(k) ? null : r); } return m; };
 /** → Map of the row in the file → the row of today that is the same */
 function same(db, kind, data) {
@@ -93,11 +109,11 @@ function same(db, kind, data) {
   const taken = new Set();
   for (const key of K.keys) {
     const then = once(file, (r) => key(r, false));
-    for (const [k, t] of once(today, (r) => key(r, true))) { const f = t && then.get(k); if (f && !out.has(f._from || f) && !taken.has(t.id)) { out.set(f._from || f, t); taken.add(t.id); } }
+    for (const [k, t] of once(today, (r) => key(r, true))) { const f = t && then.get(k); if (f && !out.has(f._from || f) && !taken.has(t.id) && (key !== made || K.also(f, t))) { out.set(f._from || f, t); taken.add(t.id); } }
   }
   // the key of one gateway and the sign-in of another: neither
   if (kind === 'peers') {
-    const [key, hash] = K.keys.map((k) => once(today, (r) => k(r, true)));
+    const [key, hash] = K.keys.slice(0, 2).map((k) => once(today, (r) => k(r, true)));
     for (const f of file) { const [a, b] = [key.get(K.keys[0](f)), hash.get(K.keys[1](f))]; if (a && b && a.id !== b.id) out.delete(f._from); }
   }
   // a name twice: the file itself tells its devices apart by the name alone
@@ -107,9 +123,9 @@ function same(db, kind, data) {
   return { today, file: file.map((f) => f._from || f), same: out };
 }
 
-// Settings that say how things are today, not how somebody wants them.
 // What a gateway signs in with, and new keys that wait for it
 const SIGN_IN = ['api_token_hash', 'push_token_encrypted', 'rekey_public_key', 'rekey_private_key_encrypted', 'rekey_preshared_key_encrypted', 'rekey_mode', 'rekey_requested_at', 'rekey_done_at', 'rekey_expired_at'];
+// Settings that say how things are today, not how somebody wants them.
 const TODAY = ['dhcp_nobody', 'dhcp_twice', 'home_choice'];
 /** Does it hand out the addresses at home right now? */
 function assigns(id) { try { return require('./homeDhcp').settingsOf(id).stage === 'on'; } catch { return false; } }
@@ -119,6 +135,11 @@ function assigns(id) { try { return require('./homeDhcp').settingsOf(id).stage =
  *   home       { keeps, bare, gone, assigns }  gateways: with the settings at home as today, without them, not in the file, … of those
  *              that hand out addresses right now
  *   locked     devices and accounts that are locked today and not in the file, and stay locked
+ *   unlocked   … that are locked today and nobody of the file, while it has some that are nobody of today: perhaps one of them
+ *   no_admin   nobody would be left who is an administrator, on, and has a password: refused
+ *   admins     accounts that are administrator in the file and not today
+ *   opens      entries that are reached from the internet by the file, and not today
+ *   accesses   accesses without a device that do not exist today
  *   accounts   { passkeys, connected }  accounts that keep what they have today
  *   people     people of today who are not in the file, but own devices or are in a profile: the devices stay in it, without them
  */
@@ -132,8 +153,27 @@ function look(data) {
   const users = same(db, 'users', d);
   const ids = [...users.same.values()].map((u) => u.id);
   const count = (table) => (ids.length ? db.prepare(`SELECT COUNT(DISTINCT user_id) AS n FROM ${table} WHERE user_id IN (${ids.map(() => '?').join(',')})`).get(...ids).n : 0);
-  const locked = [...peers.same, ...users.same].filter(([f, t]) => !t.enabled && f.enabled !== 0 && f.enabled !== false).map(([, t]) => t.display_name || t.name || t.username);
+  const nameOf = (t) => t.display_name || t.name || t.username;
+  const routes = same(db, 'routes', d);
+  // devices: surely the same, or who it could be
+  const at = places(RULE_KINDS.peer, peers.today, peers.file, new Map([...peers.same].map(([f, t]) => [t.id, f])));
+  const over = (t) => !t.enabled || ends(t.expires_at) <= Date.now();
+  const shut = peers.today.filter(over);
+  const shutIn = users.today.filter((t) => !t.enabled);
+  const found = (t) => users.file.filter((f) => lockedAccount([t], f));
+  const isNew = (f) => !users.today.some((t) => (personKey(t, true) && personKey(t, true) === personKey(f, false)) || lower(t.username) === lower(f.username));
+  const locked = [...shut.filter((t) => at.to.has(t) && at.to.get(t).some((f) => on(f.enabled))), ...shutIn.filter((t) => found(t).some((f) => on(f.enabled)))].map(nameOf);
+  const unlocked = [...(at.open.length ? shut.filter((t) => !at.to.has(t)) : []), ...(users.file.some(isNew) ? shutIn.filter((t) => !found(t).length) : [])].map(nameOf);
+  const active = (f) => on(f.enabled) && !lockedAccount(users.today, f);
+  const now = (f) => users.today.find((t) => personKey(t, true) && personKey(t, true) === personKey(f, false)) || users.today.find((t) => lower(t.username) === lower(f.username)) || null;
+  const here = users.same.size > 0; // a file of this server: somebody who is missing today was deleted
+  const admins = users.file.filter((f) => f.role === 'admin' && active(f) && (now(f) ? now(f).role !== 'admin' : here)).map(nameOf);
+  const open = (x) => on(x.enabled) && !!x.external_enabled && x.external_enabled !== '0';
+  const opens = routes.file.filter((f) => open(f) && (routes.same.has(f) ? !open(routes.same.get(f)) : routes.same.size > 0)).map(RULE_KINDS.route.label);
+  const hashes = new Set(db.prepare('SELECT token_hash FROM api_tokens').all().map((t) => t.token_hash));
+  const accesses = list(d.api_tokens).filter((t) => !t.peer_name && !hashes.has(t.token_hash)).map((t) => t.name || '–');
   return {
+    unlocked: [...new Set(unlocked)], admins: [...new Set(admins)], opens: [...new Set(opens)], accesses, no_admin: users.file.length > 0 && !users.file.some((f) => f.role === 'admin' && active(f)),
     home: { keeps: gateways.then.filter((p) => peers.same.has(p)).map((p) => p.name), bare: gateways.then.filter((p) => !peers.same.has(p)).map((p) => p.name), gone: gone.map((g) => g.name), assigns: gone.filter((g) => assigns(g.id)).map((g) => g.name) },
     locked: [...new Set(locked)], accounts: { passkeys: count('admin_passkeys'), connected: count('cloud_connections') }, people: missing(db, users),
   };
@@ -167,6 +207,10 @@ function keep(db, data) {
   const signIn = [...stays].map((id) => db.prepare('SELECT * FROM gateway_meta WHERE peer_id = ?').get(id)).filter(Boolean);
   const ended = (() => { try { return require('./homeDhcp').endsWith(found.peers.today.filter((t) => t.peer_type === 'gateway' && !stays.has(t.id)).map((t) => t.id)); } catch { return []; } })();
   const ofToday = TODAY.map((k) => db.prepare('SELECT * FROM settings WHERE key = ?').get(k)).filter(Boolean);
+  // accesses: of devices that stay as today; without a device those that are in both, as today
+  const inFile = list(data.api_tokens).filter((t) => !t.peer_name).map((t) => t.token_hash);
+  const tokens = db.prepare('SELECT * FROM api_tokens').all().filter((t) => (t.peer_id ? stays.has(t.peer_id) : inFile.includes(t.token_hash)));
+  const stayNames = new Set([...found.peers.same.keys()].map((f) => f.name));
   for (const [table, s] of Object.entries(found)) {
     for (const [f, t] of s.same) { byRow.set(f, t.id); was.set(`${table} ${t.id}`, t); }
     const ids = [...s.same.values()].map((t) => t.id);
@@ -188,6 +232,8 @@ function keep(db, data) {
 
   return {
     sameId: (id) => stays.has(Number(id)),
+    clearTokens() { db.prepare(`DELETE FROM api_tokens WHERE id NOT IN (${tokens.map(() => '?').join(',')})`).run(...tokens.map((t) => t.id)); },
+    hasToken: (t) => !!t && (t.peer_name ? stayNames.has(t.peer_name) : tokens.some((x) => x.token_hash === t.token_hash)),
     clear(table) {
       const ids = [...found[table].same.values()].map((t) => t.id);
       db.prepare(`DELETE FROM ${table} WHERE id NOT IN (${ids.map(() => '?').join(',')})`).run(...ids);
@@ -206,7 +252,11 @@ function keep(db, data) {
       const { person, sure } = personOf(db, names, userIdByName);
       const put = (t, r) => { const c = Object.keys(r); db.prepare(`INSERT OR IGNORE INTO ${t} (${c.join(', ')}) VALUES (${c.map(() => '?').join(', ')})`).run(...c.map((k) => r[k])); };
       people(db, owners, person, frozen);
-      for (const x of pauses) if (person(x.user_id)) put('home_internet', { ...x, user_id: person(x.user_id) });
+      // a pause goes by the name as well, more time only to who is surely the same
+      for (const x of pauses) { const u = x.kind === 'pause' ? person(x.user_id) : sure(x.user_id); if (u) put('home_internet', { ...x, user_id: u }); }
+      // gone with an account of another name: back for whoever it is surely; an access of somebody who is nobody now ends
+      for (const t of tokens) { const u = t.user_id == null ? null : sure(t.user_id); if (t.user_id == null || u) put('api_tokens', { ...t, user_id: u, set_up_by: t.set_up_by == null ? null : sure(t.set_up_by) }); }
+      if (found.users.file.length) strangers(db, [...names.keys()].filter((id) => sure(id) !== id));
       for (const x of consents) if (sure(x.user_id)) put('presence_consent', { ...x, user_id: sure(x.user_id) });
       // the accesses of the devices come from the file, with other numbers
       const token = db.prepare('SELECT id FROM api_tokens WHERE token_hash = ?');
@@ -224,9 +274,40 @@ function keep(db, data) {
       vpnProfiles(db, found.peers.today, device, person);
       // locked today, and only perhaps the same: locked as well
       for (const t of found.peers.today) if (!t.enabled && !was.has(`peers ${t.id}`)) for (const id of device(t.id)) db.prepare('UPDATE peers SET enabled = 0, off_reason = ? WHERE id = ? AND enabled = 1').run(t.off_reason, id);
+      for (const t of found.peers.today) if (t.expires_at && !was.has(`peers ${t.id}`)) for (const id of device(t.id)) { const p = db.prepare('SELECT expires_at AS at FROM peers WHERE id = ?').get(id); db.prepare('UPDATE peers SET expires_at = ? WHERE id = ?').run(sooner(t.expires_at, p.at), id); }
+      for (const u of db.prepare('SELECT id, id AS user_ref, username, created_at FROM users WHERE enabled = 1').all()) { const t = found.users.file.length && lockedAccount(found.users.today, u); if (t) db.prepare('UPDATE users SET enabled = 0, disabled_reason = ? WHERE id = ?').run(t.disabled_reason, u.id); }
       logger.info(Object.fromEntries(Object.entries(found).map(([k, s]) => [k, s.same.size])), 'backup restore: rows that stayed');
     },
   };
+}
+
+// Columns that name a person by number without a foreign key, in tables that stay as they are today. When that number is not surely
+// the same person any more, the row goes (row), or it belongs to nobody (none). tests/backup_keep.test.js: none is missing.
+const PEOPLE = Object.freeze({
+  row: { admin_totp_used: ['user_id'], notify_subscriptions: ['user_id'], notify_user_prefs: ['user_id'], notification_deliveries: ['user_id'], notify_action_calls: ['user_id'], net_trials: ['user_id'] },
+  none: { ai_requests: ['user_id'], api_tokens: ['issued_by'], assistant_orders: ['created_by'], assistant_plans: ['requested_by', 'decided_by', 'undo_by'], client_layouts: ['updated_by'], home_internet: ['actor_user_id'],
+    log_problems: ['updated_by'], log_saved_views: ['created_by'], mcp_requests: ['owner_user_id', 'decided_by'], plugin_media: ['owner_user_id'], remote_recordings: ['user_id'], remote_sessions: ['user_id'],
+    scan_findings: ['owner_user_id', 'resolved_by'], vpn_dns_pauses: ['by_user_id'] },
+  // not null, a log: 0 is nobody
+  zero: { mcp_actions: ['user_id'] },
+});
+function strangers(db, ids) {
+  if (!ids.length) return;
+  const marks = ids.map(() => '?').join(',');
+  for (const [table, columns] of Object.entries(PEOPLE.row)) for (const c of columns) db.prepare(`DELETE FROM ${table} WHERE ${c} IN (${marks})`).run(...ids);
+  for (const [how, to] of [['none', 'NULL'], ['zero', '0']]) for (const [table, columns] of Object.entries(PEOPLE[how])) for (const c of columns) db.prepare(`UPDATE ${table} SET ${c} = ${to} WHERE ${c} IN (${marks})`).run(...ids);
+  // and in lists: who hears of something, and whose files a gateway holds ready
+  const gone = new Set(ids);
+  for (const r of db.prepare('SELECT event_id, recipients FROM notify_rules').all()) {
+    let x;
+    try { x = JSON.parse(r.recipients); } catch { continue; }
+    if (x && Array.isArray(x.users) && x.users.some((u) => gone.has(Number(u)))) db.prepare('UPDATE notify_rules SET recipients = ? WHERE event_id = ?').run(JSON.stringify({ ...x, users: x.users.filter((u) => !gone.has(Number(u))) }), r.event_id);
+  }
+  for (const r of db.prepare('SELECT rowid AS id, user_ids FROM home_cache_blobs WHERE user_ids IS NOT NULL').all()) {
+    let x;
+    try { x = JSON.parse(r.user_ids); } catch { continue; }
+    if (Array.isArray(x) && x.some((u) => gone.has(Number(u)))) db.prepare('DELETE FROM home_cache_blobs WHERE rowid = ?').run(r.id);
+  }
 }
 
 /** Who an account of today is afterwards: by its number and the moment it was made (sure), else by its name. null: nobody */
@@ -286,4 +367,9 @@ function vpnProfiles(db, peers, device, person) {
   }
 }
 
-module.exports = { look, sameId, keep, TABLES };
+function known(data) {
+  const of = (kind) => new Map([...same(getDb(), kind, data || {}).same].map(([f, t]) => [t.id, f]));
+  return { peer: of('peers'), route: of('routes') };
+}
+
+module.exports = { look, sameId, keep, known, TABLES, PEOPLE };

@@ -391,7 +391,10 @@ GateControl has three kinds of backup. You find them all under “Settings” �
   your passkey or 2FA code, without either with your password.
 
 **Before you restore:** afterwards everything is as the file says. Devices you deleted since
-then get back into the VPN. Delete them once more. Locked devices and accounts stay locked.
+then get back into the VPN. Delete them once more. Locked devices and accounts stay locked
+if GateControl recognises them in the backup. The preview names all others. It also names who
+becomes administrator again and what is reachable from the internet again. Devices keep the
+access they have today.
 
 On the same server time rules, profiles, passkeys and connected accounts (such as Google) stay
 as they are today. If you restore because a stranger had access, go through the passkeys and

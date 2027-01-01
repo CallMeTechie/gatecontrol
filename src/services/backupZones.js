@@ -6,7 +6,7 @@
 //
 //   domains(db, nameOf, poolNameOf), ways(db, nameOf, poolNameOf)   → `domains`, `egress_routes` of a backup
 //   validate(data)     → [error]
-//   look(data)         → [name] of ways out that find their gateway or entry no more: off afterwards
+//   look(data, known)  → [name] of ways out that find their gateway or entry no more: off afterwards
 //   start(db, data)    at the beginning of the restore, in its transaction →
 //     .domains({ peerIdMap, poolId })   after the devices and groups; .zoneOf(host) for the rows of hosts
 //     .ways({ peerIdMap, poolId })      after the entries
@@ -44,16 +44,16 @@ function validate(data) {
 
 /** The only row that has this key */
 const only = (rows, key) => { const l = key ? rows.filter((r) => KINDS.route.sure(r) === key) : []; return l.length === 1 ? l[0] : null; };
-const isToday = (today, e) => today.some((t) => t.id === e.way_ref && t.created_at === e.created_at);
+const isToday = (today, e) => today.some((t) => (t.id === e.way_ref && t.created_at === e.created_at) || (t.name === e.name && t.vip_ip === e.vip_ip && t.lan_listen_port === e.lan_listen_port));
 /** Where a row of today went, when that is clear */
 const went = (to, rows, id) => { const r = rows.find((x) => x.id === id); const l = (r && to.get(r)) || []; return l.length === 1 ? l[0] : null; };
 
-function look(data) {
+function look(data, known = {}) {
   const db = getDb();
   const d = data || {};
   const all = (t) => db.prepare(`SELECT * FROM ${t}`).all();
   const [peers, routes, today] = [all('peers'), all('routes'), all('egress_routes')];
-  const [toPeer, toRoute] = [places(KINDS.peer, peers, list(d.peers)).to, places(KINDS.route, routes, list(d.routes)).to];
+  const [toPeer, toRoute] = [places(KINDS.peer, peers, list(d.peers), known.peer).to, places(KINDS.route, routes, list(d.routes), known.route).to];
   const names = new Set(list(d.peers).filter((p) => p.peer_type === 'gateway').map((p) => p.name));
   const pools = new Set([...list(d.gateway_pools), ...all('gateway_pools')].map((p) => p.name));
   const out = today.filter((e) => e.enabled && ((e.near_peer_id && !went(toPeer, peers, e.near_peer_id)) || !went(toRoute, routes, e.target_route_id))).map((e) => e.name);

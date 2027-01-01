@@ -11,7 +11,7 @@
 //
 //   rulesOf(db, type, id)   → the rules for the row in a backup
 //   validate(data)          → [error], for validateBackup(): a lock that nobody can read would be none
-//   look(data)              → { lost: [name], without: bool }; without: an older backup, with devices or entries that come back new
+//   look(data, known)       → { lost: [name], without: bool }; without: an older backup, with devices or entries that come back new
 //   keep(db)                at the beginning of the restore, in its transaction → { row(type, id, fromFile), done() }
 
 const { getDb } = require('../db/connection');
@@ -39,9 +39,13 @@ const KINDS = Object.freeze({
 const group = (rows, keyOf) => { const m = new Map(); for (const r of rows) { const k = keyOf(r); if (k) m.set(String(k), [...(m.get(String(k)) || []), r]); } return m; };
 
 /** Rows of before → the rows they are afterwards. { to: Map(before → [after]), sure: Set(before), open: rows of afterwards that are not surely somebody of before } */
-function places(kind, before, after) {
+/** known: Map(before → after) of those that are surely the same by more than this (backupKeep.js) */
+function places(kind, before, after, known = new Map()) {
   const to = new Map();
   const taken = new Set();
+  // after a restore: who kept its row has its number still
+  const number = new Map(after.filter((r) => r.id !== undefined).map((r) => [r.id, r]));
+  for (const r of before) { const a = known.get(r.id) || number.get(r.id); if (a) { to.set(r, [a]); taken.add(a); } }
   const pass = (keyOf, sure) => {
     const then = group(after.filter((r) => !taken.has(r)), keyOf);
     const now = group(before.filter((r) => !to.has(r)), keyOf);
@@ -82,7 +86,7 @@ function validate(data) {
 }
 
 const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
-function look(data) {
+function look(data, known = {}) {
   const db = getDb();
   const lost = [];
   let without = false;
@@ -90,7 +94,7 @@ function look(data) {
     // one that is over does nothing any more
     const ids = new Set(db.prepare("SELECT DISTINCT target_id AS id FROM access_rules WHERE target_type = ? AND enabled = 1 AND (valid_until IS NULL OR valid_until = '' OR valid_until >= ?)").all(name, today()).map((r) => r.id));
     const before = db.prepare(`SELECT * FROM ${kind.table}`).all();
-    const { sure, open } = places(kind, before, (Array.isArray((data || {})[kind.table]) ? data[kind.table] : []).filter((r) => r && typeof r === 'object'));
+    const { sure, open } = places(kind, before, (Array.isArray((data || {})[kind.table]) ? data[kind.table] : []).filter((r) => r && typeof r === 'object'), known[name]);
     if (open.length) lost.push(...before.filter((r) => ids.has(r.id) && !sure.has(r)).map(kind.label));
     if (open.some((r) => !Array.isArray(r.access_rules))) without = true;
   }
