@@ -5457,6 +5457,14 @@ const migrations = [
         BEGIN DELETE FROM mcp_device_since WHERE peer_id = OLD.id; END;`,
     detect: (db) => tableExists(db, 'mcp_grants') && tableExists(db, 'mcp_device_since') && tableExists(db, 'mcp_freed_names') && hasColumn(db, 'mcp_requests', 'grant_id'),
   },
+  {
+    version: 197,
+    name: 'mcp_maintenance_off',
+    // Claude Code may start backups and updates (docs/feature-mcp.md „Sicherung und Updates (F7)“): for an access from before only
+    // once its person has switched it on. Until now the area had nothing in it.
+    sql: `UPDATE mcp_accesses SET areas = json_set(areas, '$.maintenance', 'off') WHERE json_valid(areas) AND json_type(areas) = 'object';`,
+    detect: () => false,
+  },
 ];
 
 module.exports = { migrations };

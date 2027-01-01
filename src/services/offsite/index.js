@@ -834,6 +834,7 @@ function remoteNameTime(name) {
 async function verifyTarget(id) {
   const row = getRow(id);
   if (!row) throw new OffsiteError('NOT_FOUND', 'target not found', 404);
+  let looked = null; // the archive it is about
   try {
     const passphrase = getPassphrase();
     if (!passphrase) throw new OffsiteError('PASSPHRASE_NOT_SET', 'set the off-site passphrase first', 409);
@@ -846,6 +847,7 @@ async function verifyTarget(id) {
       .sort((a, b) => b.name.localeCompare(a.name));
     if (files.length === 0) throw new OffsiteError('NO_REMOTE_BACKUP', 'no GateControl archive on this target yet', 409);
     const newest = files[0];
+    looked = newest.name;
     if (Number(newest.size) > MAX_VERIFY_BYTES) {
       throw new OffsiteError('CORRUPT', `archive is larger than ${Math.round(MAX_VERIFY_BYTES / 1048576)} MB — not read back`, 400);
     }
@@ -924,7 +926,7 @@ async function verifyTarget(id) {
   } catch (err) {
     const code = err instanceof OffsiteError ? err.code
       : (err && err.code === 'TRANSPORT' ? 'TRANSPORT_FAILED' : 'INTERNAL');
-    recordVerify(row.id, 'failed', { code, error: shortError(err) });
+    recordVerify(row.id, 'failed', { code, error: shortError(err), ...(looked ? { file: looked } : {}) });
     publish(row.id, 'verified', { verify_status: 'failed' });
     if (err && err.code === 'TRANSPORT') {
       const e = new OffsiteError('TRANSPORT_FAILED', shortError(err), 502);
@@ -956,6 +958,16 @@ async function applyRetention(row, cfg, t, ctx, { name, complete }) {
   const doomed = files.slice(row.keep).filter((f) => f.name !== stays);
   for (const f of doomed) await t.remove(cfg, f.name, ctx);
   return doomed.length;
+}
+
+/**
+ * What applyRetention would take from target `id` once archive `name`, a complete one, is there too → their names. Asks the target and
+ * changes nothing. Throws like listRemoteFiles.
+ */
+async function goesWithNext(id, name) {
+  const { keep } = getRow(id) || {};
+  const files = (await module.exports.listRemoteFiles(id)).map((f) => f.name).filter((f) => f !== name);
+  return [name, ...files].sort((a, b) => b.localeCompare(a)).slice(keep).filter((f) => f !== name);
 }
 
 /** Upload one archive (buildArchive's file, source.js) to one target (serialised per target). */
@@ -1070,7 +1082,7 @@ async function uploadAfterBackup(localFile) {
  * created when none exists yet).
  */
 function runTarget(id) {
-  return require('../../utils/loopStall').withTask('offsite.run', () => runTargetNow(id));
+  return require('../autobackup').during(() => require('../../utils/loopStall').withTask('offsite.run', () => runTargetNow(id)));
 }
 
 async function runTargetNow(id) {
@@ -1231,6 +1243,7 @@ module.exports = {
   testTarget,
   trustTarget,
   listRemoteFiles,
+  goesWithNext,
   verifyTarget,
   staleVerifications,
   VERIFY_STALE_MS,

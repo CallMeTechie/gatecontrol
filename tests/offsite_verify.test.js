@@ -229,6 +229,7 @@ describe('the result is stored for the security check', () => {
     const row = db.prepare('SELECT last_verify_status, last_verify_detail FROM backup_targets WHERE id = ?').get(targetId);
     assert.equal(row.last_verify_status, 'failed');
     assert.equal(JSON.parse(row.last_verify_detail).code, 'CORRUPT');
+    assert.match(JSON.parse(row.last_verify_detail).file, /^gatecontrol-\d{8}-\d{6}\.gcbk$/, 'which one it was');
   });
 
   it('staleVerifications: never tested and older than 30 days count, a fresh one does not', () => {

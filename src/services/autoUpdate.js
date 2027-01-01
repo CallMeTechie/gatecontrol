@@ -164,6 +164,8 @@ function requestUpdate() {
   // update.sh then deploys immediately instead of waiting for the window.
   if (getMode() !== 'manual' && !getWindow().enabled) return { queued: false, reason: 'not_manual_mode' };
   if (getStatus().status !== 'active') return { queued: false, reason: 'stale_no_cron' }; // R1-fix #10
+  // the restart would cut off a backup
+  if (require('./autobackup').busy()) return { queued: false, reason: 'backup_running' };
   const last = settings.get('auto_update.last_trigger_at', null);
   if (last && (Date.now() - new Date(last).getTime()) < TRIGGER_COOLDOWN_MS) {
     return { queued: false, reason: 'cooldown' };                                          // R1-fix #6

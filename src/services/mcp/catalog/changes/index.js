@@ -32,6 +32,7 @@
 //   patience                 how long the endpoint may take (ms), longer than what it waits for itself; else TIMEOUT_MS of dispatch.js
 //   unseen(error)            it did not work, and state() cannot show what it left behind (error null: nobody knows why):
 //                            true → „bitte nachsehen“ instead of „as before“
+//   facts(result)            → lines like those of plan(): what it found out, for the page of the request once it is done
 //   outcome(result)          → { did?, sum? } other words for the log, when less came of it than `did` says
 //   right                    a kind of what is personal (../../personal.js) the person has to have allowed when it is laid out
 //                            („home“: it would say who is at home). Until then every call answers the same (clean)
@@ -48,7 +49,7 @@
 const { McpError } = require('../../errors');
 const plain = require('../../plain');
 
-const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'entrance', 'network', 'home', 'filter', 'household', 'uplink', 'dhcp', 'house', 'wlan', 'pools', 'updates'];
+const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'entrance', 'network', 'home', 'filter', 'household', 'uplink', 'dhcp', 'house', 'wlan', 'pools', 'updates', 'backups'];
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
 const { shown } = plain;
 
@@ -81,7 +82,7 @@ const schemaOf = (entry) => ({
 function valueOf(v) {
   if (v === null || typeof v !== 'object') return { value: shown(v) };
   const at = v.at ? { at: v.at } : {};
-  if (v.word) return { word: `mcp.word.${v.word}`, ...at, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }), ...(v.days ? { days: v.days.join(',') } : {}), ...(v.what ? { what: v.what.join(',') } : {}) };
+  if (v.word) return { word: `mcp.word.${v.word}`, ...at, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }), ...(v.counts ? Object.fromEntries(Object.entries(v.counts).map(([k, n]) => [k, Number(n) || 0])) : {}), ...(v.days ? { days: v.days.join(',') } : {}), ...(v.what ? { what: v.what.join(',') } : {}) };
   const d = v.device;
   return { value: shown(d.name), ...(v.rest ? { rest: shown(v.rest) } : {}), ...(v.owner === undefined ? {} : { owner: v.owner }), ...(d.was ? { was: shown(d.was), since: new Date(d.since).toISOString() } : {}) };
 }
@@ -115,9 +116,12 @@ function kept(end, e) {
 function free() { const t = require('../../../netTrial').running(); if (t) throw new McpError('trial_running', over(t)); }
 const over = (t) => ({ ...(t.until ? { until: t.until } : {}), ...(t.waits ? { say: 'That one is put back only when the main line of a gateway works again. Nobody knows when; the person can end it on its page.' } : {}) });
 
+const linesOf = (lines) => lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: valueOf(value), ...(kind ? { kind } : {}) }));
+
 function functionOf(id, e) {
   return Object.freeze({
     ...e, id,
+    ...(e.facts ? { facts: (result) => linesOf(e.facts(result)) } : {}),
     state: async (p, ctx) => e.state(parse(e, p, ctx), ctx),
     async prepare(given, ctx) {
       const params = parse(e, given, ctx);
@@ -127,7 +131,7 @@ function functionOf(id, e) {
       const r = await e.plan(params, now, ctx);
       return {
         params, before: now, target: r.target, effect: r.effect, always: r.always, timed: r.timed === true, single: r.single === true, claims: r.claims || [], undo: r.undo || null,
-        texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: valueOf(value), ...(kind ? { kind } : {}) })), warnings: [...(e.trial ? ['trial_first', ofGateway(e.trial) ? 'trial_gateway' : 'trial_device'] : []), ...(r.warnings || [])].map((w) => (Array.isArray(w) ? { key: `mcp.warn.${w[0]}`, params: Object.fromEntries(Object.entries(w[1]).map(([k, v]) => [k, shown(v)])) } : { key: `mcp.warn.${w}`, params: {} })),
+        texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: linesOf(r.lines), warnings: [...(e.trial ? ['trial_first', ofGateway(e.trial) ? 'trial_gateway' : 'trial_device'] : []), ...(r.warnings || [])].map((w) => (Array.isArray(w) ? { key: `mcp.warn.${w[0]}`, params: Object.fromEntries(Object.entries(w[1]).map(([k, v]) => [k, shown(v)])) } : { key: `mcp.warn.${w}`, params: {} })),
           did: { key: `mcp.did.${r.did[0]}`, params: {} }, sum: { key: `mcp.did.${r.did[0]}.sum`, params: Object.fromEntries(Object.entries(r.did[1]).map(([k, v]) => [k, shown(v)])) } },
       };
     },
