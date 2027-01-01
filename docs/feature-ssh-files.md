@@ -783,7 +783,12 @@ das erste Mal gebraucht wird.
   Die Kopie gehört dem Konto am Ziel. Das sagt die Seite vorher.
 - **Neues, das root oder einem dritten Konto gehören soll,** in einem Ordner nach Zeile 6: Weg über `move()` mit `give`, wie heute.
 - **Zusatzrechte (ACL)** zeigt SFTP nicht. Käme ein Konto nur ihretwegen durch, gilt Zeile 4. Dürfen andere über sie schreiben, sieht es aus wie ein Schreibrecht der
-  eigenen Gruppe. Darum reicht „allein in der Gruppe“ nie, wenn Inhalte an ein anderes Konto gehen (`_mayOwn`). In eine Kopie gehen Zusatzrechte nicht mit.
+  eigenen Gruppe. Darum reicht „allein in der Gruppe“ nie, wenn Inhalte an ein anderes Konto gehen (`_mayOwn`).
+- **Bekannte Grenze, Zusatzrechte beim Löschen und Umbenennen:** `shared()` verlässt sich bei einem normalen Konto und im Kanal eines Kontos weiter auf „allein in der
+  Gruppe“, sonst würde bei umask 002 Gewöhnliches abgelehnt. Im schlimmsten Fall tauscht jemand, der nur über Zusatzrechte schreiben darf, genau in diesem Augenblick einen
+  Ordner, und eine gleichnamige andere Datei desselben Kontos wird endgültig gelöscht oder umbenannt. Fremde Inhalte bekommt dadurch niemand, und root ist nicht betroffen.
+- **Bekannte Grenze, Kopien von Dateien mit Zusatzrechten:** Die Zusatzrechte selbst gehen nicht mit. SFTP nennt bei solchen Dateien an der Stelle der Gruppenrechte die Obergrenze
+  der Zusatzrechte. Die Gruppe kann an der Kopie deshalb mehr dürfen als am Original.
 
 ### Ende, Protokoll, Tests
 
