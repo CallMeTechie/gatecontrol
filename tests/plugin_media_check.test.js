@@ -117,7 +117,7 @@ describe('is everything at the target', () => {
     await areas.tick();
     for (const i of [back, cut]) { assert.equal(row(i).target_id, tid); assert.equal(fs.statSync(remote(i)).size, fs.statSync(here(i)).size); }
     assert.deepEqual(paths('teils'), entries);
-    assert.deepEqual((await missing('teils')).files.map((f) => f.path), ['bild 1.txt']);
+    assert.deepEqual(await missing('teils'), { ok: true, files: [], count: 1, others: 1, nobody: 0, sealed: false }, 'somebody else\'s: no name');
     assert.equal(logged(), 1);
     await check('teils').expect(200);
     assert.equal(logged(), 1, 'told once');
@@ -141,7 +141,7 @@ describe('is everything at the target', () => {
     assert.equal(row(ids[0]).target_id, t);
     const s = (await check(a, { send: true }).expect(200)).body;
     await areas.tick();
-    assert.deepEqual([s.area.check.none, s.result.sent, fs.existsSync(path.join(other, key(ids[0]))), (await missing(a)).files.length], [false, 1, true, 1]);
+    assert.deepEqual([s.area.check.none, s.result.sent, fs.existsSync(path.join(other, key(ids[0]))), (await missing(a)).count], [false, 1, true, 1]);
   });
   it('a target that does not answer, or only half: nothing is said and nothing changes', async () => {
     const ids = await area('stumm');
@@ -159,6 +159,70 @@ describe('is everything at the target', () => {
     // without a list (cloud storage)
     areas._setDriverForTest(async () => ({ ...real, list: undefined }));
     assert.deepEqual([(await check('stumm').expect(200)).body.result.files, ids.length], [4, 4]);
+  });
+  it('names only for whoever owns the file: the administrator their own, everybody in their portal; nobody of a sealed area; never in a notice, the log or to Claude', async () => {
+    const C = require('../src/services/plugins/mediaCheck');
+    const admin = H.db().prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get().id;
+    const anna = H.db().prepare('SELECT owner_user_id AS id FROM plugin_media WHERE owner_user_id IS NOT NULL LIMIT 1').get().id;
+    const told = [];
+    const hub = require('../src/services/notify/hub');
+    const real = hub.emitFilesMissing;
+    hub.emitFilesMissing = (x) => { told.push(x); return real(x); };
+    try {
+      for (const a of ['namen', 'versiegelt']) {
+        const ids = await area(a, 3);
+        if (a === 'versiegelt') H.db().prepare("UPDATE plugin_media_areas SET sealed = 1 WHERE area = 'versiegelt'").run();
+        H.db().prepare('UPDATE plugin_media SET owner_user_id = ? WHERE id = ?').run(admin, ids[0]);
+        H.db().prepare('UPDATE plugin_media SET owner_user_id = NULL WHERE id = ?').run(ids[2]);
+        for (const i of ids) { fs.rmSync(remote(i)); nowhere(i); }
+        await check(a).expect(200);
+      }
+    } finally { hub.emitFilesMissing = real; }
+    assert.deepEqual([(await missing('namen')).files.map((f) => f.path), (await missing('namen')).others, (await missing('namen')).nobody], [['bild 0.txt'], 1, 1]);
+    assert.deepEqual(await missing('versiegelt'), { ok: true, files: [], count: 3, others: 3, nobody: 0, sealed: true });
+    // (of earlier tests as well; of the sealed area nothing)
+    assert.equal(C.ownLost(anna).files.filter((f) => f.path === 'bild 1.txt').length, 1);
+    assert.ok(!JSON.stringify(C.ownLost(anna)).includes('bild 0'));
+    assert.deepEqual(told.map((x) => [x.userId, x.count]).sort(), [[admin, 1], [anna, 1]].sort());
+    assert.equal((await agent.get('/api/v1/me/profile/missing-files').expect(200)).body.files.every((f) => f.path === 'bild 0.txt'), true);
+    const out = [H.db().prepare("SELECT message, details FROM activity_log WHERE event_type = 'storage_files_missing'").all(), H.db().prepare("SELECT title, body, data FROM notifications WHERE event_type = 'storage_files_missing'").all(),
+      (await agent.get(`${API}/${PID}/media/areas`).expect(200)).body];
+    assert.ok(out[1].length > 0);
+    assert.ok(!/bild \d/.test(JSON.stringify(out)), 'no name');
+    // Claude: what it may look up says nothing, the names are not callable
+    const X = require('../src/services/mcp/catalog/exceptions');
+    assert.equal(X.exceptionOf('GET /plugins/:id/media/areas/:area/missing').why, 'names');
+    const { shape } = require('../src/services/mcp/shape');
+    const e = require('../src/services/mcp/catalog').all().get('plugins.storage_areas');
+    assert.ok(!/bild \d/.test(JSON.stringify(shape(out[2], e.out).value)));
+  });
+  it('while files are missing, before the first look, or with the wrong disk: no copy leaves this server, however full it is', async () => {
+    const C = require('../src/services/plugins/mediaCheck');
+    const ids = await area('halten');
+    const big = await file('halten', 'gross.bin');
+    await areas.tick();
+    const full = (on) => H.db().prepare("UPDATE plugin_media SET bytes = ?, missing_since = '2026-01-01' WHERE id = ?").run(on ? 900000000000000 : 1, big);
+    const local = () => ids.map((i) => row(i).local);
+    H.db().prepare('UPDATE plugin_media SET accessed_at = ?').run('2000-01-01T00:00:00.000Z');
+    const bytes = row(big).bytes;
+    full(true); await areas.evict();
+    assert.deepEqual(local(), [1, 1, 1, 1], 'nobody has looked yet');
+    // one is nowhere
+    H.db().prepare('UPDATE plugin_media SET bytes = ? WHERE id = ?').run(bytes, big);
+    fs.rmSync(remote(ids[0])); nowhere(ids[0]);
+    await check('halten').expect(200);
+    full(true); await areas.evict();
+    assert.deepEqual(local(), [0, 1, 1, 1], 'one is missing');
+    assert.equal((await check('halten', { known: true }).expect(200)).body.area.check.known, true);
+    await areas.evict();
+    assert.deepEqual(local(), [0, 0, 0, 0], 'known: the others may go, they are at the target');
+    H.db().prepare('UPDATE plugin_media SET bytes = ? WHERE id = ?').run(bytes, big);
+    // one more is missing: that is news
+    fs.rmSync(remote(ids[1]));
+    await check('halten').expect(200);
+    assert.ok(C.keeps().has(`${PID}/halten`));
+    assert.ok(!C.keeps().has(`${PID}/gut`));
+    await check('gut', { known: true }).expect(409);
   });
   it('by itself: each area once after the update, then once a week; readable areas have their own scan', async () => {
     const C = require('../src/services/plugins/mediaCheck');

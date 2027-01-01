@@ -490,6 +490,17 @@ function emitMcp(type, { userId, requestId, accessId, grantId, n = 0, factor, wh
   }, { route: { users: [num(userId)], unmutable: true } });
 }
 
+/** Files of a person are nowhere any more (services/plugins/mediaCheck.js): to them, without names; which ones stands in their profile. */
+function emitFilesMissing({ userId, count }) {
+  if (!num(userId) || !num(count)) return null;
+  const lang = text.userLang(num(userId));
+  return publish({
+    eventId: 'storage_problem', eventType: 'storage_files_missing', topic: 'admin_notice', source: 'system', priority: 'normal',
+    title: sanitize.title(text.t(lang, 'push.files_missing.title')), body: sanitize.body(text.t(lang, count === 1 ? 'push.files_missing.body_one' : 'push.files_missing.body', { n: String(count) })), collapseKey: `files-missing:${userId}`,
+    data: sanitize.data({ route: 'inbox', actions: [{ id: 'files_missing_look', label: text.t(lang, 'push.files_missing.look'), type: 'open_portal', target: '/portal' }] }, { core: true }).data, target: { users: [num(userId)] },
+  }, { route: { users: [num(userId)], unmutable: true } });
+}
+
 const TRIAL_NOTES = Object.freeze({ started: 'high', returned: 'high', changed: 'normal', stuck: 'high', waits: 'high' });
 /**
  * A network change on trial (services/netTrial.js), to the person who confirmed it, past every rule: whoever does not hear
@@ -1154,7 +1165,7 @@ function topicsForUser(userId, lang) {
 
 function _resetForTest() { lastEmit.clear(); }
 
-module.exports = { emitMcp, emitNetTrial,
+module.exports = { emitMcp, emitNetTrial, emitFilesMissing,
   emitActivity, webhookAllowed, publish, claimMail, sweepEmail, releaseHeld, tick, revoke, emitPlugin,
   sendManual, sendTest, resend, onAck, markRead, syncRead, topicsForUser, writeDelivery, pushRows, licensed,
   coreContext, coreTitle, coreFacts, coreBody, sendMailNow, deliverLate, fmtWhen, wlanUpdate, updateOpen, revokeOpen, _resetForTest,

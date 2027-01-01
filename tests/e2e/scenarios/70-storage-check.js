@@ -88,8 +88,30 @@ module.exports = (ctx) => {
         await page.waitForTimeout(3500);
         await pics('1-fehlen', row('werkstatt'));
         await page.click(`${row('werkstatt')} [data-action="check-names"]`);
-        step('storagecheck: their names', await until(page, () => document.querySelectorAll('.pgx-area-lost li').length === 2));
+        step('storagecheck: they belong to no account: how many, no name', await until(page, () => /2 Dateien gehören zu keinem|2 files belong to no/.test(document.querySelector('.pgx-area[data-area="werkstatt"]').textContent)) && !/Bauplan/.test(await page.textContent(row('werkstatt'))));
         await pics('2-namen', row('werkstatt'));
+
+        await page.click(`${row('werkstatt')} [data-action="check-known"]`);
+        step('storagecheck: known: the button goes, the area still says what is missing', await until(page, () => { const r = document.querySelector('.pgx-area[data-area="werkstatt"]'); return r && !r.querySelector('[data-action="check-known"]') && !!r.querySelector('[data-action="check-names"]'); }));
+
+        // whose they are sees them in the portal
+        const { chromium } = require('playwright');
+        const host = `home.${process.env.GC_DNS_DOMAIN || 'gc.internal'}`;
+        const portal = `http://${host}:${new URL(BASE).port || '80'}`;
+        const browser = await chromium.launch({ args: [`--host-resolver-rules=MAP ${host} 127.0.0.1`] });
+        try {
+          const context = await browser.newContext({ viewport: { width: 390, height: 844 }, bypassCSP: true, locale: 'de-DE' });
+          await context.route((u) => u.hostname === host, (route) => route.continue({ headers: { ...route.request().headers(), 'x-gc-portal-peer-ip': ctx.FIXTURES.portal.ip } }));
+          await context.route((u) => u.pathname === '/api/v1/portal/me/profile/missing-files', (route) => route.fulfill({ json: { ok: true, count: 2, files: [{ plugin: 'Drive', path: 'Urlaub/Strand.jpg', bytes: 2400000 }, { plugin: 'Drive', path: 'Verträge/Mietvertrag.pdf', bytes: 180000 }] } }));
+          const p = await context.newPage();
+          const link = await (await fetch(BASE + '/api/v1/client/portal-link', { method: 'POST', headers: { Authorization: `Bearer ${ctx.FIXTURES.portal.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ next: '/portal#profil' }) })).json();
+          const u = new URL(link.url);
+          await p.goto(portal + u.pathname + u.search);
+          step('storagecheck: the portal names them under the profile', await until(p, () => document.querySelectorAll('#pt-pf-missing .pt-missing li').length === 2));
+          await p.evaluate(() => window.scrollTo(0, document.getElementById('pt-pf-missing').getBoundingClientRect().top + window.scrollY - 90));
+          await p.waitForTimeout(600);
+          await shot(p, 'storagecheck-4-person-handy', false);
+        } finally { await browser.close(); }
 
         // not one of an area, and nothing else there: the wrong disk?
         fs.renameSync(disk, disk + '.off');

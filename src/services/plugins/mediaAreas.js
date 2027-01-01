@@ -1314,10 +1314,13 @@ async function evict(limit = cacheLimit()) {
   const s = slicer();
   const deadline = Date.now() + TICK_BUDGET_MS;
   const scan = new Set(); // "plugin/area" where a readable file is not on the target: looked at once
+  const keeps = require('./mediaCheck').keeps();
   let n = 0;
   for (const c of cands) {
     if (used <= limit || Date.now() > deadline) break;
     if (fetching.has(c.id) || atRisk(c.target_id)) continue;
+    // files of this area are missing, or nobody has looked yet: the copies here may be the last ones
+    if (c.stored_form === 'blocks' && keeps.has(`${c.plugin}/${c.area}`)) continue;
     await s.pause();
     if (!(await confirmed(c, scan))) continue;
     if (fetching.has(c.id) || atRisk(c.target_id)) continue;

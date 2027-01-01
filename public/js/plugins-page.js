@@ -1764,7 +1764,7 @@
     if (a.retired) return pill(t('plugins.areas.st_retired'), 'warn', true);
     if (a.state === 'unreachable') return pill(t('plugins.areas.st_unreachable'), 'crit', true);
     if (a.state === 'moving') return pill(t('plugins.areas.st_moving', { done: a.moving.done, total: a.moving.total }), 'blue', true);
-    if (a.state === 'pending') return pill(t('plugins.areas.st_pending', { count: a.pending.count }), 'warn', true);
+    if (a.state === 'pending') return pill(t(a.pending.count === 1 ? 'plugins.areas.st_pending_one' : 'plugins.areas.st_pending', { count: a.pending.count }), 'warn', true);
     if (a.check && (a.check.none || a.check.lost)) return pill(t('plugins.areas.st_missing'), 'warn', true);
     return pill(t(a.target.id == null ? 'plugins.areas.st_server' : 'plugins.areas.st_ok'), 'good', true);
   }
@@ -1825,15 +1825,27 @@
         c.here ? btn(t('plugins.areas.check_send'), { small: true, action: 'check-send', onClick: (e) => run(e, { send: true }) }) : null,
       ]));
     } else if (c.lost) {
+      const names = el('div', { class: 'pgx-area-names' });
       const box = el('div', { class: 'pgx-area-warn', role: 'alert' }, [el('p', { text: t(c.lost === 1 ? 'plugins.areas.check_lost_one' : 'plugins.areas.check_lost', { count: c.lost }) })]);
       box.appendChild(btn(t('plugins.areas.check_names'), { small: true, action: 'check-names', onClick: async (e) => {
         const b = e.currentTarget;
         const res = await req('GET', base + '/missing');
         if (!res.ok) { toast(res.error, 'error'); return; }
         b.remove();
-        box.appendChild(el('ul', { class: 'pgx-area-lost' }, res.files.map((f) => el('li', { text: f.path + (f.version ? ' · ' + t('plugins.areas.check_version', { at: fmtDateTime(f.version) }) : '') + ' · ' + P.fmtBytes(f.bytes) }))));
-        if (res.more) box.appendChild(el('p', { text: t('plugins.areas.check_more', { count: c.lost - res.files.length }) }));
+        if (res.files.length) names.appendChild(el('ul', { class: 'pgx-area-lost' }, res.files.map((f) => el('li', { text: f.path + (f.version ? ' · ' + t('plugins.areas.check_version', { at: fmtDateTime(f.version) }) : '') + ' · ' + P.fmtBytes(f.bytes) }))));
+        const say = (key, n) => { if (n) names.appendChild(el('p', { text: t('plugins.areas.check_' + key + (n === 1 ? '_one' : ''), { count: n }) })); };
+        say(res.sealed ? 'sealed' : 'others', res.others);
+        say('nobody', res.nobody);
       } }));
+      box.appendChild(names);
+      if (!c.known) {
+        box.appendChild(el('p', { text: t('plugins.areas.check_keeps') }));
+        box.appendChild(btn(t('plugins.areas.check_known'), { small: true, ghost: true, action: 'check-known', onClick: async () => {
+          const res = await req('POST', base + '/check', { known: true });
+          if (!res.ok) { toast(res.error, 'error'); return; }
+          await rerender();
+        } }));
+      }
       out.push(box);
     }
     return el('div', { class: 'pgx-area-scanbox' }, out);

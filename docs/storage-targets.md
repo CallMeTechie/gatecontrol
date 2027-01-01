@@ -203,9 +203,16 @@ S3 and cloud storage every month, file by file), and with "Jetzt prüfen".
 Readable areas have their scan. It never deletes anything, no file and no entry.
 
 - **Missing there, still on this server:** the file goes there again.
-- **Missing there and here:** `plugin_media.lost_at`; the page shows the names
-  (`GET …/media/areas/<area>/missing`), the entry stays. Found again later, the
-  mark goes.
+- **Missing there and here:** `plugin_media.lost_at`, the entry stays. Found
+  again later, the mark goes.
+- **Names** are for whoever owns the file: an administrator sees their own
+  (`GET …/media/areas/<area>/missing`), else only how many; of a sealed area
+  nobody sees one. Each person is told how many are missing and finds the names
+  in the portal under "Mein Profil" (`GET …/me/profile/missing-files`). None is
+  in the log or in a notice, and Claude Code cannot ask for them.
+- **The cache keeps** every copy of an area nobody has looked at yet, of one with
+  the question about the disk open, and of one with missing files until the
+  administrator says "Ist mir bekannt" (`POST …/check { known: true }`).
 - **Not one file of the target is found:** it may be the wrong disk or one that
   is not mounted. Nothing goes there before the administrator says so (`POST
   …/check { send: true }`).

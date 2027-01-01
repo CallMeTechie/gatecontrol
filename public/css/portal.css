@@ -752,3 +752,6 @@ a.pt-user-link:hover { border-color: var(--accent-bd); }
   .pt-pl-body { padding: 4px 14px 14px; }
   .pt-pl-foot { padding: 10px 14px 14px; }
 }
+
+/* own files that are nowhere any more (profile) */
+.pt-missing{margin:10px 0 0; padding:0; list-style:none; display:flex; flex-direction:column; gap:10px; overflow-wrap:anywhere}

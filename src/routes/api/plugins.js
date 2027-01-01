@@ -609,15 +609,20 @@ router.post('/:id/media/areas/:area/scan', async (req, res) => {
 router.post('/:id/media/areas/:area/check', async (req, res) => {
   const x = areaParam(req, res);
   if (!x) return;
+  if (req.body && req.body.known === true) {
+    const ok = require('../../services/plugins/mediaCheck').known(x.p.id, x.area);
+    return res.status(ok ? 200 : 409).json(ok ? { ok: true, area: x.areas.info(x.p.id, x.area, { admin: true }) } : { ok: false, code: 'not_now', error: tr(req, 'plugins.areas.err_not_now', 'Not now') });
+  }
   const result = await require('../../services/plugins/mediaCheck').check(x.p.id, x.area, { send: !!req.body && req.body.send === true });
   if (!result) return res.status(409).json({ ok: false, code: 'not_now', error: tr(req, 'plugins.areas.err_not_now', 'The storage target cannot be checked now') });
   res.json({ ok: true, result, area: x.areas.info(x.p.id, x.area, { admin: true }) });
 });
 
+/** Names only of the administrator's own files, else how many (services/plugins/mediaCheck.js lost). */
 router.get('/:id/media/areas/:area/missing', (req, res) => {
   const x = areaParam(req, res);
   if (!x) return;
-  res.json({ ok: true, ...require('../../services/plugins/mediaCheck').lost(x.p.id, x.area) });
+  res.json({ ok: true, ...require('../../services/plugins/mediaCheck').lost(x.p.id, x.area, require('../../utils/principal').personId(req)) });
 });
 
 router.post('/:id/media/areas/:area/confirm-removals', async (req, res) => {

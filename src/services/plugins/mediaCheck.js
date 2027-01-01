@@ -20,7 +20,9 @@ const SHOWN = 500;
 const ROWS = `SELECT rowid AS rid, * FROM plugin_media WHERE rowid > ? AND rowid <= ? AND plugin = ? AND area = ? AND target_id = ? AND stored_form = 'blocks' AND ref_count > 0`;
 const end = () => db().prepare('SELECT COALESCE(MAX(rowid), 0) AS m FROM plugin_media').get().m;
 
-const ready = (a) => !!a && a.form === 'blocks' && a.target_id != null && !a.moving && A().usable(a.target_id);
+/** The targets that hold sealed files of an area: two while it moves. */
+const placesOf = (a) => db().prepare("SELECT DISTINCT target_id AS id FROM plugin_media WHERE plugin = ? AND area = ? AND target_id IS NOT NULL AND stored_form = 'blocks'").all(a.plugin, a.area).map((x) => x.id);
+const ready = (a) => !!a && placesOf(a).every((id) => A().usable(id));
 const running = new Set();
 
 /**
@@ -33,38 +35,50 @@ async function check(pluginId, area, { send = false } = {}) {
   if (!ready(a) || running.has(k)) return null;
   running.add(k);
   try { return await look(a, send); } catch (e) {
-    if (A().isTargetError(e)) A().noteFailure(a.target_id, e);
     logger.warn({ plugin: pluginId, area, err: e.message }, 'plugin media areas: the storage target could not be checked');
     return null;
   } finally { running.delete(k); }
 }
 
-async function look(a, send) {
-  const d = await A().driverFor(a.target_id);
-  const sl = slicer();
+/** What an area has at one target, and what of it is not there. */
+async function atTarget(a, tid, sl) {
+  const d = await A().driverFor(tid);
   let sizes = null;
   if (typeof d.list === 'function') {
     sizes = new Map();
     for (const e of await d.list(A().rootOf(a.plugin, a.area))) { sizes.set(e.key, e.size); await sl.pause(); }
   }
   const missing = [];
-  let files = 0;
   const again = [];
+  let files = 0;
   const top = end();
   const q = db().prepare(ROWS);
   const due = db().prepare('SELECT 1 FROM plugin_media_gone WHERE remote_key = ? AND target_id = ? LIMIT 1');
-  await walkRowids(top, 500, (lo, hi) => q.all(lo, hi, a.plugin, a.area, a.target_id), async (list) => {
+  await walkRowids(top, 500, (lo, hi) => q.all(lo, hi, a.plugin, a.area, tid), async (list) => {
     for (const r of list) {
       await sl.pause();
       files++;
       let there = sizes ? sizes.get(r.remote_key) === A().sizeThere(r) : false;
       // asked itself: a list may be older than the file
       if (!there) { const h = await d.head(r.remote_key); there = !!h && h.size === A().sizeThere(r); }
-      if (there) { if (r.lost_at) again.push(r.id); } else if (!due.get(r.remote_key, a.target_id)) missing.push(r);
+      if (there) { if (r.lost_at) again.push(r.id); } else if (!due.get(r.remote_key, tid)) missing.push(r);
     }
   });
-  // the target answers, and has something of ours: it is the right one
-  const none = missing.length > 0 && missing.length === files && !(await othersThere(a));
+  return { files, missing, again };
+}
+
+async function look(a, send) {
+  const sl = slicer();
+  const missing = [];
+  let files = 0;
+  const again = [];
+  let none = false;
+  for (const tid of placesOf(a)) {
+    const x = await atTarget(a, tid, sl);
+    files += x.files; missing.push(...x.missing); again.push(...x.again);
+    // the target answers, and has something of ours: it is the right one
+    if (x.missing.length && x.missing.length === x.files && !(await othersThere(a, tid))) none = true;
+  }
   const now = new Date().toISOString();
   const found = db().prepare('UPDATE plugin_media SET lost_at = NULL WHERE id = ?');
   const lose = db().prepare('UPDATE plugin_media SET lost_at = ? WHERE id = ? AND target_id = ? AND remote_key = ? AND lost_at IS NULL');
@@ -82,17 +96,19 @@ async function look(a, send) {
   }
   if (none && send) out.none = false;
   const was = parse(a.check_result);
+  if (was && was.known && out.lost <= was.known) out.known = was.known;
   db().prepare('UPDATE plugin_media_areas SET checked_at = ?, check_result = ? WHERE plugin = ? AND area = ?').run(now, JSON.stringify(out), a.plugin, a.area);
   if (out.sent) A().kick();
   // once: the same as the last time is no news
   if (!send && (out.sent || out.lost > ((was && was.lost) || 0) || (out.none && !(was && was.none)))) tell(a, out);
+  if (!none || send) tellOwners(a, now);
   return out;
 }
 
 /** Is a file of another area at this target? */
-async function othersThere(a) {
-  const d = await A().driverFor(a.target_id);
-  for (const r of db().prepare('SELECT * FROM plugin_media WHERE target_id = ? AND NOT (plugin = ? AND area IS ?) AND remote_key IS NOT NULL ORDER BY RANDOM() LIMIT 20').all(a.target_id, a.plugin, a.area)) {
+async function othersThere(a, tid) {
+  const d = await A().driverFor(tid);
+  for (const r of db().prepare('SELECT * FROM plugin_media WHERE target_id = ? AND NOT (plugin = ? AND area IS ?) AND remote_key IS NOT NULL ORDER BY RANDOM() LIMIT 20').all(tid, a.plugin, a.area)) {
     const h = await d.head(r.remote_key);
     if (h && h.size === A().sizeThere(r)) return true;
   }
@@ -112,9 +128,10 @@ function tell(a, out) {
 
 /** Areas whose turn it is, one after another (the worker, after the scans). */
 async function run(now = Date.now()) {
-  for (const a of db().prepare("SELECT * FROM plugin_media_areas WHERE form = 'blocks' AND target_id IS NOT NULL AND moving = 0").all()) {
-    if (!ready(a)) continue;
-    const every = A().filesCapable(a.target_id) ? EVERY_MS.list : EVERY_MS.head;
+  for (const a of db().prepare('SELECT * FROM plugin_media_areas').all()) {
+    const at = placesOf(a);
+    if (!at.length || !ready(a)) continue;
+    const every = at.every((id) => A().filesCapable(id)) ? EVERY_MS.list : EVERY_MS.head;
     if (a.checked_at && now - Date.parse(a.checked_at) < every) continue;
     await require('../../utils/loopStall').withTask('plugins.mediaAreas.check', () => check(a.plugin, a.area));
   }
@@ -127,12 +144,55 @@ function view(a) {
   const c = parse(a.check_result);
   if (!c) return { at: null, sent: 0, lost: 0, none: false, here: 0, missing: 0 };
   // entries may have been deleted since
-  return { at: c.at, sent: c.sent, lost: c.none ? c.lost : db().prepare(`SELECT COUNT(*) AS n ${LOST}`).get(a.plugin, a.area).n, none: !!c.none, here: c.here, missing: c.missing };
+  return { at: c.at, sent: c.sent, lost: c.none ? c.lost : db().prepare(`SELECT COUNT(*) AS n ${LOST}`).get(a.plugin, a.area).n, none: !!c.none, here: c.here, missing: c.missing, known: !c.none && c.lost > 0 && (c.known || 0) >= c.lost };
 }
-/** The names of what is neither there nor here. */
-function lost(pluginId, area) {
-  const files = db().prepare(`SELECT COALESCE(path, version_of, name) AS path, version_at AS version, bytes ${LOST} ORDER BY COALESCE(path, version_of, name) LIMIT ?`).all(pluginId, area, SHOWN + 1);
-  return { files: files.slice(0, SHOWN), more: files.length > SHOWN };
+const NAMED = 'SELECT COALESCE(pm.path, pm.version_of, pm.name) AS path, pm.version_at AS version, pm.bytes';
+/**
+ * What is neither there nor here, for the administrator `viewer`: names only of their own files. Of everybody else's it is how many; of a
+ * sealed area always. nobody: belongs to no account. Who it belongs to sees it in the portal (ownLost).
+ */
+function lost(pluginId, area, viewer) {
+  const a = A().rowOf(pluginId, area);
+  const all = db().prepare(`SELECT COUNT(*) AS n ${LOST}`).get(pluginId, area).n;
+  const files = !a || a.sealed || !Number.isSafeInteger(viewer) ? [] : db().prepare(`${NAMED} FROM plugin_media pm WHERE pm.plugin = ? AND pm.area = ? AND pm.lost_at IS NOT NULL AND pm.owner_user_id = ?
+    ORDER BY path LIMIT ?`).all(pluginId, area, viewer, SHOWN);
+  const nobody = a && a.sealed ? 0 : db().prepare(`SELECT COUNT(*) AS n ${LOST} AND owner_user_id IS NULL`).get(pluginId, area).n;
+  return { files, count: all, others: all - files.length - nobody, nobody, sealed: !!(a && a.sealed) };
+}
+/** The person's own files that are nowhere, of every plugin. → { files: [{ plugin, path, version, bytes }], count } */
+function ownLost(userId) {
+  if (!Number.isSafeInteger(userId)) return { files: [], count: 0 };
+  const from = `FROM plugin_media pm JOIN plugin_media_areas a ON a.plugin = pm.plugin AND a.area = pm.area WHERE pm.owner_user_id = ? AND pm.lost_at IS NOT NULL AND a.sealed = 0`;
+  const names = new Map();
+  const nameOf = (id) => { if (!names.has(id)) { const p = require('./registry').get(id); names.set(id, p ? p.name : id); } return names.get(id); };
+  return { files: db().prepare(`${NAMED}, pm.plugin ${from} ORDER BY pm.plugin, path LIMIT ?`).all(userId, SHOWN).map((f) => ({ ...f, plugin: nameOf(f.plugin) })), count: db().prepare(`SELECT COUNT(*) AS n ${from}`).get(userId).n };
+}
+/** Everybody whose files were not missing at the last look hears of it: how many, no names. */
+function tellOwners(a, since) {
+  if (a.sealed) return;
+  for (const x of db().prepare(`SELECT owner_user_id AS id, COUNT(*) AS n ${LOST} AND lost_at >= ? AND owner_user_id IS NOT NULL GROUP BY owner_user_id`).all(a.plugin, a.area, since)) {
+    try { require('../notify/hub').emitFilesMissing({ userId: x.id, count: x.n }); } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: person not told'); }
+  }
+}
+/** The administrator knows what is missing: copies of the other files may leave this server again. */
+function known(pluginId, area) {
+  const a = A().rowOf(pluginId, area);
+  const c = a && parse(a.check_result);
+  if (!c || c.none || !c.lost) return false;
+  db().prepare('UPDATE plugin_media_areas SET check_result = ? WHERE plugin = ? AND area = ?').run(JSON.stringify({ ...c, known: c.lost }), pluginId, area);
+  return true;
+}
+/**
+ * For evict(): of these areas ("plugin/area") no copy leaves this server, however full it is: never looked at yet, maybe the wrong disk, or
+ * files are missing and the administrator has not said that they know.
+ */
+function keeps() {
+  const out = new Set();
+  for (const a of db().prepare("SELECT * FROM plugin_media_areas WHERE EXISTS (SELECT 1 FROM plugin_media pm WHERE pm.plugin = plugin_media_areas.plugin AND pm.area = plugin_media_areas.area AND pm.stored_form = 'blocks')").all()) {
+    const c = parse(a.check_result);
+    if (!a.checked_at || !c || c.none || c.lost > (c.known || 0)) out.add(`${a.plugin}/${a.area}`);
+  }
+  return out;
 }
 
-module.exports = { check, run, view, lost };
+module.exports = { check, run, view, lost, ownLost, known, keeps };
