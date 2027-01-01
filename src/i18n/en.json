@@ -5548,6 +5548,8 @@
   "st.bk.restore_pick": "Choose file…",
   "st.bk.restore_summary": "{{peers}} peers · {{routes}} routes · {{settings}} settings · {{webhooks}} webhooks · as of {{date}}",
   "st.bk.restore_incomplete": "Parts of plugins are missing in this backup – that data will not come back:",
+  "st.bk.rules_lost": "The time rules of {{names}} match nothing in the backup and are dropped. If the device or the entry comes back under another name, no times apply there. Create them again afterwards.",
+  "st.bk.rules_done": "Came back without time rules or removed, please check: {{names}}.",
   "st.ot.add": "Add backup target",
   "st.ot.sub": "After every automatic backup GateControl uploads an encrypted copy here.",
   "st.ot.type": "Kind of target",
