@@ -584,12 +584,11 @@ getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen 
 - Ist das Terminal nicht verbunden, sagt es die Seite. Am Handy schließt sich die Dateiliste danach, weil sie das Terminal verdeckt.
 - Dateien auf einer eigenen Seite und reine Ansichts-Sitzungen haben den Menüpunkt nicht.
 
-## Mit den Rechten des Kontos ändern („Weg 2“) — Schritt 3 von 4 gebaut
+## Mit den Rechten des Kontos ändern („Weg 2“)
 
-**Stand:** Löschen, Papierkorb, Umbenennen, neue Ordner, Rechte, Hochladen und Speichern laufen in Zeile 6 über den Kanal des Kontos. Kopieren, Verschieben und
-Herunterladen laufen noch über root mit den Regeln aus „Fallen anderer Konten“ (Schritt 4). Bis dahin sagt die Seite unter der Liste auch dort „Hier dürfen
-auch andere etwas ändern“ und nicht „mit den Rechten von …“, denn das stimmte noch nicht für alles. Beim Löschen und im Papierkorb nennt sie, wessen
-Papierkorb es ist.
+**Stand:** Alle vier Schritte sind gebaut. In Zeile 6 läuft jede Änderung über den Kanal des Kontos, und die Seite sagt unter der Liste „mit den Rechten von …“.
+Die Ausnahmen stehen bei den einzelnen Aktionen: was root oder einem dritten Konto gehört oder gehören soll, geht über root mit den Regeln aus
+„Fallen anderer Konten“.
 
 „Als Administrator“ in einem Ordner, der einem anderen Konto gehört, soll nicht root ändern, sondern ein Kanal mit genau den Rechten dieses
 Kontos. Führt ein untergeschobener Link woandershin, lehnt das Gerät selbst ab. Dann hängt nichts mehr davon ab, ob ein Tausch bemerkt wird.
@@ -724,6 +723,22 @@ das erste Mal gebraucht wird.
 - **Endet der Kanal mittendrin,** endet der Upload mit `account_lost`. Die alte Datei ist noch da, oder das Protokoll nennt ihren Platz im Papierkorb des Kontos
   (`replace_broken`). Beim nächsten „Als Administrator“ holt ein neuer Kanal dieses Kontos sie zurück, nie root.
 - **Text öffnen:** Eine Datei des Kontos liest sein Kanal. Ist er verloren oder unklar, liest root mit der Vorsicht von `openSame`, denn Ansehen geht weiter.
+
+### Kopieren, Verschieben, Herunterladen
+
+- **Zwei Seiten, zwei Kanäle** (`_taker`, `_doer`): Wer am Ursprung liest und wegnimmt, und wer am Ziel anlegt, steht getrennt fest, bevor etwas geschieht. Sind es
+  verschiedene, laufen die Inhalte durch GateControl. Umbenannt wird beim Verschieben nur, wenn beide Seiten dasselbe Konto oder beide root sind.
+- **Wem die Kopie gehört:** In Zeile 6 dem Konto am Ziel. Die Seite sagt es bei der Auswahl des Ordners und nennt danach, wie viele den Besitzer gewechselt haben.
+  Gibt es am Ziel kein solches Konto, bleibt der Besitzer wie bisher.
+- **Nur was niemand untergeschoben haben kann** (`_mayOwn`): Dem Konto am Ziel gehört eine Kopie nur, wenn alles darin schon ihm gehört, dem Konto des Ursprungsordners
+  gehört (das liest es dann selbst) oder aus Ordnern kommt, die nur root ändern kann. Alles andere legt root an, und jeder Besitzer bleibt. Sonst käme ein Konto
+  über eine Kopie an Inhalte, die es nicht lesen darf.
+- **Original beim Verschieben:** in den Papierkorb seiner Seite. Gibt es dort keinen, bleibt es stehen, und die Seite sagt es.
+- **Herunterladen, Ansehen, ZIP:** Eine Datei des Kontos in seinem Ordner liest sein Kanal. Hängt sie (Pipe, Leihsperre), endet nur dieser. Im ZIP steht sie dann in
+  der Liste der fehlenden Dateien.
+- **Rest:** Ist der Kanal des Kontos schon verloren, liest root mit der Vorsicht von `openSame`. Tauscht das Konto in genau diesem Augenblick die Datei gegen eine Pipe,
+  hängt der root-Kanal bis zur Zeitgrenze und „Als Administrator“ endet. Gelesen oder geändert wird dabei nichts.
+- **Protokoll:** `by` nennt das Konto am Ziel, `from_by` das am Ursprung, wenn es ein anderes ist.
 
 ### Einzelfälle
 
