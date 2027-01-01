@@ -199,6 +199,62 @@ describe('nothing is lost unasked, and nothing that opens is left out', () => {
     assert.deepEqual([prof(a, 'Kinder').safeSearch, prof(b, 'Kinder').safeSearch], [false, true]);
   });
 
+  it('one brings along what another one changed while it was away: both changed, so it is asked', async () => {
+    on(a);
+    meet(a, b, c);
+    apart(); meet(a, b); await wait();
+    dns.setGeneral(c.peer.id, { allowAll: ['von-c.example.com'] }); await wait();
+    ops.reconcileHomes(); await wait(); // a and b go on
+    apart(); meet(a, c);
+    assert.deepEqual([(await view(a)).choice, dns.get(a.peer.id).allowAll], [null, ['von-c.example.com']]);
+    await wait();
+    dns.setGeneral(b.peer.id, { allowAll: ['von-b.example.com'] });
+    apart(); meet(a, b);
+    assert.ok((await view(a)).choice);
+    assert.deepEqual([dns.get(a.peer.id).allowAll, dns.get(b.peer.id).allowAll], [['von-c.example.com'], ['von-b.example.com']]);
+  });
+
+  it('one was made alike with somebody in another home: back again it is asked, and nothing at home is gone', async () => {
+    const d = await gateways.createGateway({ name: 'pi-ferienhaus' });
+    dns.setGeneral(a.peer.id, { enabled: true });
+    dns.createProfile(a.peer.id, { name: 'Kinder', users: [mia], lists: ['adult'] });
+    meet(a, b, c);
+    await wait();
+    dns.setGeneral(d.peer.id, { enabled: true, allowAll: ['ferien.example.com'] });
+    apart(); meet(c, d);
+    await take(d, await view(d)).expect(200);
+    assert.equal(prof(c, 'Kinder'), undefined);
+    // at home goes on by itself meanwhile
+    apart(); meet(a, b); await wait(); ops.reconcileHomes();
+    apart(); meet(a, b, c);
+    const v = await view(a);
+    assert.deepEqual(v.choice.sides.map((x) => x.name), ['pi-keller, pi-dachboden', 'pi-garage']);
+    assert.ok(prof(a, 'Kinder') && prof(b, 'Kinder'));
+    db.prepare('DELETE FROM peers WHERE id = ?').run(d.peer.id);
+  });
+
+  it('a third one was away and is as it was: it follows', async () => {
+    on(a);
+    meet(a, b, c);
+    apart();
+    meet(a, b);
+    await wait();
+    dns.setGeneral(a.peer.id, { allowAll: ['seither.example.com'] });
+    ops.reconcileHomes();
+    apart();
+    meet(a, b, c);
+    assert.deepEqual([(await view(c)).choice, dns.get(c.peer.id).allowAll], [null, ['seither.example.com']]);
+    apart();
+    await wait();
+    dns.setGeneral(c.peer.id, { logQueries: true });
+    meet(a, b);
+    await wait();
+    dns.setGeneral(b.peer.id, { allowAll: [] });
+    apart();
+    meet(a, b, c);
+    assert.deepEqual((await view(c)).choice.sides.map((x) => x.name), ['pi-keller, pi-dachboden', 'pi-garage'], 'changed for itself: asked');
+  });
+
   it('a person or a device that is only on the other side in a profile, one that is looser', async () => {
     await report(a, [TABLET]); await report(b, [TABLET]);
     on(a); dns.updateProfile(a.peer.id, 'default', { lists: ['ads', 'adult'] });
@@ -282,6 +338,101 @@ describe('nothing is lost unasked, and nothing that opens is left out', () => {
   });
 });
 
+describe('a gateway is deleted', () => {
+  const remove = (g, how) => (how === 'batch' ? agent.post('/api/v1/peers/batch').set('X-CSRF-Token', csrf).send({ action: 'delete', ids: [g.peer.id] }) : agent.delete('/api/v1/peers/' + g.peer.id).set('X-CSRF-Token', csrf)).expect(200);
+  const kids = (g, macs) => { dns.setGeneral(g.peer.id, { enabled: true }); dns.createProfile(g.peer.id, { name: 'Kinder', devices: macs.map((m) => rowOf(g, m).id), lists: ['adult'], schedules: [T] }); };
+
+  for (const how of ['alone', 'batch']) it(`devices put into a profile on it stay there on the others, also one only it has seen (${how})`, async () => {
+    const old = await gateways.createGateway({ name: 'pi-alt' });
+    await report(old, [TABLET, CONSOLE]); await report(b, [CONSOLE]); await report(c, [CONSOLE]);
+    await own(old, TABLET, { name: 'Tablet Kind', ownerUserId: anna });
+    meet(old, b, c);
+    kids(old, [TABLET, CONSOLE]);
+    for (const g of [b, c]) assert.deepEqual([mac(g, TABLET), mac(g, CONSOLE)], ['Kinder', 'Kinder']);
+    const told = [];
+    const real = gateways.notifyConfigChanged;
+    gateways.notifyConfigChanged = async (id) => { told.push(id); };
+    try { await remove(old, how); } finally { gateways.notifyConfigChanged = real; }
+    for (const g of [b, c]) assert.deepEqual([mac(g, TABLET), mac(g, CONSOLE), told.includes(g.peer.id)], ['Kinder', 'Kinder', true]);
+    assert.deepEqual(dns.get(b.peer.id), dns.get(c.peer.id), 'still alike');
+    const row = rowOf(b, TABLET);
+    assert.deepEqual([row.name, row.owner_user_id, row.online, row.status], ['Tablet Kind', anna, 0, 'known']);
+    // it is seen there now: the same row, no new device
+    const was = logged('netwatch_new_device').length;
+    await report(b, [TABLET, CONSOLE]);
+    assert.deepEqual([rowOf(b, TABLET).id, rowOf(b, TABLET).online, mac(b, TABLET), logged('netwatch_new_device').length], [row.id, 1, 'Kinder', was]);
+  });
+
+  it('only its person puts a device into the profile, and only the one that goes has seen it: it goes along', async () => {
+    const old = await gateways.createGateway({ name: 'pi-alt' });
+    dns.setGeneral(old.peer.id, { enabled: true });
+    dns.createProfile(old.peer.id, { name: 'Kinder', users: [mia], lists: ['adult'] });
+    await report(old, [TABLET, CONSOLE]);
+    await own(old, TABLET, { ownerUserId: mia, name: 'Tablet' });
+    meet(old, b);
+    await wait();
+    assert.equal(mac(b, TABLET), 'Kinder');
+    await remove(old);
+    assert.equal(mac(b, TABLET), 'Kinder');
+    await report(b, [TABLET]);
+    const r = rowOf(b, TABLET);
+    assert.deepEqual([mac(b, TABLET), r.owner_user_id, r.name, r.ip !== null], ['Kinder', mia, 'Tablet', true]);
+    // nobody decided about the other one: it is not taken along
+    assert.equal(rowOf(b, CONSOLE), undefined);
+  });
+
+  it('one that never looked around: its first look is still the beginning, nothing is a new device', async () => {
+    const [old, fresh] = [await gateways.createGateway({ name: 'pi-alt' }), await gateways.createGateway({ name: 'pi-neu' })];
+    await report(old, [TABLET]);
+    meet(old, fresh);
+    kids(old, [TABLET]);
+    await remove(old);
+    await report(fresh, [TABLET, CONSOLE]);
+    assert.deepEqual([rowOf(fresh, CONSOLE).status, mac(fresh, TABLET)], ['known', 'Kinder']);
+    await remove(fresh);
+  });
+
+  it('brought back after the other one is deleted: with its devices', async () => {
+    const old = await gateways.createGateway({ name: 'pi-alt' });
+    await report(old, [TABLET]);
+    kids(old, [TABLET]);
+    dns.setGeneral(b.peer.id, { enabled: true, allowAll: ['neu.example.com'] });
+    meet(old, b);
+    await take(b, await view(b)).expect(200);
+    await remove(old);
+    const r = (await view(b)).replaced;
+    await admin('post', b, '/dns/home-choice/restore').send({ side: r.sides[0].id, at: r.at }).expect(200);
+    assert.equal(mac(b, TABLET), 'Kinder');
+  });
+
+  it('… or goes with a backup it is not in: the same, and whose device it is', async () => {
+    require('../src/services/peers').rewriteWgConfig = async () => {};
+    require('../src/services/routes').syncToCaddy = async () => {};
+    const backup = require('../src/services/backup');
+    const old = await gateways.createGateway({ name: 'pi-alt' });
+    await report(old, [TABLET, CONSOLE]); await report(b, [CONSOLE]);
+    await own(old, TABLET, { name: 'Tablet Kind', ownerUserId: anna });
+    meet(old, b);
+    kids(old, [TABLET, CONSOLE]);
+    const file = JSON.parse(JSON.stringify(await backup.createBackup()));
+    for (const k of ['peers', 'gateway_meta']) file.data[k] = file.data[k].filter((x) => (x.peer_name || x.name) !== 'pi-alt');
+    await backup.restoreBackup(file);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM peers WHERE name = 'pi-alt'").get().n, 0);
+    const r = rowOf(b, TABLET);
+    assert.deepEqual([mac(b, TABLET), mac(b, CONSOLE), r.name, db.prepare('SELECT username FROM users WHERE id = ?').get(r.owner_user_id).username], ['Kinder', 'Kinder', 'Tablet Kind', 'anna']);
+    for (const [n, set] of [['mia', (x) => { mia = x; }], ['anna', (x) => { anna = x; }]]) set(db.prepare('SELECT id FROM users WHERE username = ?').get(n).id);
+  });
+
+  it('the only one at home: nothing is left to keep', async () => {
+    const old = await gateways.createGateway({ name: 'allein' });
+    await report(old, [TABLET]);
+    kids(old, [TABLET]);
+    const was = dns.get(b.peer.id);
+    await remove(old);
+    assert.deepEqual([dns.get(b.peer.id), rowOf(b, TABLET)], [was, undefined]);
+  });
+});
+
 describe('whose device it is', () => {
   const both = async () => { await report(a, [TABLET, CONSOLE]); await report(b, [TABLET, CONSOLE]); };
 
@@ -331,6 +482,12 @@ describe('whose device it is', () => {
     await own(a, TABLET, { name: 'Tablet' });
     assert.deepEqual([rowOf(b, TABLET).owner_user_id, rowOf(b, TABLET).name, mac(b, TABLET)], [mia, 'Tablet', 'Kinder']);
     assert.equal((await view(a)).choice.kind, 'devices');
+    // on a third one nobody decided about it: a name does not say that it belongs to nobody
+    await report(c, [TABLET]);
+    db.prepare('UPDATE netwatch_devices SET decided_at = NULL, owner_user_id = NULL WHERE peer_id = ?').run(c.peer.id);
+    apart(); meet(a, b, c);
+    await own(c, TABLET, { name: 'Tablet Kind' });
+    assert.deepEqual([rowOf(c, TABLET).decided_at, rowOf(b, TABLET).name], [null, 'Tablet Kind']);
     await own(a, TABLET, { status: 'watch' });
     assert.deepEqual([rowOf(b, TABLET).owner_user_id, rowOf(b, TABLET).status], [mia, 'watch']);
   });
