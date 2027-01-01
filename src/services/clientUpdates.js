@@ -232,6 +232,17 @@ function recordClientVersion(peerId, { version, product, platform } = {}, now = 
 }
 
 /**
+ * What a request with a device token tells about its app: the version, and what the agent can do (services/mcp/agents.js). Always both, so
+ * that a new version is never known without what it can do. The VPN service of a PC (services/serviceKeys.js) tells nothing. Never throws.
+ */
+function recordRequest(req) {
+  if (!req.tokenAuth || !req.tokenPeerId || req.tokenService) return;
+  const h = req.headers;
+  recordClientVersion(req.tokenPeerId, { version: h['x-client-version'], product: h['x-client-type'], platform: h['x-client-platform'] });
+  require('./mcp/agents').note(req.tokenPeerId, h['x-client-platform'], h['x-client-features']);
+}
+
+/**
  * Version overview for the settings page: per product the number of peers per
  * reported version (newest first), flagged when below the product minimum.
  */
@@ -382,6 +393,7 @@ module.exports = {
   isBelowMinimum,
   setPeerChannel,
   recordClientVersion,
+  recordRequest,
   getOverview,
   getVersionGroups,
   decoratePeer,

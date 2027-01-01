@@ -56,8 +56,12 @@ module.exports = (ctx) => {
 
         step('claude: an agent that is too old: says so, offers nothing that would wait for ever', await has('Version 1.3.0 kann Claude Code noch nicht verbinden') && !(await page.$('#clc-body .btn-primary')));
         await pics('0-agent-zu-alt');
+        await world({ claude: { version: '1.5.0' } });
+        await page.locator('#clc-body button').click();
+        step('claude: a new agent that has not said yet what it can do is not too old', await has('Der Agent meldet sich gerade neu') && await has('Version 1.5.0') && !(await page.$('#clc-body .btn')));
+        await pics('0-agent-meldet-sich');
         await world({ claude: { agent: true } });
-        await page.click('#clc-body .btn');
+        step('claude: the page looks again by itself', await page.waitForSelector('#clc-body a[href="/profile#passkeys"]', { timeout: 20000 }).then(() => true, () => false));
 
         // ── Without a factor ──
         step('claude: without a factor straight to setting one up', await visible(page, '#clc-body a[href="/profile#passkeys"]') && await visible(page, '#clc-body a[href="/profile#two-factor"]') && !(await page.$('#clc-body button')));

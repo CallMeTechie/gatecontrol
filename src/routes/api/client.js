@@ -36,14 +36,7 @@ router.use(ofApp(require('../../services/householdSignin').sessionOnRequest));
 // version overview). Throttled inside recordClientVersion: a write only when
 // something changed or the last one is older than 5 minutes.
 router.use((req, res, next) => {
-  if (req.tokenAuth && req.tokenPeerId && !req.tokenService) {
-    clientUpdates.recordClientVersion(req.tokenPeerId, {
-      version: req.headers['x-client-version'],
-      product: req.headers['x-client-type'],
-      platform: req.headers['x-client-platform'],
-    });
-    require('../../services/mcp/agents').note(req.tokenPeerId, req.headers['x-client-platform'], req.headers['x-client-features']);
-  }
+  clientUpdates.recordRequest(req);
   next();
 });
 

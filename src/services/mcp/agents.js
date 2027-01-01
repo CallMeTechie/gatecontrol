@@ -7,10 +7,11 @@
 const { getDb } = require('../../db/connection');
 const logger = require('../../utils/logger');
 
+const SINCE = '1.4.0'; // the first agent that can
 const AGAIN_MS = 5 * 60000;
 const last = new Map(); // peer → { can, at }: a write only when it changed, a look now and then
 
-/** From routes/api/client.js, for every call with a device token. Never throws. */
+/** With the version of the app (clientUpdates.recordRequest), for every call with a device token. Never throws. */
 function note(peerId, platform, features, now = Date.now()) {
   if (platform !== 'linux' || !Number.isSafeInteger(peerId)) return;
   const can = String(features || '').slice(0, 200).split(',').some((f) => f.trim() === 'mcp');
@@ -25,4 +26,7 @@ function note(peerId, platform, features, now = Date.now()) {
 }
 const can = (peerId) => getDb().prepare('SELECT 1 FROM mcp_agents WHERE peer_id = ?').get(peerId) !== undefined;
 
-module.exports = { note, can };
+/** Is this version too old for it? One that is not, and has not said so yet, will with its next calls. */
+const old = (version) => { const c = require('../clientUpdates').compareVersions(version, SINCE); return c === null || c < 0; };
+
+module.exports = { note, can, old };
