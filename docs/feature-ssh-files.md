@@ -584,10 +584,10 @@ getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen 
 - Ist das Terminal nicht verbunden, sagt es die Seite. Am Handy schließt sich die Dateiliste danach, weil sie das Terminal verdeckt.
 - Dateien auf einer eigenen Seite und reine Ansichts-Sitzungen haben den Menüpunkt nicht.
 
-## Mit den Rechten des Kontos ändern („Weg 2“) — Schritt 2 von 4 gebaut
+## Mit den Rechten des Kontos ändern („Weg 2“) — Schritt 3 von 4 gebaut
 
-**Stand:** Löschen, Papierkorb, Umbenennen, neue Ordner und Rechte laufen in Zeile 6 über den Kanal des Kontos. Hochladen, Speichern, Kopieren, Verschieben und
-Herunterladen laufen noch über root mit den Regeln aus „Fallen anderer Konten“ (Schritte 3 und 4). Bis dahin sagt die Seite unter der Liste auch dort „Hier dürfen
+**Stand:** Löschen, Papierkorb, Umbenennen, neue Ordner, Rechte, Hochladen und Speichern laufen in Zeile 6 über den Kanal des Kontos. Kopieren, Verschieben und
+Herunterladen laufen noch über root mit den Regeln aus „Fallen anderer Konten“ (Schritt 4). Bis dahin sagt die Seite unter der Liste auch dort „Hier dürfen
 auch andere etwas ändern“ und nicht „mit den Rechten von …“, denn das stimmte noch nicht für alles. Beim Löschen und im Papierkorb nennt sie, wessen
 Papierkorb es ist.
 
@@ -712,6 +712,17 @@ Der Papierkorb an einem solchen Ort zeigt beide, den des Kontos und den von root
 eigener Kanal: root öffnet dort nichts, denn das Konto könnte eine Pipe oder einen Link hineinlegen. Auch der Kanal öffnet nur gewöhnliche
 Dateien. Wer nur ansehen darf, entfernt dabei nichts. Einträge, die älter als 30 Tage sind, entfernt der Kanal, wenn er
 das erste Mal gebraucht wird.
+
+### Hochladen und Speichern
+
+- **Ein Upload bleibt auf dem Weg, auf dem er begann.** Teil, alte Datei und neuer Name laufen über den Kanal des Kontos, das Teil liegt dort, wo nur das Konto
+  hinkommt, die alte Datei kommt in seinen Papierkorb (`_uploader`).
+- **Über root (`move()` mit `give`)** geht es, wenn das Neue root oder einem dritten Konto gehören soll, oder wenn die Datei, die ersetzt wird oder deren Rechte
+  eine Kopie übernimmt, nicht dem Konto gehört.
+- **Kein sicherer Papierkorb beim Konto:** Neues geht, Ersetzen nicht (`no_own_trash`). Der von root wird dafür nie genommen.
+- **Endet der Kanal mittendrin,** endet der Upload mit `account_lost`. Die alte Datei ist noch da, oder das Protokoll nennt ihren Platz im Papierkorb des Kontos
+  (`replace_broken`). Beim nächsten „Als Administrator“ holt ein neuer Kanal dieses Kontos sie zurück, nie root.
+- **Text öffnen:** Eine Datei des Kontos liest sein Kanal. Ist er verloren oder unklar, liest root mit der Vorsicht von `openSame`, denn Ansehen geht weiter.
 
 ### Einzelfälle
 
