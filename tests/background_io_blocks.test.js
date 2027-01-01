@@ -30,7 +30,7 @@ const net = require('node:net');
 const { performance } = require('node:perf_hooks');
 const { setup, teardown } = require('./helpers/setup');
 // load-proof: the CPU time this thread spends without a break, the wall clock only as a coarse bound (helpers/loopLag.js)
-const { maxLag, assertLoopFree, threadCpuMs } = require('./helpers/loopLag');
+const { maxLag, assertLoopFree, threadCpuMs, dbTime } = require('./helpers/loopLag');
 
 const loopStall = require('../src/utils/loopStall');
 const warnOnce = require('../src/utils/warnOnce');
@@ -72,6 +72,13 @@ describe(`log watchers: Ereignisschleife < ${LIMIT_MS} ms bei einem Rückstau`, 
       const w0 = performance.now();
       try { return orig(name, fn, minMs); } finally { slices.push({ name: n, cpuMs: cpu() - c0, wallMs: performance.now() - w0 }); }
     });
+    // the log itself is never read synchronously: noted are calls that name it, and those by number (an open file)
+    const sync = [];
+    for (const n of ['openSync', 'readSync', 'readFileSync', 'writeSync', 'writeFileSync', 'fsyncSync', 'copyFileSync', 'truncateSync', 'ftruncateSync']) {
+      const real = fs[n];
+      mock.method(fs, n, (...a) => { if (typeof a[0] === 'number' || String(a[0]).startsWith(dir)) sync.push(n); return real.apply(fs, a); });
+    }
+    const inDb = dbTime();
     waf.startWatcher({ file, intervalMs: 1e9, immediate: false, truncateAfterIngest: false, rotateBytes: 1e12 });
     try {
       let ticks = 0;
@@ -80,7 +87,7 @@ describe(`log watchers: Ereignisschleife < ${LIMIT_MS} ms bei einem Rückstau`, 
       let gapCpu = 0;
       let before = 0;
       for (; ticks < 40; ticks++) {
-        const r = await maxLag(() => waf.pollOnce());
+        const r = await maxLag(() => waf.pollOnce(), { apart: inDb.ms });
         worst = Math.max(worst, r.worst);
         own = Math.max(own, r.own);
         gapCpu = Math.max(gapCpu, r.cpu);
@@ -91,17 +98,21 @@ describe(`log watchers: Ereignisschleife < ${LIMIT_MS} ms bei einem Rückstau`, 
       }
       assert.ok(ticks >= 2, 'a backlog takes several ticks');
       const longest = slices.reduce((m, x) => (x.cpuMs > m.cpuMs ? x : m), { cpuMs: 0, wallMs: 0, name: null });
-      t.diagnostic(`${slices.length} slices; longest own work ${Math.round(longest.cpuMs)} ms CPU (${longest.name}, ${Math.round(longest.wallMs)} ms wall); longest event-loop pause ${worst} ms, ${own} ms of it ours (${gapCpu} ms CPU at most between two ticks)`);
+      t.diagnostic(`${slices.length} slices; longest own work ${Math.round(longest.cpuMs)} ms CPU (${longest.name}, ${Math.round(longest.wallMs)} ms wall); longest event-loop pause ${worst} ms, ${own} ms of it ours outside the database (${Math.round(inDb.ms())} ms in it in all; ${gapCpu} ms CPU at most between two ticks)`);
       assert.ok(slices.some((x) => x.name === 'waf.audit split') && slices.some((x) => x.name === 'waf.audit ingest'), 'split and ingest are measured');
-      assert.ok(slices.filter((x) => x.name === 'waf.audit ingest').length > ticks * 2, 'the ingest yields between slices');
+      const ingests = slices.filter((x) => x.name === 'waf.audit ingest').length;
+      assert.ok(ingests >= lines.length / 100, `at most 100 lines in a slice (${lines.length} lines, ${ingests} slices)`);
+      // a write of the database waits for the disk on this thread: how long is the machine's, how often is ours
+      assert.ok(inDb.commits() <= ingests + 5 * (ticks + 1), `one transaction a slice (${inDb.commits()} for ${ingests} slices)`);
+      assert.deepEqual(sync, [], 'the log is read asynchronously');
       assert.ok(longest.cpuMs < LIMIT_MS, `a slice held the thread for ${Math.round(longest.cpuMs)} ms of CPU`);
       // and nothing outside the measured slices either: no gap between two ticks with that much CPU of this thread
       assert.ok(gapCpu < LIMIT_MS, `${gapCpu} ms of CPU between two ticks`);
-      // what no slice covers (reads, state) is async: no pause of seconds of our own — the wall clock less what the
-      // runner took from the whole process (helpers/loopLag.js; CI, 20. 11.: 1210 ms with 43 ms of CPU in it)
+      // everything else is async: no pause of seconds of our own — the wall clock less what the runner took from the
+      // whole process (helpers/loopLag.js; CI, 20. 11.: 1210 ms with 43 ms of CPU in it) and less the database
       assert.ok(own < 5 * LIMIT_MS, `longest pause of our own ${own} ms (${worst} ms on the wall clock)`);
       assert.ok(db.prepare('SELECT COUNT(*) AS n FROM waf_events').get().n > lines.length / 2, 'the lines were stored');
-    } finally { waf.stopWatcher(); fs.rmSync(dir, { recursive: true, force: true }); }
+    } finally { inDb.stop(); waf.stopWatcher(); fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
   it('TLS log: an old offset with megabytes behind it is read 512 KB a tick, never a character cut in two', async (t) => {
@@ -151,16 +162,30 @@ describe('the measurement itself (helpers/loopLag.js): ours or the runner\'s', (
     assertLoopFree(r, 'stopped process', LIMIT_MS, t);
   });
 
-  it('our own thread waiting 1.3 s synchronously (no CPU, like blocking I/O) is still caught', async (t) => {
+  it('our own thread waiting 2.5 s synchronously (no CPU, like blocking I/O) is still caught', async (t) => {
     const r = await maxLag(async () => {
       await sleep(20);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1300);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500);
       await sleep(20);
     });
     t.diagnostic(`blocked: pause ${r.worst} ms, ${r.own} ms of it ours, ${r.cpu} ms CPU`);
     assert.ok(r.cpu < LIMIT_MS, `no CPU in it (${r.cpu} ms)`);
+    // twice the bound: on a full machine some of it is the runner's too (1150 of 1300 ms, 1. 1. 2027)
     assert.ok(r.own >= 1200, `ours (${r.own} ms)`);
     assert.throws(() => assertLoopFree(r, 'blocked', LIMIT_MS), /of our own/);
+  });
+
+  it('a statement of the database that waits is apart, a wait beside it is not', async (t) => {
+    const wait = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); return 1; };
+    db.function('wait_for_test', wait);
+    const inDb = dbTime();
+    try {
+      const r = await maxLag(async () => { await sleep(20); db.prepare('SELECT wait_for_test(1300)').get(); await sleep(20); }, { apart: inDb.ms });
+      assert.ok(r.worst >= 1200, `seen on the wall clock (${r.worst} ms)`);
+      assertLoopFree(r, 'in the database', LIMIT_MS, t);
+      const both = await maxLag(async () => { await sleep(20); db.prepare('SELECT wait_for_test(300)').get(); wait(2500); await sleep(20); }, { apart: inDb.ms });
+      assert.throws(() => assertLoopFree(both, 'beside it', LIMIT_MS, t), /of our own/);
+    } finally { inDb.stop(); }
   });
 });
 

@@ -118,6 +118,29 @@ function runQueueWaitMs() {
   return null;
 }
 
+/**
+ * How long this thread has been in statements of better-sqlite3 so far: → { ms(): all of it, commits(), stop() }. They are synchronous, and
+ * a write waits for the disk of the machine, without CPU: on a CI runner 3.5 s once (1. 1. 2027), where it is 20 ms otherwise. For
+ * maxLag's `apart`; what the code can do about it is counted instead: how much is written in one go.
+ */
+function dbTime() {
+  const Database = require('better-sqlite3');
+  const probe = new Database(':memory:');
+  const proto = Object.getPrototypeOf(probe.prepare('SELECT 1'));
+  probe.close();
+  let sum = 0;
+  let commits = 0;
+  const names = ['run', 'get', 'all'];
+  const was = names.map((n) => proto[n]);
+  names.forEach((n, i) => {
+    proto[n] = function timed(...a) {
+      const at = performance.now();
+      try { return was[i].apply(this, a); } finally { sum += performance.now() - at; if (this.source === 'COMMIT') commits++; }
+    };
+  });
+  return { ms: () => sum, commits: () => commits, stop() { names.forEach((n, i) => { proto[n] = was[i]; }); } };
+}
+
 let gc;
 /**
  * One full garbage collection now. V8 does one when the process has made enough rubbish since the last, whoever made it:
@@ -140,8 +163,9 @@ async function collect() {
  *     runner took from the whole process or kept this thread waiting for a
  *     core (ms), cpu: most CPU time this thread spent in one gap (ms) — what
  *     our code held the loop for —, result }.
+ * `apart`: () → ms so far that `own` leaves out (dbTime().ms); their CPU counts in `cpu` as ever.
  */
-async function maxLag(fn, { everyMs = 5 } = {}) {
+async function maxLag(fn, { everyMs = 5, apart = () => 0 } = {}) {
   const ref = await startReference();
   await collect();
   let worst = 0;
@@ -150,15 +174,18 @@ async function maxLag(fn, { everyMs = 5 } = {}) {
   let last = performance.now();
   let lastCpu = threadCpuMs();
   let lastWait = runQueueWaitMs();
+  let lastApart = apart();
   const look = () => {
     const t = performance.now();
     const c = threadCpuMs();
     const w = runQueueWaitMs();
+    const x = apart();
     const gap = t - last - everyMs;
     if (gap > 0) {
       const runner = Math.max(
         ref ? ref.stalled(performance.timeOrigin + last, performance.timeOrigin + t) : 0,
         w !== null && lastWait !== null ? w - lastWait : 0,
+        x - lastApart,
       );
       worst = Math.max(worst, gap);
       own = Math.max(own, gap - runner);
@@ -167,6 +194,7 @@ async function maxLag(fn, { everyMs = 5 } = {}) {
     last = t;
     lastCpu = c;
     lastWait = w;
+    lastApart = x;
   };
   const iv = setInterval(look, everyMs);
   let result;
@@ -190,4 +218,4 @@ function assertLoopFree(r, what, limitMs, t = null) {
   assert.ok(r.own < wall, `${what}: a pause of ${r.own} ms of our own (${r.worst} ms on the wall clock, ${r.cpu} ms of CPU)`);
 }
 
-module.exports = { threadCpuMs, maxLag, assertLoopFree };
+module.exports = { threadCpuMs, dbTime, maxLag, assertLoopFree };
