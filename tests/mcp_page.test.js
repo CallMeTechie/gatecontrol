@@ -122,6 +122,16 @@ describe('the page', () => {
     const old = async () => { await supertest(w.app).get('/api/v1/client/ping').set({ ...head, 'X-Client-Version': '1.3.0' }); };
     await old();
     assert.deepEqual(await seen(), ['1.3.0', false, true]);
+    // the line that updates it, only with an https address and only while it is needed
+    const config = require('../config/default').app;
+    const was = config.baseUrl;
+    t.after(() => { config.baseUrl = was; });
+    const line = async () => (await kim.get(`${B}/computers/${two}`)).body.computer.update;
+    config.baseUrl = 'https://gate.example.test';
+    assert.equal(await line(), 'wget -qO- https://gate.example.test/agent.sh | sh');
+    config.baseUrl = 'http://gate.example.test';
+    assert.equal(await line(), undefined);
+    config.baseUrl = was;
     const server = w.app.listen(0, '127.0.0.1');
     t.after(() => server.close());
     await new Promise((ok) => server.once('listening', ok));
