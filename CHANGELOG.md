@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.392.1] — 2027-01-01
+
+### Fixes
+- Adressvergabe und Notleitung prüfen mehr, bevor etwas gilt (#767)
+
+---
+
+## [1.392.0] — 2027-01-01
+
+### Features
+- Alle Adressen eines Gateways im Heimnetz zählen (#765)
+
+---
+
+## [1.391.0] — 2027-01-01
+
+### Features
+- Ergebnis einer Schnellaktion später nachreichen (gc.actions.report) (#764)
+
+---
+
 ## [1.390.1] — 2027-01-01
 
 ### Fixes

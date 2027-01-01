@@ -336,13 +336,22 @@ describe('nothing is claimed that is not certain', () => {
       assert.equal(await at(o), 'may_lead_to_phoscon');
       assert.ok(word.test(last.say) && !/VPN only/.test(last.say) && last.routes[0].address === `w${g}.example.com`, last.say);
     }
+    // a second address, cable and Wi-Fi at once: known once the gateway reports it
+    const reports = (more) => w.db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio'], lan_ip: '192.168.1.20', ...more } }), gw);
+    reports({});
+    assert.equal(await at(via(gw, '192.168.1.21')), 'waiting', 'an older gateway');
+    reports({ lan_addresses: ['192.168.1.20', '192.168.1.21', 'FD12:3456:789A:1:0:0:0:5', '8.8.8.8', null, 5, 'x'] });
+    for (const host of ['192.168.1.21', 'fd12:3456:789a:1::5']) for (const g1 of [gw, other]) assert.equal(await at(via(g1, host)), g1 === gw ? 'reachable_from_internet' : 'may_lead_to_phoscon', host);
+    assert.equal(await at(via(gw, '8.8.8.8')), 'waiting', 'only addresses of a home network');
     // Phoscon on port 80 (Alexa), and a page at home by its name
     w.db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio'], lan_ip: '192.168.1.20', features: { radio: { stack: 'deconz', zigbee: { webPort: 80 } } } } }), gw);
     assert.equal(await at(via(gw, 'nas.fritz.box', 80)), 'may_lead_to_phoscon');
     assert.equal(await at(via(gw, '192.168.1.30', 80)), 'waiting');
     areas({ home: 'alone', personal: 'ask', read: 'off' });
     await at(via(gw, 'nas.fritz.box', 80));
-    assert.deepEqual([last.reason, last.routes], ['may_lead_to_phoscon', undefined], 'addresses it may not look at');
+    assert.deepEqual([last.reason, last.routes, /These/.test(last.say)], ['may_lead_to_phoscon', undefined, false], 'addresses it may not look at');
+    await at(via(gw, '127.0.0.1', 80));
+    assert.deepEqual([last.reason, last.routes, /these/i.test(last.say)], ['reachable_from_internet', undefined, false]);
     areas({ home: 'alone', personal: 'ask' });
     can();
     for (const [name, o] of Object.entries({ 'another port': via(gw, '127.0.0.1', 8091), 'the other gateway itself': via(other, '127.0.0.1'), 'another device': via(gw, '192.168.1.77'), 'only in the VPN': via(gw, '127.0.0.1', 8090, { external_enabled: 0 }) })) assert.equal(await at(o), 'waiting', name);

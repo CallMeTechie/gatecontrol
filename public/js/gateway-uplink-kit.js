@@ -179,5 +179,15 @@
     return null;
   }
 
-  return { REASONS, EVENT_KINDS, isIpv4, sameNet, fmtBytes, listBadge, tabBadge, stateRow, routerRow, testRow, volume, reasonKey, capRows, eventLine, strips, checkForm };
+  /** Is this limit (MB) used up this month already, and the one before was not? now: on the backup line, so the tunnel pauses at once → { used, now } | null */
+  function usedUp(view, limitMb) {
+    const v = view || {};
+    const s = v.status || {};
+    const used = (s.bytes && s.bytes.month) || 0;
+    const over = (mb) => mb > 0 && used >= mb * 1024 * 1024;
+    const on = s.active === 'backup' || (v.line && v.line.active === 'backup');
+    return over(Number(limitMb)) && !over(Number((v.settings || {}).limitMb)) ? { used, now: !!on } : null;
+  }
+
+  return { usedUp, REASONS, EVENT_KINDS, isIpv4, sameNet, fmtBytes, listBadge, tabBadge, stateRow, routerRow, testRow, volume, reasonKey, capRows, eventLine, strips, checkForm };
 });
