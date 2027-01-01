@@ -671,16 +671,18 @@ im Schlüssel gespeicherten. Die Quelle kommt aus Caddy: `trust proxy` muss `loo
 
 ## Oberfläche
 
-`/peers/<id>/claude` (`claude-code.njk`, `claude-code.js`), eine Seite des Kerns. Hinein geht es über „Claude Code“ im Menü (`/claude-code`; sichtbar mit Lizenz, sobald es einen Linux-Rechner mit Agent gibt; bei genau einem direkt zu dessen Seite)
-und über „⋯“ beim Rechner unter „Peers / Clients“.
+„MCP-Zugang“ in den Einstellungen unter „Integrationen“ (`/settings/mcp`, `settings-mcp.js`): die Linux-Rechner mit Agent und offene Anfragen. Von dort und über „⋯“ beim Rechner unter „Peers / Clients“ geht es zur Seite des Rechners,
+`/settings/mcp/computers/<id>` (`claude-code.njk`, `claude-code.js`), eine Seite des Kerns. Warten Anfragen, steht ihre Zahl bei „Einstellungen“ im Menü, und die Übersicht der Einstellungen nennt sie unter „Braucht deine Aufmerksamkeit“.
+
+Die früheren Adressen (`/claude-code`, `/claude-code/<Nummer>`, `/claude-code/access/…`, `/peers/<id>/claude`) leiten weiter, `/portal/claude/<Nummer>` in Mitteilungen bleibt.
 
 - Sie zeigt nur, was sich benutzen lässt: `stage.USABLE`. In E1 sind das „Nachsehen“ (Allein, Aus), „Ins Internet öffnen“ (Fragen, Aus) und „Geräte und Gateways“ (Allein, Fragen, Aus), mit F4 auch „Heimnetz“ (Allein, Fragen, Aus). **Alles andere speichert sie als „Aus“**, damit nichts zu gelten beginnt, was niemand gesehen hat.
   Zugänge aus D haben die neuen Bereiche deshalb auf „Aus“.
-- **Eine Anfrage** hat eine eigene Seite, `/claude-code/<Nummer>`: was sich ändert (Sätze von GateControl), Warnungen, getrennt davon die Begründung von Claude, „Mit Passkey bestätigen“, „Ablehnen“, Restzeit. Der Passkey wird sofort gefragt, der Knopf ist die Entscheidung; mit der 2FA-App kommt der gemeinsame Dialog.
+- **Eine Anfrage** hat eine eigene Seite, `/settings/mcp/requests/<Nummer>`: was sich ändert (Sätze von GateControl), Warnungen, getrennt davon die Begründung von Claude, „Mit Passkey bestätigen“, „Ablehnen“, Restzeit. Der Passkey wird sofort gefragt, der Knopf ist die Entscheidung; mit der 2FA-App kommt der gemeinsame Dialog.
   Danach steht dort, was daraus geworden ist. „Lieber mit Anmeldung davor“ kommt mit „Webadresse anlegen“ (E2).
 - Vom Handy führt „Ansehen“ über `/portal/claude/<Nummer>` zur Anmeldung der Verwaltung und von dort auf die Seite. Unterwegs steht nichts über den Inhalt; die Ziele werden aus festen Teilen neu gebaut (`safeClaudeLink`, `portalNext`).
-- **Persönliches** (`/claude-code/<Nummer>` einer Anfrage `personal.look`): was Claude sieht, was dazu kommt, was nicht dabei ist, Begründung, „Wie lange?“. Was läuft, steht auf der Seite des Rechners mit Restzeit und „Beenden“.
-- **Zugriff auf Zeit:** `/claude-code/access/<n>/start` schaltet ein, `/claude-code/access/<n>/changes` zeigt, was geändert ist und bleibt. Läuft die Zeit ab, während die Seite des Rechners offen ist, geht sie von selbst dorthin; später führt der Eintrag im Protokoll hin.
+- **Persönliches** (`/settings/mcp/requests/<Nummer>` einer Anfrage `personal.look`): was Claude sieht, was dazu kommt, was nicht dabei ist, Begründung, „Wie lange?“. Was läuft, steht auf der Seite des Rechners mit Restzeit und „Beenden“.
+- **Zugriff auf Zeit:** `/settings/mcp/access/<n>/start` schaltet ein, `/settings/mcp/access/<n>/changes` zeigt, was geändert ist und bleibt. Läuft die Zeit ab, während die Seite des Rechners offen ist, geht sie von selbst dorthin; später führt der Eintrag im Protokoll hin.
 - Im Protokoll steht bei einer Änderung, wer sie erlaubt hat, und „Rückgängig“. Was nicht geschehen ist, steht dort nur mit seinem Titel.
 - Ohne zweiten Faktor führt sie zu dessen Einrichtung (`/profile#passkeys`, `/profile#two-factor`), ein zu junger wird mit Datum genannt.
 - Was eine Bestätigung braucht, sagt der Server (`confirm_required`); die Seite fragt dann mit dem gemeinsamen Dialog (`GCConfirm.run`) und schickt genau dasselbe noch einmal.
@@ -720,7 +722,7 @@ Mit dem Gerätetoken wie alle Aufrufe des Agenten (Bindung an den Rechner einges
 - `gcm_`-Schlüssel gelten 15 Minuten, nur für `/mcp` und die Freigaben, nur von der VPN-Adresse des Rechners. Die übrige API nimmt sie nicht an: `requireAuth` kennt nur `gc_`.
 - Der Agent hält sie im Speicher und gibt sie nicht an Claude Code weiter. Bei 401 holt er **einmal** einen neuen und wiederholt den Aufruf.
 - Er reicht Anfragen und Ströme unverändert durch, wertet keine Werkzeuge aus und entscheidet nichts. Schließt Claude Code die Eingabe, bricht er offene HTTP-Anfragen ab.
-- Er schickt bei allen Aufrufen `X-Client-Features: mcp` mit. Daran erkennt der Server einen Agenten, der `gatecontrol-agent mcp` kennt (`mcp_agents`, `services/mcp/agents.js`). Fehlt es, sagt die Seite „Agent zu alt“ und wartet nicht. Erlaubt oder verboten wird danach nichts.
+- Er schickt bei allen Aufrufen `X-Client-Features: mcp` mit. Daran erkennt der Server einen Agenten, der `gatecontrol-agent mcp` kennt (`mcp_agents`, `services/mcp/agents.js`). Gemerkt wird es immer zusammen mit der Version (`middleware/appSays.js`: Push-Kanal, Plugin-Aufrufe, alle anderen). Fehlt es bei einer Version unter 1.4.0, sagt die Seite „Agent zu alt“ und wartet nicht. Ab 1.4.0 sagt sie, dass sich der Agent gerade neu meldet, und sieht alle 10 Sekunden nach. Erlaubt oder verboten wird danach nichts.
 - Zwischen stdio und HTTP übersetzt er nur, was die Übertragungswege verlangen: Kopfzeilen aus dem Körper bilden, `notifications/cancelled` als Schließen des Stroms.
 
 Die Befehle für Freigaben (`publish`, `unpublish`, `shares`) und ihre Endpunkte kommen als eigener Abschnitt mit dem Paket Freigaben; sie benutzen denselben Schlüssel.

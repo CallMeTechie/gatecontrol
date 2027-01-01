@@ -10,6 +10,7 @@ const keys = require('../services/mcp/keys');
 const protocol = require('../services/mcp/protocol');
 const store = require('../services/mcp/store');
 const fromVpn = require('../utils/fromVpn');
+const { sender } = require('../utils/doors');
 const logger = require('../utils/logger');
 
 const router = express.Router();
@@ -17,7 +18,7 @@ const router = express.Router();
 // whoever needs /mcp has an address in the VPN
 router.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
-  if (!fromVpn(req.ip)) return res.status(404).end();
+  if (!fromVpn(sender(req))) return res.status(404).end();
   // a browser: there is no page that may talk to this
   if (req.headers.origin !== undefined) return res.status(403).json({ jsonrpc: '2.0', error: { code: -32600, message: 'Origin not allowed' } });
   return next();
@@ -25,7 +26,7 @@ router.use((req, res, next) => {
 
 router.post('/', mcpLimiter, express.json({ limit: '256kb' }), async (req, res) => {
   const m = /^Bearer (\S+)$/.exec(String(req.headers.authorization || ''));
-  const access = m && keys.accessOf(m[1], req.ip);
+  const access = m && keys.accessOf(m[1], sender(req));
   if (!access) return res.status(401).set('WWW-Authenticate', 'Bearer').json({ jsonrpc: '2.0', error: { code: -32600, message: 'Unauthorized' } });
   try {
     store.used(access.id);
@@ -33,7 +34,7 @@ router.post('/', mcpLimiter, express.json({ limit: '256kb' }), async (req, res) 
     // whoever closes the connection only stops waiting; what was laid out goes its way
     const gone = new AbortController();
     res.on('close', () => gone.abort());
-    const r = await protocol.handle(req.body, req.headers, { accessId: access.id, ip: req.ip, lang, signal: gone.signal });
+    const r = await protocol.handle(req.body, req.headers, { accessId: access.id, ip: sender(req), lang, signal: gone.signal });
     if (gone.signal.aborted) return undefined;
     return r.body ? res.status(r.status).json(r.body) : res.status(r.status).end();
   } catch (e) {

@@ -169,25 +169,47 @@ fi
 ln -sf "$WG_DATA_CONF" "$WG_SYSTEM_CONF"
 echo "» Symlinked ${WG_DATA_CONF} → ${WG_SYSTEM_CONF}"
 
+# ─── Folder for the sockets between Caddy and the app ─
+# Only root may enter it, and it lies inside the container: no account of the
+# host reaches the administration of Caddy or can pass for Caddy at the app
+# (src/utils/doors.js). Another place is only the second choice. Without any
+# the container does not start — update.sh then goes back to the version
+# before — instead of opening these ways to everybody on the host.
+GC_RUN_DIR=""
+for d in /run/gatecontrol /dev/shm/gatecontrol /tmp/gatecontrol; do
+  if mkdir -p "$d" 2>/dev/null && chown root:root "$d" 2>/dev/null && chmod 700 "$d" 2>/dev/null \
+     && node -e 'const f=process.argv[1]+"/try.sock",s=require("net").createServer();s.on("error",()=>process.exit(1));require("fs").rmSync(f,{force:true});s.listen(f,()=>s.close(()=>process.exit(0)))' "$d"; then
+    GC_RUN_DIR="$d"; break
+  fi
+  echo "WARNING: $d cannot hold the sockets of Caddy and the app — trying another folder"
+done
+if [ -z "$GC_RUN_DIR" ]; then
+  echo "ERROR: no folder for the sockets of Caddy and the app (/run, /dev/shm and /tmp refuse them) — not started" >&2
+  exit 1
+fi
+rm -f "$GC_RUN_DIR"/*.sock
+export GC_RUN_DIR
+export GC_CADDY_ADMIN_LISTEN="unix/$GC_RUN_DIR/caddy.sock|0600"
+echo "» Caddy and the app talk over $GC_RUN_DIR"
+
 # ─── Generate Caddyfile if not exists ────────────────
 CADDYFILE="/app/config/Caddyfile"
 if [ ! -f "$CADDYFILE" ]; then
   echo "» Generating initial Caddyfile..."
   cat > "$CADDYFILE" <<EOF
 {
-  admin 127.0.0.1:2019 {
-    origins 127.0.0.1 127.0.0.1:2019
-  }
+  admin $GC_CADDY_ADMIN_LISTEN
   ${GC_CADDY_EMAIL:+email $GC_CADDY_EMAIL}
   ${GC_CADDY_ACME_CA:+acme_ca $GC_CADDY_ACME_CA}
 }
 EOF
 fi
 
-# ─── Ensure Caddy admin allows local origin (v2.11+) ──
-if ! grep -q "origins" "$CADDYFILE" 2>/dev/null; then
-  echo "» Updating Caddyfile: adding admin origins for Caddy v2.11+..."
-  sed -i 's|admin 127.0.0.1:2019|admin 127.0.0.1:2019 {\n    origins 127.0.0.1 127.0.0.1:2019\n  }|' "$CADDYFILE"
+# ─── A Caddyfile from before (mounted): its administration moves as well ──
+if grep -q "admin 127.0.0.1:2019" "$CADDYFILE" 2>/dev/null; then
+  echo "» Updating Caddyfile: administration over the socket..."
+  sed -i "s#admin 127\.0\.0\.1:2019#admin $GC_CADDY_ADMIN_LISTEN#" "$CADDYFILE" \
+    || echo "WARNING: the Caddyfile could not be changed — only used when the config from the database fails"
 fi
 
 # ─── Validate Caddy config ────────────────────────────

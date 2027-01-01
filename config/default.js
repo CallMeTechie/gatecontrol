@@ -95,6 +95,7 @@ const config = {
   },
 
   caddy: {
+    // development only: in the container the administration is a socket (GC_RUN_DIR, services/caddyAdminClient.js)
     adminUrl: env('GC_CADDY_ADMIN_URL', 'http://127.0.0.1:2019'),
     dataDir: env('GC_CADDY_DATA_DIR', '/data/caddy'),
     email: env('GC_CADDY_EMAIL', ''),

@@ -186,6 +186,12 @@ function aiInfo() {
   return { enabled: !!v.enabled, active: providers.filter((p) => p.configured && p.enabled).length };
 }
 
+// Integrationen: MCP-Zugang (requests that wait for a person, accesses that work)
+function mcpInfo() {
+  const accesses = require('./mcp/accesses');
+  return { open: require('./mcp').waiting(), stopped: !!accesses.stopped(), active: require('./mcp/store').accesses().filter((a) => !accesses.problemOf(a)).length };
+}
+
 // ─── States per section ──────────────────────────────────
 
 function sectionStates(src) {
@@ -215,6 +221,7 @@ function sectionStates(src) {
     st('webhooks', 'active', { n: count('SELECT COUNT(*) AS c FROM webhooks WHERE enabled = 1') });
   });
   tryRead('monitoring', () => st('monitoring', 'interval', { n: require('./monitor').getSettings().interval }));
+  if (src.mcp) st('mcp', src.mcp.open.length ? 'mcp_asks' : src.mcp.stopped ? 'mcp_stopped' : src.mcp.active ? 'mcp_on' : 'off', src.mcp.active && !src.mcp.open.length && !src.mcp.stopped ? { n: src.mcp.active } : {});
   tryRead('geoip', () => st('geoip', settings.get('ip2location.api_key', '') ? 'key_set' : 'no_key'));
   tryRead('portal', () => st('portal', require('./portalConfig')().enabled ? 'on' : 'off'));
   if (src.ipBlock) st('ipsperre', src.ipBlock.enabled ? 'blocked_now' : 'off', src.ipBlock.enabled ? { n: src.ipBlock.blocked } : {});
@@ -240,6 +247,8 @@ function sectionStates(src) {
 function attention(src) {
   const rows = [];
   const add = (kind, tone, section, href, params, id) => rows.push({ id: id || kind, kind, tone, section, href, params: params || {} });
+
+  (src.mcp ? src.mcp.open : []).slice(0, MAX_ROWS).forEach((r) => add('mcp_request', 'warn', 'mcp', '/settings/mcp/requests/' + r.id, { computer: r.computer || '–' }, 'mcp_request:' + r.id));
 
   const u = src.updates;
   if (u) {
@@ -329,6 +338,7 @@ function build({ lang = 'de', now = Date.now() } = {}) {
     ipBlock: tryRead('ipBlock', ipBlockInfo),
     routeGuard: tryRead('routeGuard', routeGuardInfo),
     scan: tryRead('scan', scanInfo),
+    mcp: tryRead('mcp', mcpInfo),
   };
   const att = attention(src);
   const bySection = {};

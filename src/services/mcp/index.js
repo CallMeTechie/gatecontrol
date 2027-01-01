@@ -87,6 +87,11 @@ async function undo(id, who) {
 }
 function list({ access = null, open = null, limit = 50 }, who) { requests.tidy(); return store.list({ accessId: access, open, limit }).map((r) => view(r, who)); }
 
+/** Requests of Claude Code that wait for a person, for the hints in the menu and the settings. → [{ id, computer }] */
+function waiting(now = Date.now()) {
+  return store.inState('open').filter((r) => !r.by_person && r.expires_at > now).map((r) => { const a = store.access(r.access_id); const p = a && accesses.peer(a.peer_id); return { id: r.id, computer: p ? p.name : null }; });
+}
+
 /** The Linux computers with the agent, for the way to their pages. → [{ id, name, connected }] */
 function computers() {
   const used = new Set(store.accesses().filter((a) => a.enabled === 1).map((a) => a.peer_id));
@@ -100,7 +105,10 @@ async function computer(id) {
   const row = require('../../db/connection').getDb().prepare('SELECT client_platform, client_version FROM peers WHERE id = ?').get(id);
   let online = false;
   try { online = (await require('../wireguard').getStatus()).peers.some((x) => x.publicKey === p.public_key && x.isOnline === true); } catch { online = false; }
-  return { id, name: p.name, online, agent: row.client_platform === 'linux' ? row.client_version || null : null, ready: row.client_platform === 'linux' && require('./agents').can(id) };
+  const agents = require('./agents');
+  const agent = row.client_platform === 'linux' ? row.client_version || null : null;
+  const ready = row.client_platform === 'linux' && agents.can(id);
+  return { id, name: p.name, online, agent, ready, old: !ready && agent !== null && agents.old(agent) };
 }
 
 const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused', 'mcp_web_closed', 'mcp_brake', 'mcp_grant_started', 'mcp_grant_ended'];
@@ -380,4 +388,4 @@ function beforeRestore() {
   };
 }
 
-module.exports = { McpError, overview, computers, computer, log, get, list, undo, behindSignIn, beginAccess, saveAccess, removeAccess, stopAll, beginFull, startFull, endGrant, fullOf, beginUndoFull, undoFull, runningFull, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };
+module.exports = { McpError, overview, waiting, computers, computer, log, get, list, undo, behindSignIn, beginAccess, saveAccess, removeAccess, stopAll, beginFull, startFull, endGrant, fullOf, beginUndoFull, undoFull, runningFull, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };

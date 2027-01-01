@@ -279,9 +279,13 @@ describe('targets CRUD + validation', () => {
     it('runBackup() triggers the upload hook by itself', async () => {
       const before = dav.files.size;
       await new Promise((r) => setTimeout(r, 1100));
-      await require('../src/services/autobackup').runBackup();
-      for (let i = 0; i < 50 && events.filter((e) => e.status === 'ok').length < 3; i++) await new Promise((r) => setTimeout(r, 100));
-      assert.ok(events.filter((e) => e.target_id === davId && e.status === 'ok').length >= 3);
+      const autobackup = require('../src/services/autobackup');
+      const seen = events.length;
+      await autobackup.runBackup();
+      // the upload goes on by itself: the next test must not meet it
+      for (let i = 0; i < 100 && autobackup.busy(); i++) await new Promise((r) => setTimeout(r, 100));
+      assert.equal(autobackup.busy(), false);
+      assert.deepEqual(events.slice(seen).map((e) => [e.target_id, e.status]), [[davId, 'running'], [davId, 'ok']]);
       assert.ok(dav.files.size >= before);
     });
 

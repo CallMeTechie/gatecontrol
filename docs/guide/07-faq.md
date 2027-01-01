@@ -725,6 +725,23 @@ reverse proxy in front of GateControl (nginx, Traefik, CDN), it has to pass
 WebSocket connections to `/api/v1/gateway/edge/ws`. More:
 [chapter 4](04-edge-and-smart-home.md#edge-cannot-reach-gatecontrol).
 
+### Your own proxy or tunnel in front of GateControl
+
+Nginx, Traefik, a CDN or cloudflared can stand in front of GateControl. Let
+them forward to `https://<server>:443`, not to port 3000.
+
+- **What goes on working:** signing in, web addresses and the apps.
+- **What does not work through the proxy:** everything that needs an address
+  in the VPN. That is the portal and the
+  access for Claude Code. GateControl only sees the proxy there, and takes an
+  address the proxy names only for logs, blocks and the home network. Open
+  GateControl through the VPN for these.
+- **Port 3000** is open on the server itself only, for example for monitoring
+  with `/health`. A tunnel that still points there goes on working. Failed
+  sign-ins count for everybody together on that way.
+- The administration of the web server can only be reached inside the
+  container.
+
 ### Home cache: “folder not writable”
 
 The gateway cannot write to its folder `/cache`.

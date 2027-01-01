@@ -22,7 +22,7 @@
   // 'start' is /settings itself (the former section "Übersicht" lives on
   // there); every other section has its own address /settings/<section>.
   const SECTIONS = ['start', 'domains', 'netzwerk', 'daten', 'anmeldung', 'geraete', 'ipsperre', 'routenschutz', 'virenscan', 'fernwartung', 'gruppen', 'richtlinien',
-    'splittunnel', 'clientupdates', 'email', 'benachrichtigungen', 'webhooks', 'monitoring', 'geoip',
+    'splittunnel', 'clientupdates', 'email', 'benachrichtigungen', 'webhooks', 'monitoring', 'mcp', 'geoip',
     'portal', 'plugins', 'ki', 'ki-assistent', 'backup', 'updates', 'lizenz', 'gefahr'];
 
   // The twelve tabs of the old page (links: /settings#backup from the

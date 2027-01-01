@@ -82,7 +82,7 @@ router.get('/speedtest', speedtestLimiter, (req, res) => {
     ok: true,
     maxDownloadBytes: l.maxDownloadBytes,
     maxUploadBytes: l.maxUploadBytes,
-    viaTunnel: homeNetwork.viaOf(req.ip) === 'tunnel',
+    viaTunnel: homeNetwork.viaOf(require('../../../utils/doors').place(req)) === 'tunnel',
   });
 });
 

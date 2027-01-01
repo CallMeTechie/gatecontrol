@@ -38,7 +38,7 @@ test('caddy reaches the app over loopback, so the loopback bind cannot break it'
   const src = read('src/services/caddyConfig.js');
   // App upstreams come from caddyAppUpstream.appUpstream(port) (loopback + retry
   // window during a restart).
-  assert.match(src, /appUpstream\(config\.app\.port\)/);
+  assert.match(src, /appProxy\(streamCloseDelay\(\), \{ port: config\.app\.port \}\)/);
   const { appUpstream } = require('../src/services/caddyAppUpstream');
   assert.equal(appUpstream(3000).upstreams[0].dial, '127.0.0.1:3000');
   assert.doesNotMatch(src, /dial:\s*`0\.0\.0\.0:/);

@@ -114,7 +114,7 @@ Zurückgestellt wird in zwei Schritten: zuerst die Werte in der Datenbank, in ei
 Mitteilung bei Beginn, bei `returned`, bei `changed` und wenn das Zurückstellen nicht gelingt. Sie führt zur Seite der Anfrage. Die Anfrage selbst meldet das Ende nicht noch einmal. Im Aktivitätsprotokoll steht jeder Wechsel mit der Stelle, ohne die Werte.
 
 ## 7. Die Seite
-Es ist die Seite der Anfrage (`/claude-code/<id>`, `public/js/claude-code.js`), die dafür `trial` bekommt. Sie fragt alle 2 Sekunden nach. Die Uhr läuft im Browser weiter, auch ohne Verbindung.
+Es ist die Seite der Anfrage (`/settings/mcp/requests/<id>`, `public/js/claude-code.js`), die dafür `trial` bekommt. Sie fragt alle 2 Sekunden nach. Die Uhr läuft im Browser weiter, auch ohne Verbindung.
 
 | Zustand | Wann |
 |---|---|

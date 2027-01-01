@@ -77,7 +77,9 @@ for (const kind of ['s3', 'webdav', 'smb']) {
       const list = (await d.list(base)).sort((x, y) => (x.key < y.key ? -1 : 1));
       assert.deepEqual(list.map((e) => [e.key, e.size]), [[`${base}/Unter Ordner/zwei ä.bin`, 2345], [`${base}/eins.txt`, 1000]]);
       assert.ok(list.every((e) => e.mtime > 0));
-      assert.deepEqual(await d.list(`${base}-missing`), []);
+      const missing = await d.list(`${base}-missing`);
+      assert.deepEqual([missing.length, missing.none], [0, true], 'empty because the folder is not there');
+      assert.equal(list.none, undefined);
       await assert.rejects(d.move(`${base}/eins.txt`, `${base}/Unter Ordner/zwei ä.bin`), (e) => e.code === 'exists');
       assert.ok((await collect(await d.get(`${base}/Unter Ordner/zwei ä.bin`))).equals(b), 'the destination is untouched');
       await d.remove(`${base}/eins.txt`);

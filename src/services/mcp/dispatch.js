@@ -30,7 +30,7 @@ function urlOf(route, params = {}, query = {}) {
 
 /** The end of a connection nobody is at: express wants an address and somewhere to write. */
 class Nowhere extends Duplex {
-  constructor(ip) { super(); this.remoteAddress = ip || undefined; }
+  constructor(ip) { super(); this.remoteAddress = ip || undefined; this.gcSender = ip || null; }
   _read() { /* nothing comes */ }
   _write(chunk, enc, cb) { cb(); }
   setTimeout() { return this; }
