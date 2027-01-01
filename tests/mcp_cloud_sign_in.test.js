@@ -357,12 +357,27 @@ describe('its name', () => {
     assert.equal((await at('get', '/login')).status, 200, 'the name means nothing');
   });
   it('while everything is stopped, without a licence and with a dot at its end there is nothing under it either', async () => {
-    assert.equal((await supertest(w.app).get('/login').set('Host', `${HOST}.`)).status, 404);
-    assert.equal((await supertest(w.app).get('/login').set('Host', `${HOST}.:443`)).status, 404);
     const c = await connected();
     await kim.post(`${B}/stop`).expect(200);
     for (const p of ['/login', '/health', `/mcp/${c.link.path}`, `/.well-known/oauth-protected-resource/mcp/${c.link.path}`]) assert.equal((await at('get', p)).status, 404, p);
     assert.equal((await mcp(c.link.path, c.access_token)).status, 404);
+  });
+  it('however the name is spelled, GateControl is not under it', async () => {
+    for (const h of ['.', ':', ':443', ':443.', '.:', '.:443', ':443:', ':abc', '/', '%2e', ']', ',x'].map((x) => HOST + x).concat([`x@${HOST}`, `[${HOST}]`, HOST.toUpperCase()])) for (const k of ['Host', 'X-Forwarded-Host']) {
+      const r = await supertest(w.app).get('/login').set({ Host: 'gate.example.com', [k]: h });
+      assert.deepEqual([r.status, r.text], [404, ''], `${k}: ${h}`);
+    }
+    for (const h of [`app.${HOST}`, `x-${HOST}`, 'claude.example.community']) assert.equal((await supertest(w.app).get('/login').set('Host', h)).status, 200, `${h} is another name`);
+  });
+  it('no name, however long, takes long to look at', () => {
+    const handler = require('../src/routes/mcpCloud');
+    const most = 15000; // what node takes of a header at all is 16 KB
+    for (const h of ['.'.repeat(most), `${HOST}${'.'.repeat(most)}x`, `x${HOST.repeat(most / HOST.length)}x`, 'claude.'.repeat(most / 7), `${'0'.repeat(most)}:`, ':'.repeat(most)]) {
+      const from = process.hrtime.bigint();
+      for (let i = 0; i < 20; i += 1) handler({ headers: { host: h, 'x-forwarded-host': h }, socket: {}, ip: null, url: '/' }, { set() {}, status() { return this; }, end() {} }, () => {});
+      const ms = Number(process.hrtime.bigint() - from) / 1e6;
+      assert.ok(ms < 500, `${h.slice(0, 20)}… ${ms} ms`);
+    }
   });
   it('calls without a key or an address of somebody do not use up what Claude has', async () => {
     const c = await connected();
