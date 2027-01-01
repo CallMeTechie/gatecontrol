@@ -542,6 +542,7 @@
   "POST /gateways/:id/cache/clear": "+abcfccccccccccccfce",
   "POST /gateways/:id/compose": "+abcdccccccccccccdce",
   "POST /gateways/:id/dhcp/ha/activate-backup": "+abcfccccccccccccfce",
+  "POST /gateways/:id/dhcp/ha/take-over": "+abcfccccccccccccfce",
   "POST /gateways/:id/dhcp/prepare": "+abcfccccccccccccfce",
   "POST /gateways/:id/dhcp/start": "+abcfccccccccccccfce",
   "POST /gateways/:id/dhcp/stop": "+abcfccccccccccccfce",

@@ -61,6 +61,7 @@
  "PUT /gateways/:id/dhcp",
  "PUT /gateways/:id/dhcp/ha",
  "POST /gateways/:id/dhcp/ha/activate-backup",
+ "POST /gateways/:id/dhcp/ha/take-over",
  "POST /gateways/:id/dhcp/prepare",
  "POST /gateways/:id/dhcp/start",
  "POST /gateways/:id/dhcp/stop",

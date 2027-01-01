@@ -159,10 +159,28 @@ module.exports = (ctx) => {
         step('dhcp-ha: 390 px without sideways scroll', (await overflow(page)) <= 1, 'overflow ' + (await overflow(page)));
         await cardShot(page, 'gatewaydhcpha-390');
 
+        // the partner does it: it can become the first gateway, here and before the old one is deleted
+        const taken = () => withDb((db) => JSON.parse((db.prepare('SELECT settings FROM gateway_features WHERE peer_id = ?').get(S) || { settings: '{}' }).settings).dhcp);
+        step('dhcp-ha: first one offline: the partner can become the first gateway', await until(page, () => /feste Adresse/.test((document.querySelector('#gwe-tabpanel > [data-dhcp-take]:first-child') || {}).textContent || '')));
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await shot(page, 'gatewaydhcpha-uebernahme-390', false);
+        await page.click('[data-fk="gdh-take-wait"]');
+        step('dhcp-ha: "Warten" closes the note and changes nothing', await until(page, () => !document.querySelector('[data-dhcp-take]')) && (taken() || { stage: 'off' }).stage === 'off');
+        await page.evaluate((id) => { window.GCGatewayManage.run('gm-delete', id); }, P);
+        const who = await page.waitForSelector('.gwm-next', { timeout: 6000 }).then((n) => n.textContent()).catch((e) => String(e));
+        step('dhcp-ha: deleting asks who does it afterwards, the partner is chosen', /übernimmt/.test(who) && /Heimrouter/.test(who) && /nicht wieder ein/.test(who) && await page.isChecked('input[name="gwm-next"][value="partner"]'), who);
+        await page.waitForTimeout(300);
+        await shot(page, 'gatewaydhcpha-loeschen-390', false);
+        await page.locator('[role="dialog"]:visible').last().locator('button:has-text("Abbrechen")').click();
+        await loadFresh(page, `${BASE}/gateways#gw/${P}/lte`);
+        await page.click('[data-fk="gdh-take"]');
+        step('dhcp-ha: taken over: range and fixed address moved along, the old one stands by', await until(page, () => !!document.querySelector('[data-dhcp-ha="standby"]') && !document.querySelector('[data-dhcp-take]')) && taken().stage === 'on' && taken().reservations.length === 1 && taken().ha.standby.id === P);
+
         // both hand out addresses: on already before they came into one home
         withDb((db) => {
-          const own = JSON.parse(db.prepare('SELECT settings FROM gateway_features WHERE peer_id = ?').get(P).settings);
+          const own = JSON.parse(db.prepare('SELECT settings FROM gateway_features WHERE peer_id = ?').get(S).settings);
           own.dhcp.ha = null;
+          own.dhcp.net.self = '198.51.100.20';
           const other = { ...own, dhcp: { ...own.dhcp, reservations: [], net: { ...own.dhcp.net, self: '198.51.100.21' } } };
           for (const [id, v] of [[P, own], [S, other]]) db.prepare('INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?) ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings').run(id, JSON.stringify(v), Date.now());
         });

@@ -69,7 +69,7 @@ const HTTP_STATUS = {
   range_empty: 400, gateway_in_range: 409, house_in_range: 409, reservation_gateway: 409, reservation_house: 409, ha_first_offline: 409, no_net: 409, not_capable: 409, role_taken: 409, no_static: 409, platform_no_dhcp: 409, no_service: 409, prepare_first: 409,
   // step 4: failover
   ha_backup_needs_standby: 400, ha_same: 400, ha_needs_on: 409, ha_not_capable: 409, ha_platform: 409, ha_not_in_home: 409, ha_other_net: 409,
-  ha_self_in_range: 409, ha_self_reserved: 409, ha_off: 409, ha_no_backup: 409, ha_partners_online: 409, ha_too_soon: 409, ha_backup_offline: 409,
+  ha_self_in_range: 409, ha_self_reserved: 409, ha_off: 409, ha_no_backup: 409, ha_partners_online: 409, ha_too_soon: 409, ha_backup_offline: 409, ha_first_online: 409, ha_partner_offline: 409, ha_partner_waits: 409,
 };
 
 class DhcpError extends Error {
@@ -825,6 +825,49 @@ function activateBackup(primaryId, meta = {}, now = Date.now()) {
   return { primary: B.id, standby: id, backup: S.id };
 }
 
+/**
+ * Can the partner (standby) become the first gateway? Offline is not enough: the server may only not reach the first one, which goes
+ * on at home. So its partner has to say that it does it now. leave: the first one goes away for good; while it is online its partner
+ * has to be in step, and the first one is told to stop. → { can, why, id, name, reservations } | null without a partner
+ */
+function takeOverState(primaryId, d, { leave = false } = {}) {
+  if (!d || d.stage !== 'on' || !d.ha) return null;
+  const S = d.ha.standby;
+  const h = haStatusOf(telemetryOf(S.id));
+  let why = null;
+  if (!alive(S.id).online) why = 'partner_offline';
+  else if (alive(primaryId).online) {
+    if (!leave) why = 'first_online';
+    else if (!h || !h.active || h.pending || h.state !== 'hot-standby') why = 'partner_waits';
+  } else if (!h || !h.active || h.state !== 'partner-down' || h.serving !== true) why = 'partner_waits';
+  return { can: !why, why, id: S.id, name: gatewayName(S.id), reservations: d.reservations.length };
+}
+
+/** The partner becomes the first gateway, with range and fixed addresses. The old one stands by, or leaves (before it is deleted). */
+function takeOver(primaryId, { leave = false } = {}, meta = {}, now = Date.now()) {
+  const id = Number(primaryId);
+  const d = settingsOf(id);
+  const st = takeOverState(id, d, { leave });
+  if (!st) throw new DhcpError('ha_off', 'this gateway has no failover');
+  if (!st.can) throw new DhcpError('ha_' + st.why, `the partner cannot become the first gateway: ${st.why}`);
+  const { standby: S, backup: B } = d.ha;
+  const mates = leave ? { standby: B, backup: null } : { standby: { id, self: d.net.self }, backup: B };
+  const F = require('./gatewayFeatures');
+  db().transaction(() => {
+    F.writeDhcp(S.id, { ...d, stageAt: now, gen: (d.gen || 0) + 1, net: { ...d.net, self: S.self }, ha: mates.standby ? { ...mates, port: d.ha.port || HA_PORT, at: now, swappedAt: now } : null }, { ...meta, why: 'partner becomes the first gateway' });
+    F.writeDhcp(id, { ...d, stage: 'off', stageAt: now, gen: (d.gen || 0) + 1, ha: null }, { ...meta, why: 'partner became the first gateway' });
+  })();
+  if (B) { try { F.notifyGateway(B.id); } catch { /* next poll */ } }
+  return { primary: S.id, standby: mates.standby ? mates.standby.id : null, backup: mates.backup ? mates.backup.id : null };
+}
+
+/** Switched off here, but the gateway has not said yet that it stopped: deleted now, it would go on. */
+function stillRuns(peerId) {
+  if (settingsOf(peerId).stage !== 'off' || roleOf(peerId)) return false;
+  const st = statusOf(telemetryOf(peerId));
+  return !!st && (st.mode === 'on' || !!(st.kea && st.kea.running));
+}
+
 // ─── A gateway that hands out the addresses is deleted ─────────────────
 
 const NOBODY_KEY = 'dhcp_nobody';
@@ -1369,6 +1412,7 @@ function haView(peerId, tel, now = Date.now()) {
     ...base, role, primaryId: g.primary, primaryName: gatewayName(g.primary), configured: !!d.ha, members, candidates,
     primaryReady: { capable: caps(telemetryOf(g.primary)).includes(HA_CAPABILITY), platform: primaryCaps.ok, platformReason: primaryCaps.reason, on: d.stage === 'on' },
     backup: d.ha ? backupState(g.primary, d, now) : null,
+    takeOver: g.primary === id ? takeOverState(id, d) : null,
     protected: !!bothUp,
     serving: servingM ? { id: servingM.id, name: servingM.name, role: servingM.role } : null,
     sync, setupAt: d.ha ? iso(d.ha.at) : null, swappedAt: d.ha && d.ha.swappedAt ? iso(d.ha.swappedAt) : null,
@@ -1445,7 +1489,7 @@ module.exports = {
   pushFor, splitPools, settingsOf, roleHolder, _down: down, online: alive,
   // step 4: failover
   endsWith, noteEnded, nobody, nobodyDone,
-  groupOf, roleOf, haCandidate, haView, haBlock, haStatusOf, haLive, certOf, parseCert, afterSet, notifyGroup, backupState, activateBackup, normHa,
+  groupOf, roleOf, haCandidate, haView, haBlock, haStatusOf, haLive, certOf, parseCert, afterSet, notifyGroup, backupState, activateBackup, takeOverState, takeOver, stillRuns, normHa,
   _channel: channel, _lastHaState: lastHaState,
   DhcpError, HTTP_STATUS, DEFAULTS, MIN_GATEWAY, MIN_GATEWAY_HA, CAPABILITY, HA_CAPABILITY, HA_PORT, BACKUP_AFTER_MS, CHANNEL_TROUBLE_MS, RETENTION_DAYS, MAX_EVENTS, UNREACHABLE_MS, STATES,
 };

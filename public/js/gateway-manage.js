@@ -504,6 +504,42 @@
     }).catch(function (e) { return fail(e.message); });
   }
 
+  /** Who hands out the addresses after this gateway is gone: its partner, or the home router. */
+  function whoNext(peer, next) {
+    function opt(value, title, lines) {
+      var r = el('input', { type: 'radio', name: 'gwm-next', value: value });
+      r.checked = value === 'partner';
+      return el('label', { class: 'gwm-next-o' }, [r, el('span', {}, [el('strong', { text: title })].concat(lines.map(function (x) { return el('span', { text: x }); })))]);
+    }
+    var n = next.reservations;
+    return el('div', { class: 'gwm-next', role: 'radiogroup', 'aria-label': T('gwm.del_who') }, [
+      opt('partner', T('gwm.del_partner', { name: next.name }), [T(n > 1 ? 'gwm.del_partner_text' : n ? 'gwm.del_partner_text_one' : 'gwm.del_partner_text_none', { count: n })].concat(next.online ? [] : T('gwm.del_partner_offline', { old: peer.name }))),
+      opt('router', T('gwm.del_router'), [T('gwm.del_router_text')])]);
+  }
+  /** The partner becomes the first gateway. The old one is told to stop, and has to say that it did: deleted before, it would go on. */
+  function handOver(peer, next, status, d) {
+    var open = true;
+    d.promise.then(function () { open = false; });
+    var start = next.done ? Promise.resolve({ ok: true }) : api('POST', '/api/v1/gateways/' + encodeURIComponent(peer.id) + '/dhcp/ha/take-over', { leave: true });
+    return start.then(function (r) {
+      if (!r || r.ok === false) { var k = 'gdh.err.' + (r && r.code); status.textContent = T(k) !== k ? T(k) : (r && r.error) || T('common.error'); return false; }
+      next.done = true;
+      // the choice is made
+      d.body.querySelectorAll('input[name="gwm-next"]').forEach(function (x) { x.disabled = true; });
+      if (!next.online) return true;
+      status.textContent = T('gwm.del_stopping', { name: peer.name });
+      var until = Date.now() + 125000;
+      return (function ask() {
+        return api('GET', '/api/v1/peers/' + encodeURIComponent(peer.id) + '/delete-impact').catch(function () { return null; }).then(function (x) {
+          if (!open) return false;
+          if (x && x.ok && !x.dhcpRuns) return true;
+          if (Date.now() > until) { status.textContent = T('gwm.del_not_stopped', { name: peer.name, partner: next.name }); return false; }
+          return new Promise(function (ok) { setTimeout(ok, 3000); }).then(ask);
+        });
+      })();
+    });
+  }
+
   // ── Delete: routes that go down + type the tunnel IP (GET …/delete-impact, DELETE …/:id) ──
   function remove(id) {
     return api('GET', '/api/v1/peers/' + encodeURIComponent(id) + '/delete-impact').then(function (impact) {
@@ -514,11 +550,16 @@
       d.body.appendChild(el('div', { class: 'gwm-warn' }, [el('strong', { text: T('gateway_delete_warning_title') }), el('div', { text: T('gateway_delete_warning_body') })]));
       d.body.appendChild(el('div', { class: 'form-group' }, [el('span', { class: 'form-label', text: T('gateway_delete_peer_label') }), el('div', { class: 'gwm-summary', text: peer.name + '  (' + peer.ip + ')' })]));
       var dhcp = impact.dhcp;
-      if (dhcp) {
+      var next = dhcp && impact.takeOver; // its partner can do it afterwards
+      if (next) {
+        d.body.appendChild(el('div', { class: 'gwm-warn', id: 'gwm-dhcp' }, [el('strong', { text: T('gwm.del_dhcp_title') }), el('div', { text: T('gwm.del_who') })]));
+        d.body.appendChild(whoNext(peer, next));
+      } else if (dhcp) {
         d.body.appendChild(el('div', { class: 'gwm-warn', id: 'gwm-dhcp' }, [el('strong', { text: T('gwm.del_dhcp_title') }), el('div', { text: T('gwm.del_dhcp') }),
           dhcp.partners.length ? el('div', { text: T('gwm.del_dhcp_partners', { names: dhcp.partners.join(', ') }) }) : null,
           dhcp.reservations ? el('div', { text: T(dhcp.reservations === 1 ? 'gwm.del_dhcp_res_one' : 'gwm.del_dhcp_res', { count: dhcp.reservations }) }) : null].filter(Boolean)));
       }
+      if (impact.dhcpRuns) d.body.appendChild(el('div', { class: 'gwm-warn', id: 'gwm-dhcp-runs', text: T('gwm.del_runs', { name: peer.name }) }));
       var still = goesOn(impact);
       if (still.length) d.body.appendChild(el('div', { class: 'gwm-warn', id: 'gwm-goes-on' }, still.map(function (x) { return el('div', { text: x }); })));
       var routes = (impact.httpRoutes || []).map(function (r) { return r.domain || ('#' + r.id); })
@@ -546,7 +587,12 @@
       });
       go.addEventListener('click', function () {
         go.disabled = true;
-        api('DELETE', '/api/v1/peers/' + encodeURIComponent(peer.id)).then(function (res) {
+        var pick = d.body.querySelector('input[name="gwm-next"]:checked');
+        (next && pick && pick.value === 'partner' ? handOver(peer, next, status, d) : Promise.resolve(true)).then(function (ready) {
+          if (!ready) { go.disabled = false; return null; }
+          return api('DELETE', '/api/v1/peers/' + encodeURIComponent(peer.id));
+        }).then(function (res) {
+          if (res === null) return;
           if (!res || res.ok === false) { status.textContent = (res && res.error) || T('common.error'); go.disabled = false; return; }
           d.close(true);
           toast(T('gwm.deleted_toast', { name: peer.name }));

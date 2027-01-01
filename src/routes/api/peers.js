@@ -433,6 +433,12 @@ router.put('/:id', async (req, res) => {
   }
 });
 
+function takeOverOf(id) {
+  const dhcp = require('../../services/homeDhcp');
+  const st = dhcp.takeOverState(id, dhcp.settingsOf(id), { leave: true });
+  return st && st.can ? { ...st, online: dhcp.online(id).online } : null;
+}
+
 /**
  * GET /api/peers/:id/delete-impact — Preview which routes would be
  * disabled if this peer were deleted. Used by the gateway-delete modal
@@ -484,6 +490,9 @@ router.get('/:id/delete-impact', (req, res) => {
       rdpRoutes,
       // it hands out the addresses at home: what is missing afterwards
       dhcp: require('../../services/homeDhcp').endsWith([id])[0] || null,
+      // its partner can do it, when it is ready; switched off a moment ago: it has not said yet that it stopped
+      takeOver: takeOverOf(id),
+      dhcpRuns: require('../../services/homeDhcp').stillRuns(id),
       // what goes on there without GateControl, also when it is only switched off
       goesOn: require('../../services/gatewayGoesOn').goesOn(id),
       ...require('../../services/emptyLists').without([id]),
