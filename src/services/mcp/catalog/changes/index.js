@@ -25,7 +25,7 @@
 //   reached(params, now, before)  does the place hold what the step wanted? Asked when its answer came too late: without a
 //                            yes nobody can say whose change is there, and it cannot be taken back. Needed with `undo`
 //   slow(params)             it waits for something outside (a certificate): others go on meanwhile, its place stays taken
-//   trial                    a place of netTrial.js: it counts for three minutes and goes back unless the person keeps it. Alone in its request
+//   trial                    a place of netTrial.js (of a gateway: params.gateway says which): it counts for three minutes and goes back unless the person keeps it. Alone in its request
 //   single (from plan)       it opens something to the internet: nothing else in its request, not even another opening
 //   isOver(params, accessId)  what it made ended by itself: nothing to take back
 //   patience                 how long the endpoint may take (ms), longer than what it waits for itself; else TIMEOUT_MS of dispatch.js
@@ -44,7 +44,7 @@
 const { McpError } = require('../../errors');
 const plain = require('../../plain');
 
-const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'network', 'home', 'filter', 'household'];
+const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'network', 'home', 'filter', 'household', 'uplink'];
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
 const { shown } = plain;
 
@@ -87,7 +87,7 @@ async function onTrial(e, params, now, ctx, call) {
   const trials = require('../../../netTrial');
   let t;
   try {
-    t = await trials.run({ place: e.trial, userId: ctx.userId, source: 'claude', begun: ctx.begun,
+    t = await trials.run({ place: e.trial, gateway: params.gateway ?? null, userId: ctx.userId, source: 'claude', begun: ctx.begun,
       // through only when nothing of the endpoint is at work any more
       change: async () => { try { await call(e.route, e.call(params, now)); } catch (x) { if (x.finished) { await x.finished; delete x.finished; } throw x; } } });
   } catch (x) {
@@ -98,6 +98,7 @@ async function onTrial(e, params, now, ctx, call) {
   if (t.state === 'changed') throw new McpError('trial_changed');
   return kept(await trials.ended(t.id), e);
 }
+const ofGateway = (place) => !!require('../../../netTrial').PLACES[place].gateway;
 /** How a trial ended (netTrial.js ended()) → the result for the model, or why it did not stay. */
 function kept(end, e) {
   if (end && end.state === 'kept') return e.out({});
@@ -120,7 +121,7 @@ function functionOf(id, e) {
       const r = await e.plan(params, now, ctx);
       return {
         params, before: now, target: r.target, effect: r.effect, always: r.always, single: r.single === true, claims: r.claims || [], undo: r.undo || null,
-        texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: valueOf(value), ...(kind ? { kind } : {}) })), warnings: [...(e.trial ? ['trial_first', 'trial_device'] : []), ...(r.warnings || [])].map((w) => (Array.isArray(w) ? { key: `mcp.warn.${w[0]}`, params: Object.fromEntries(Object.entries(w[1]).map(([k, v]) => [k, shown(v)])) } : { key: `mcp.warn.${w}`, params: {} })),
+        texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: valueOf(value), ...(kind ? { kind } : {}) })), warnings: [...(e.trial ? ['trial_first', ofGateway(e.trial) ? 'trial_gateway' : 'trial_device'] : []), ...(r.warnings || [])].map((w) => (Array.isArray(w) ? { key: `mcp.warn.${w[0]}`, params: Object.fromEntries(Object.entries(w[1]).map(([k, v]) => [k, shown(v)])) } : { key: `mcp.warn.${w}`, params: {} })),
           did: { key: `mcp.did.${r.did[0]}`, params: {} }, sum: { key: `mcp.did.${r.did[0]}.sum`, params: Object.fromEntries(Object.entries(r.did[1]).map(([k, v]) => [k, shown(v)])) } },
       };
     },

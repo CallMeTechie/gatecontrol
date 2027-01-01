@@ -190,19 +190,21 @@
       if (offline) return 'offline';
       if (t.stuck) return 'stuck';
       if (t.state !== 'trial' || t.whyNot === 'over') return 'back';
-      return t.can.keep ? 'works' : (['not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer'].includes(t.whyNot) ? t.whyNot : 'not_yours');
+      return t.can.keep ? 'works' : (['not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'gateway_waits', 'gateway_offline'].includes(t.whyNot) ? t.whyNot : 'not_yours');
     }
-    const CLOCK = ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'not_yours', 'offline'];
+    const CLOCK = ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'gateway_waits', 'gateway_offline', 'not_yours', 'offline'];
+    /** Words of this place, else the ones for every trial. */
+    const ours = (key) => (L[`${key}.${r.trial.place}`] ? `${key}.${r.trial.place}` : key);
     function drawTrial(offline = false) {
       const t = r.trial;
       const which = picture(offline);
-      const key = [which, t.can.return, t.stuck].join();
+      const key = [which, t.can.return, t.stuck, JSON.stringify(t.gateways || null)].join();
       if (key === drawn) return;
       drawn = key;
       const until = t.until ? clockTime(t.until) : '';
       const steps = r.steps.flatMap((s) => stepCard(s, false, false));
       document.getElementById('clc-asktitle').textContent = T('mcp.ui.trial.title');
-      const said = phrase({ key: `mcp.ui.trial.${which}.text`, params: { when: until, name: (r.decision && r.decision.by) || '–' } });
+      const said = phrase({ key: ours(`mcp.ui.trial.${which}.text`), params: { when: until, gateway: (t.gateways || []).filter((g) => !g.has).map((g) => g.name).join(', '), name: (r.decision && r.decision.by) || '–' } });
       const text = said.split(/\*\*(.+?)\*\*/).map((x, i) => (i % 2 ? el('b', { text: x }) : x));
       const face = CLOCK.includes(which) ? ring(offline) : null;
       if (!face) clearInterval(beat);
@@ -217,7 +219,7 @@
         offline || !face ? null : el('div', { class: 'clc-askbuttons' }, [mine_ ? keep : null, t.can.return ? back : null]),
         offline ? el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', { text: T('mcp.ui.trial.offline.note') })]) : null,
         ...steps,
-        which === 'works' ? el('div', { class: 'clc-note' }, [icon(...IC.info), el('span', { text: T('mcp.ui.trial.works.note') })]) : null,
+        which === 'works' ? el('div', { class: 'clc-note' }, [icon(...IC.info), el('span', { text: T(ours('mcp.ui.trial.works.note')) })]) : null,
       ].filter(Boolean));
       say(words.querySelector('h3').textContent);
       if (focused) (body.querySelector('button:not(:disabled)') || document.getElementById('clc-x')).focus();
@@ -231,6 +233,8 @@
         card(two(h(T(['changed', 'replaced'].includes(t.state) ? `mcp.ui.trial.over.${t.state}` : 'mcp.ui.trial.over'), 'grey'), [T(`mcp.ui.trial.how.${how}`), t.endedAt ? T('mcp.ui.trial.at', { when: clockTime(t.endedAt) }) : null].filter(Boolean).join(' · '))),
         ...r.steps.flatMap((s) => stepCard(s, false, false)),
         t.state === 'returned' ? el('div', { class: 'clc-note' }, [icon(...IC.info), el('span', { text: T(`mcp.ui.trial.hint.${t.place}`) })]) : null,
+        // it goes back there as soon as it is heard of again
+        t.state === 'returned' && (t.gateways || []).some((g) => !g.has) ? el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', { text: T('mcp.ui.trial.gateway_not_back', { gateway: t.gateways.filter((g) => !g.has).map((g) => g.name).join(', ') }) })]) : null,
         el('div', { class: 'clc-askbuttons' }, [link(T('mcp.ui.to_log'), logOf(), 'btn')]),
       ].filter(Boolean);
     }

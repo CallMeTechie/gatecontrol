@@ -26,6 +26,8 @@ function supports(id, what) {
 }
 /** What is saved here reaches the gateway only when it is there. Shown and answered, never compared: it moves by itself. */
 const online = (id) => { const m = getDb().prepare('SELECT alive, last_seen_at FROM gateway_meta WHERE peer_id = ?').get(id); return !!m && m.alive === 1 && m.last_seen_at !== null; };
+/** For what runs on trial: while the gateway is away nothing begins there, and after three minutes the old state holds again. */
+const awayOnTrial = (p) => (online(p.gateway) ? [] : ['gateway_offline_trial']);
 const later = (e) => ({
   ...e, notes: (p) => (online(p.gateway) ? [] : ['gateway_offline']), outcome: (r) => (r.arrived === false ? { ...(e.gone || {}), sum: 'home_later' } : null),
   async run(p, now, ctx) {
@@ -46,4 +48,4 @@ const line = (id) => ['gateway', { device: names.deviceOf(id) }];
 const homeOf = (g) => [...new Set([...require('../../../netwatch').homeIds(g).map(Number), Number(g)])].sort((a, b) => a - b);
 const marks = (l) => l.map(() => '?').join(',');
 
-module.exports = { GW, no, gateway, features, is, supports, online, later, mayKnow, line, homeOf, marks };
+module.exports = { GW, no, gateway, features, is, supports, online, later, awayOnTrial, mayKnow, line, homeOf, marks };

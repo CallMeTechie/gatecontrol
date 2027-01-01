@@ -436,7 +436,7 @@ describe('a network change of Claude', () => {
     assert.equal(draws({ state: 'trial', whyNot: 'over' }), 'back');
     assert.equal(draws({ state: 'trial' }, true), 'offline');
     assert.equal(draws({ state: 'trial', can: { keep: true } }), 'works');
-    for (const whyNot of ['not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'not_yours']) { assert.equal(draws({ state: 'trial', whyNot }), whyNot); assert.ok(clock[1].includes(`'${whyNot}'`)); }
+    for (const whyNot of ['not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'not_yours', 'gateway_waits', 'gateway_offline']) { assert.equal(draws({ state: 'trial', whyNot }), whyNot); assert.ok(clock[1].includes(`'${whyNot}'`)); }
     for (const x of ['kept', 'changed', 'replaced', 'returned', 'stuck', 'back']) assert.ok(!clock[1].includes(`'${x}'`), `${x}: no time that runs`);
     // signed out meanwhile: back to this page after signing in, and only to a page the login lets through
     assert.match(src, /status === 401\) window\.location\.assign\(box\.dataset\.request \? `\/login\?returnTo=\$\{encodeURIComponent\(window\.location\.pathname\)\}` : '\/login'\)/);
@@ -446,11 +446,11 @@ describe('a network change of Claude', () => {
   it('everything it says is there in both languages', () => {
     for (const l of ['de', 'en']) {
       const s = require(`../src/i18n/${l}.json`);
-      for (const x of ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'not_yours', 'same_computer', 'offline', 'back', 'kept', 'changed', 'replaced', 'returned', 'stuck']) for (const k of [`mcp.ui.trial.${x}`, `mcp.ui.trial.${x}.text`]) assert.ok(s[k], `${l} ${k}`);
+      for (const x of ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'not_yours', 'same_computer', 'gateway_waits', 'gateway_offline', 'offline', 'back', 'kept', 'changed', 'replaced', 'returned', 'stuck']) for (const k of [`mcp.ui.trial.${x}`, `mcp.ui.trial.${x}.text`]) assert.ok(s[k], `${l} ${k}`);
       for (const x of ['returned', 'person', 'changed', 'replaced']) assert.ok(s[`mcp.ui.trial.how.${x}`]);
       for (const x of ['running', 'returned', 'returned_now', 'changed', 'replaced', 'too_long']) assert.ok(s[`mcp.ui.reason.trial_${x}`]);
       for (const p of Object.keys(trials.PLACES)) assert.ok(s[`mcp.ui.trial.hint.${p}`]);
-      for (const x of ['trial_device', 'dns_sees', 'dns_sees_claude', 'dns_nobody', 'dns_home', 'dns_names_gone', 'dns_back']) assert.ok(s[`mcp.warn.${x}`]);
+      for (const x of ['trial_device', 'trial_gateway', 'gateway_offline_trial', 'dns_sees', 'dns_sees_claude', 'dns_nobody', 'dns_home', 'dns_names_gone', 'dns_back']) assert.ok(s[`mcp.warn.${x}`]);
       assert.ok(s['mcp.ui.why.trial_running'] && s['mcp.err.trial_running'] && s['mcp.word.dns_takers'] && s['mcp.line.taken_by'] && s['mcp.warn.dns_later_1'] && s['mcp.warn.dns_later_n'] && s['mcp.warn.dns_only_others'] && s['mcp.warn.dns_unprotected'] && s['mcp.err.undo_for_nobody'] && s['mcp.word.dns_default'] && s['pl.dns_trial'] && s['mcp.line.for_whom'] && s['net_trial.err.not_affected']);
     }
   });

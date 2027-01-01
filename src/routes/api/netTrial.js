@@ -7,7 +7,7 @@
  *   GET  /              → { trial: { id, place, state, until?, secondsLeft?, needsVpn, stuck, can: { keep, return }, whyNot? } | null }
  *   POST /:id/keep      „Passt so“: only the person who confirmed the change, from the VPN when it may cut the VPN
  *   POST /:id/return    „Jetzt zurückstellen“: every administrator
- *        403 not_yours, same_computer, not_in_vpn, no_app, not_affected, not_fetched · 404 not_found · 409 over, changed
+ *        403 not_yours, same_computer, not_in_vpn, no_app, not_affected, not_fetched, gateway_waits, gateway_offline · 404 not_found · 409 over, changed
  */
 
 const { Router } = require('express');
@@ -20,7 +20,7 @@ const router = Router();
 router.use(requireAdminSession, requirePerson); // never the access for Claude Code (docs/feature-mcp.md „Gesperrt“)
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
-const STATUS = { not_yours: 403, same_computer: 403, not_in_vpn: 403, no_app: 403, not_affected: 403, not_fetched: 403, not_found: 404 }; // everything else 409
+const STATUS = { not_yours: 403, same_computer: 403, not_in_vpn: 403, no_app: 403, not_affected: 403, not_fetched: 403, gateway_waits: 403, gateway_offline: 403, not_found: 404 }; // everything else 409
 const who = (req) => ({ userId: personId(req), ip: req.ip });
 const idOf = (req) => (/^\d{1,12}$/.test(String(req.params.id)) ? Number(req.params.id) : -1);
 const answer = (fn) => async (req, res) => {

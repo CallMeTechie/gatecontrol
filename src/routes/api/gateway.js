@@ -65,6 +65,8 @@ router.get('/config', (req, res) => {
   const hash = gateways.computeConfigHash(peerId);
   const body = { ...cfg, config_hash: hash };
   if (gateways.rekeyPending(peerId)) body.rekey = true;
+  // a change on trial begins there only now (services/netTrial.js)
+  require('../../services/netTrial').gatewayHas(peerId);
   res.json(body);
 });
 
@@ -140,6 +142,7 @@ router.get('/config/check', (req, res) => {
   const currentHash = gateways.computeConfigHash(peerId);
   // new keys waiting: 200 even with the same hash, so the gateway pulls /config and sees `rekey`
   const rekey = gateways.rekeyPending(peerId);
+  if (clientHash === currentHash) require('../../services/netTrial').gatewayHas(peerId);
   if (clientHash === currentHash && !rekey) {
     return res.status(304).end();
   }

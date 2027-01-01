@@ -4,7 +4,7 @@ Eine Änderung, die den Weg zu GateControl abschneiden kann, gilt zuerst **3 Min
 
 Code: `src/services/netTrial.js`, `src/routes/api/netTrial.js`, Tabelle `net_trials` (Migration 189), Tests `tests/net_trial.test.js`.
 
-**Stand:** Der Dienst, die Seite und die erste Stelle (DNS-Server) sind da. Eine Probe löst nur Claude Code aus, mit `network.dns` (`services/mcp/catalog/changes/network.js`), immer nach einer Bestätigung. Die Einstellungsseiten speichern weiter sofort.
+**Stand:** Der Dienst, die Seite und drei Stellen sind da: DNS-Server der VPN-Geräte (`network.dns`), Werbefilter ein und aus (`home.dns_switch`) und Notleitung (`home.backup_line`). Eine Probe löst nur Claude Code aus, immer nach einer Bestätigung. Die Einstellungsseiten speichern weiter sofort.
 
 ## 1. Welche Änderungen
 
@@ -13,6 +13,8 @@ Code: `src/services/netTrial.js`, `src/routes/api/netTrial.js`, Tabelle `net_tri
 | Stelle | Zurückgestellt wird genau |
 |---|---|
 | DNS-Server für die Geräte | `custom_dns` |
+| Werbefilter eines Heimnetzes ein und aus (`gateway_dns`) | `enabled`, an jedem Gateway des Heimnetzes |
+| Notleitung eines Gateways (`gateway_uplink`) | `enabled`, `router`, `prefix`, `address`, `addressAuto` |
 | Namen im VPN (Zone) | Basisdomain und Teil davor (`vpnNames`) |
 | Adresse des Portals | `portal.base_domain`, `portal.prefix` |
 | Eigene Serveradresse | `server.public_ip`, `server.public_ipv6` |
@@ -29,7 +31,8 @@ Zurückgeschrieben werden nur diese Werte, nie eine ganze Tabelle und nie alle E
 | Getrennter Tunnel (Vorgabe) | Der Server stellt zurück, die Geräte nicht. Die Android-App schreibt die Vorgabe über die eigenen Werte der Person; heißt der alte Stand „keine Vorgabe“, benutzt sie danach die der Probe weiter. Windows holt die Vorgabe nicht, erzwingt aber den Modus einer gesperrten und behält ihn | noch nicht für Claude. Erst wenn beide Apps Vorgabe und eigene Werte getrennt halten |
 | Funkkanal, Firmware | Geräte ziehen selbst um | fragen, mit Warnung |
 | VPN oder Webserver neu starten | es gibt keinen alten Stand | fragen, mit Warnung |
-| Notleitung, WLAN, Egress-Routen und andere Einstellungen, die **auf einem Gateway** wirken | Der Server kann nur zurückstellen, was er noch erreicht. Verliert das Gateway durch die Änderung sein Internet, kommt der alte Stand dort nicht an | erst, wenn das Gateway selbst zurückstellt (eigener Teil im Gateway-Repo). Bis dahin fragen, mit der Warnung „Kann nur vor Ort behoben werden“ |
+| WLAN-Wächter | Er beobachtet nur und trennt niemanden | fragen, der alte Wert lässt sich normal zurücksetzen |
+| Egress-Routen und andere Einstellungen, die **auf einem Gateway** wirken | Der Server kann nur zurückstellen, was er noch erreicht. Verliert das Gateway durch die Änderung sein Internet, kommt der alte Stand dort nicht an | erst, wenn das Gateway selbst zurückstellt (eigener Teil im Gateway-Repo). Bis dahin fragen, mit der Warnung „Kann nur vor Ort behoben werden“ |
 
 **Grenze, die die Seite sagt:** Der Server ist nach 3 Minuten wieder wie vorher, ein Gerät erst, wenn es das erfährt. Für DNS:
 
@@ -43,6 +46,17 @@ Zurückgeschrieben werden nur diese Werte, nie eine ganze Tabelle und nie alle E
 Alle Apps fragen beim Verbinden **vor** dem Aufbau des Tunnels. Findet ein Gerät wegen der neuen DNS-Server GateControl nicht mehr, hilft deshalb: VPN dort einmal aus und wieder ein. Das steht vor dem Bestätigen, ohne Verbindung und nach dem Zurückstellen auf der Seite.
 
 Eine WireGuard-Datei oder ein QR-Code von **während** der Probe behält die DNS-Server für immer. Das steht an diesen Stellen der Geräteseite, solange die Probe läuft (`dnsTrialUntil`).
+
+### Einstellungen eines Gateways
+
+Code: `src/services/netTrialGateway.js`. Auf Probe geht nur, was dort unter `KINDS` mit Namen steht. Jedes Feld hat einen eigenen Schlüssel (`gateway:dns:7:enabled`); zurückgeschrieben wird genau dieses Feld.
+
+- **Was die Person selbst ändert, bleibt.** Dasselbe Feld: Die Probe endet (`changed`), ihre Werte gelten. Ein anderes Feld derselben Einstellung: Es bleibt, und die Probe geht weiter.
+- **„Passt so“** zählt erst, wenn jedes erreichbare Gateway den neuen Stand hat, mindestens aber eines. Den Stand hat es, sobald es seine Konfiguration geholt oder nach ihr gefragt und sie schon hatte (`gatewayHas`).
+- **Ist das Gateway offline**, hat die Probe dort noch nicht begonnen, und die Seite sagt das (`gateway_offline`). Die 3 Minuten laufen auf dem Server trotzdem.
+- **Zurückgestellt** heißt: Auf dem Server gilt der alte Stand. Hat ein Gateway ihn noch nicht bestätigt, nennt die Seite es. Es holt ihn, sobald es den Server wieder erreicht.
+- **Sicherung:** Einstellungen der Gateways stehen nicht in ihr. Wird eine eingespielt, schreibt der Server vorher den alten Stand zurück.
+- **Notleitung:** Solange das Gateway darüber läuft, lehnt `home.backup_line` jede Änderung ab (`on_backup_line`). Sonst schnitte sie das Gateway ab, und der alte Stand käme dort nicht an.
 
 ## 2. Ablauf
 
