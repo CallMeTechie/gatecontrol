@@ -76,6 +76,21 @@ describe('settings of the home network in a backup', () => {
     for (const x of [AUTH, 'kennung-abc123', 'rechnername', '192.0.2.77', 'vrid', 'auth', 'gen"', 'stageAt', 'testAt', 'online', 'ports', 'last_seen', 'lease"', SEEN, '"id":' + a]) assert.ok(!text.includes(x), x);
   });
 
+  it('questions about the home that only hold here are not in it, nor the address of a DNS provider in the clear; those of a file are not taken', async () => {
+    const settings = require('../src/services/settings');
+    const keys = ['home_choice', 'dhcp_nobody', 'dhcp_twice'];
+    for (const k of keys) settings.set(k, JSON.stringify({ x: DOH }));
+    const file = await copy();
+    assert.deepEqual(file.data.settings.filter((s) => keys.includes(s.key)), []);
+    assert.ok(!JSON.stringify(file).includes('kennung-abc123'));
+    for (const k of keys) file.data.settings.push({ key: k, value: 'aus der Datei' });
+    await backup.restoreBackup(JSON.parse(JSON.stringify(file)));
+    for (const k of keys) assert.equal(settings.get(k, null), JSON.stringify({ x: DOH }), k);
+    db.prepare(`DELETE FROM settings WHERE key IN (${keys.map(() => '?').join(',')})`).run(...keys);
+    await backup.restoreBackup(file);
+    for (const k of keys) assert.equal(settings.get(k, null), null, k);
+  });
+
   it('a change on trial: the value from before', async () => {
     await trials.run({ place: 'gateway_dns', gateway: a, userId: mia, change: async () => dns.setGeneral(a, { enabled: false }) });
     assert.equal(dns.get(a).enabled, false);

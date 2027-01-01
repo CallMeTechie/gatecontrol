@@ -562,4 +562,4 @@ function stayingGateways(data) { return new Map([...same(getDb(), 'peers', data 
 /** People of the file who are surely somebody of today → Map(user name in the file → number) */
 function samePeople(data) { return new Map([...same(getDb(), 'users', data || {}).same].map(([f, t]) => [f.username, t.id])); }
 
-module.exports = { stayingGateways, samePeople, look, sameId, keep, known, TABLES, PEOPLE, MADE };
+module.exports = { TODAY, stayingGateways, samePeople, look, sameId, keep, known, TABLES, PEOPLE, MADE };
