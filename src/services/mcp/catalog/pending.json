@@ -329,6 +329,8 @@
  "PUT /users/:id/toggle",
  "PUT /users/tokens-without-device/:tokenId/keep",
  "PUT /users/devices-of-disabled/:peerId/off",
+ "PUT /users/devices-ended/:peerId/off",
+ "PUT /users/devices-ended/:peerId/keep",
  "POST /users/:id/tokens",
  "PUT /users/settings/profile",
  "POST /waf/bans",

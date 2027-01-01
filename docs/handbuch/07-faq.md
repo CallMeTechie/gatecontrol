@@ -425,6 +425,11 @@ machst, gilt immer für beides: die App **und** das VPN.
   Versionen noch solche, steht oben auf der Seite „Benutzer“ ein Hinweis mit einer
   Liste. Sieh sie durch und widerrufe oder schalte ab, was du nicht mehr brauchst.
   GateControl beendet nichts davon von selbst.
+- **App-Zugang früher beendet, Gerät noch im VPN:** In älteren Versionen endete beim
+  Sperren nur der Zugang der App. Solche Geräte stehen in derselben Liste. „Abschalten“
+  nimmt sie aus dem VPN, und sie bekommen neue Schlüssel, bevor sie wieder angehen.
+  Benutzt du das Gerät mit Absicht weiter, zum Beispiel mit einer WireGuard-Datei,
+  drücke „Ist in Ordnung“.
 - **Anmeldungen im Browser** des Geräts enden damit nicht, denn GateControl weiß
   dort nicht, welches Gerät es ist. Ist ein Gerät verloren, beende sie zusätzlich:
   - Verwaltung und „Mein Bereich“: Passwort ändern, oder „Benutzer“ → Person →
