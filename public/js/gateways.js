@@ -2035,7 +2035,7 @@
               window.showToast(T('gateways.update_cooldown', 'Update auf Cooldown — bitte später erneut versuchen'), 'error');
             }
           } else if (j.reason === 'unreachable' || j.reason === 'no_answer') {
-            if (typeof window.showToast === 'function') window.showToast(T('gateways.update_' + j.reason), 'warning');
+            D.alert({ message: T('gateways.update_' + j.reason) });
           } else {
             // Optimistic: show the pulsing "running" toast immediately; the poll
             // cycle then keeps it in sync (→ done/failed) from server state.

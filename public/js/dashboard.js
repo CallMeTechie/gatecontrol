@@ -818,7 +818,8 @@
       return window.api.post('/api/v1/gateways/' + encodeURIComponent(id) + '/update', {}).then(function (j) {
         var queued = j && j.ok !== false && j.queued !== false;
         var why = !queued && j && (j.reason === 'unreachable' || j.reason === 'no_answer') ? T('gateways.update_' + j.reason) : null;
-        if (window.showToast) window.showToast(why || (queued ? t('dashboard.gw_update_started') : t('dashboard.gw_update_refused')), queued ? 'success' : why ? 'warning' : 'error');
+        if (why) D.alert({ message: why });
+        else if (window.showToast) window.showToast(queued ? t('dashboard.gw_update_started') : t('dashboard.gw_update_refused'), queued ? 'success' : 'error');
         run('gateways');
       });
     }).catch(function (err) {

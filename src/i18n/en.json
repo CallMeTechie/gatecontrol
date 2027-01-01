@@ -1068,6 +1068,7 @@
   "common.search": "Search...",
   "common.no_data": "No data available",
   "common.error": "Error",
+  "common.note": "Note",
   "common.success": "Success",
   "peers.name_required": "Name is required",
   "routes.domain_required": "Domain is required",
