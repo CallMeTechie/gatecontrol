@@ -16405,7 +16405,7 @@
   "gdh.err.house_in_range": "The address of the house failover is in the range. Change the range or leave that address out.",
   "gdh.err.reservation_gateway": "A reservation uses the address of another gateway.",
   "gdh.err.reservation_house": "A reservation uses the address of the house failover.",
-  "gdh.err.ha_first_offline": "This gateway is not reachable right now, its partner hands out the addresses. If you change the partners now, it stops at once and nobody hands out addresses any more. Wait until this gateway is back.",
+  "gdh.err.ha_first_offline": "This gateway is not reachable right now, its partner hands out the addresses. If you change the partners now, it stops at once and nobody hands out addresses any more. Wait until this gateway is back. If it does not come back: give the address assignment back to the home router, then set it up anew on another gateway.",
   "gdh.res.used_title": "Address is in use right now",
   "gdh.res.used": "{{list}}. Two devices with the same address disturb each other until the other one renews its own. Save anyway?",
   "gdh.res.used_row": "{{name}} has {{ip}} right now",
