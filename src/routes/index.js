@@ -180,35 +180,7 @@ router.get('/metrics', async (req, res) => {
   }
 });
 
-// Is the web server there, and does it reach the app? Its administration answers, and a request of our own through it comes back (the way
-// every page goes; services/caddyAppUpstream.js probeServer). update.sh waits for /health and goes back to the version before when it
-// does not get well: a version nobody can open must not count as well. NODE_ENV=test returns true by design (see PR #38): with
-// network_mode host a test would otherwise ask the live Caddy of this computer.
-function connects(at, timeoutMs) {
-  return new Promise((resolve) => {
-    const sock = require('node:net').connect(at);
-    let settled = false;
-    const done = (ok) => { if (!settled) { settled = true; sock.destroy(); resolve(ok); } };
-    sock.setTimeout(timeoutMs);
-    sock.once('connect', () => done(true));
-    sock.once('error', () => done(false));
-    sock.once('timeout', () => done(false));
-  });
-}
-function throughCaddy(timeoutMs) {
-  return new Promise((resolve) => {
-    const req = require('node:http').get({ socketPath: doors.PROBE_SOCKET, path: '/', headers: { Host: 'localhost' }, signal: AbortSignal.timeout(timeoutMs) }, (res) => { res.resume(); resolve(res.statusCode === 204); });
-    req.on('error', () => resolve(false));
-  });
-}
-async function checkCaddyLiveness(timeoutMs = 500) {
-  if (process.env.NODE_ENV === 'test') return true;
-  const at = require('../services/caddyAdminClient').adminAt();
-  if (!(await connects(at.socketPath ? { path: at.socketPath } : { host: at.host, port: at.port }, timeoutMs))) return false;
-  return !at.socketPath || throughCaddy(2000);
-}
-
-// what the probe above gets
+// what the web server is asked for, to see whether it reaches the app (services/webServer.js alive)
 router.get('/health/app', (req, res) => res.status(204).end());
 
 // ─── Health check (public, no auth) ────────────────
@@ -231,8 +203,8 @@ router.get('/health', async (req, res) => {
     checks.wireguard = fs.existsSync(`/sys/class/net/${wgInterface}`);
   } catch { checks.wireguard = false; }
 
-  // Check Caddy admin API is reachable — predicts user-visible health
-  checks.caddy = await checkCaddyLiveness();
+  // Is the web server there, and does it reach the app? — predicts user-visible health
+  checks.caddy = await require('../services/webServer').alive();
 
   if (!checks.db || !checks.wireguard || !checks.caddy) status = 503;
   // Show full detail to localhost callers (internal monitoring, docker

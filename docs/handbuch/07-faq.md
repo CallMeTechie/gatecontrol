@@ -336,6 +336,24 @@ Ticket kopieren.
 
 Ausführlich: [INSTALL.de.md §9](../../INSTALL.de.md#9-troubleshooting).
 
+### GateControl ist nach einem Neustart nicht erreichbar: Port 443 belegt
+
+Ein anderes Programm auf dem Server benutzt Port 443 oder 80, zum Beispiel
+nginx oder Apache. GateControl versucht es von selbst weiter, solange der Port
+belegt ist alle 30 Sekunden.
+
+1. Sieh auf dem Server nach, welches Programm es ist:
+   `sudo ss -ltnp 'sport = :443'`
+2. Beende dieses Programm oder stelle dort einen anderen Port ein.
+3. Warte eine Minute. Neu starten musst du nichts.
+
+Steht im Protokoll des Containers (`docker logs gatecontrol`) nichts von einem
+belegten Port, sagt es dort, was sonst fehlt. Nach einer Minute ohne Webserver
+bekommen die Administratoren eine E-Mail, wenn E-Mails über knappe Ressourcen
+oder über den Webserver eingeschaltet sind.
+
+**Prüfen:** Die Anmeldeseite öffnet sich.
+
 ### Fehlversuch mit einer fremden E-Mail-Adresse im Protokoll
 
 Im Protokoll steht `Failed login for user: …` mit einem Namen oder einer

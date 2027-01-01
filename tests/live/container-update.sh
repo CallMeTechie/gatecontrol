@@ -5,6 +5,7 @@
 #   2. update.sh → this version: healthy, pages come, the administration of Caddy is not reachable on the host
 #   3. update.sh → a version whose app Caddy does not reach: update.sh goes back, pages come again
 #   4. update.sh → the version before on the same data, and this one again
+#   5. port 443 is taken while it starts: it says so, and comes by itself once the port is free
 set -euo pipefail
 NEW_IMAGE="$1"; OLD_COMMIT="$2"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -108,4 +109,15 @@ docker exec gatecontrol sh -c 'stat -c "%a %U" /run/gatecontrol' | grep -qx '700
 say "3. update to one that cannot be opened"; update gc:broken rolled_back; check "after going back" 000
 say "4. the version before on the same data, and this one again"; update gc:old updated; check old 200
 update "$NEW_IMAGE" updated; check "new again" 000
+say "5. another program has port 443 while it starts, longer than supervisord would try"
+docker stop -t 20 gatecontrol >/dev/null
+sudo python3 -c 'import socket, time
+s = socket.socket(socket.AF_INET6); s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0); s.bind(("::", 443)); s.listen(); time.sleep(40)' &
+sleep 2; docker start gatecontrol >/dev/null
+for _ in $(seq 30); do docker logs --since 60s gatecontrol 2>&1 | grep -q 'port 443 is taken by another program' && break; sleep 1; done
+docker logs --since 60s gatecontrol 2>&1 | grep -m1 'port 443 is taken by another program'
+[ "$(docker inspect -f '{{.State.Health.Status}}' gatecontrol)" != healthy ] || { echo "healthy without a web server"; false; }
+wait
+for _ in $(seq 60); do [ "$(page)" = 200 ] && [ "$(docker inspect -f '{{.State.Health.Status}}' gatecontrol)" = healthy ] && break; sleep 1; done
+check "port free again" 000
 say "done"

@@ -82,6 +82,8 @@ const CATALOGUE = [
     { id: 'update', types: ['update_installed', 'update_rolled_back', 'update_failed'], free: true },
     // The self-update of a gateway failed (services/gatewayUpdateReport.js): once per update
     { id: 'gateway_update', types: ['gateway_update_failed'] },
+    // The web server of GateControl does not start, or runs again (services/webServer.js)
+    { id: 'webserver', types: ['webserver_down', 'webserver_up'] },
     { id: 'resources', types: ['resource_alert', 'resource_recovered', 'gateway_disk_alert', 'gateway_disk_recovered'] },
     // A storage target (docs/storage-targets.md) has failed for 15 minutes —
     // plugin media wait on this server — and works again.
@@ -275,6 +277,7 @@ function setEmailTypes(types) {
 const LATER_TYPES = {
   autobackup_incomplete: 'autobackup_failed', offsite_backup_failed: 'autobackup_failed', offsite_backup_recovered: 'autobackup_failed',
   gateway_disk_alert: 'resource_alert', gateway_disk_recovered: 'resource_recovered',
+  webserver_down: 'resource_alert', webserver_up: 'resource_recovered',
 };
 
 function wantsEmail(type) {
