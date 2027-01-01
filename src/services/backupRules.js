@@ -66,7 +66,7 @@ function rulesOf(db, type, id) { return db.prepare(`SELECT ${COLUMNS.join(', ')}
 /** Older rules have their times in quotation marks (rdpMaintenance.js). */
 const times = (x) => { if (typeof x !== 'string') return null; if (/^".*"$/s.test(x)) { try { return String(JSON.parse(x)); } catch { /* as it is */ } } return x; };
 /** A day nobody can read never ended or began anything: none */
-const day = (x) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : null);
+const day = (x) => (typeof x === 'string' && /^\d{4}-\d{1,2}-\d{1,2}$/.test(x) ? x : null);
 function validate(data) {
   const errors = [];
   for (const [name, kind] of Object.entries(KINDS)) {

@@ -1,6 +1,6 @@
 'use strict';
 
-// Restoring a backup and the settings of the home network, which are in no backup (services/backupHome.js): a gateway that is there
+// Restoring a backup and the settings of the home network, which are in no backup (services/backupKeep.js): a gateway that is there
 // today and in the backup keeps them, for any other one the page says before that they are missing.
 
 const { describe, it, before, after, beforeEach } = require('node:test');
@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const supertest = require('supertest');
 const { setup, teardown, getCsrf } = require('./helpers/setup');
 
-let app, agent, csrf, db, backup, gateways, home, pi, nas, kid;
+let app, agent, csrf, db, backup, gateways, keepLib, home, pi, nas, kid;
 const MAC = '02:00:00:00:00:01';
 const row = (sql, ...a) => db.prepare(sql).get(...a);
 const copy = async () => JSON.parse(JSON.stringify(await backup.createBackup()));
@@ -22,7 +22,8 @@ before(async () => {
   require('../src/services/license')._overrideForTest({ gateway_peers: 10 });
   db = require('../src/db/connection').getDb();
   backup = require('../src/services/backup');
-  home = require('../src/services/backupHome');
+  keepLib = require('../src/services/backupKeep');
+  home = { look: (d) => { const x = keepLib.look(d); return { ...x.home, locked: x.locked, people: x.people }; } };
   gateways = require('../src/services/gateways');
   gateways.notifyConfigChanged = async () => {};
 });
@@ -77,7 +78,7 @@ describe('a backup of this server', () => {
     const file = await copy();
     const mia = file.data.users.find((u) => u.username === 'mia');
     // in the backup the number belongs to somebody else, and Mia has another one
-    file.data.users.push({ ...mia, username: 'ben', user_ref: mia.user_ref });
+    file.data.users.push({ ...mia, username: 'ben', created_at: '2020-01-01 00:00:00' });
     mia.user_ref = mia.user_ref + 50;
     await backup.restoreBackup(file);
     const now = row("SELECT id FROM users WHERE username = 'mia'").id;
@@ -146,7 +147,7 @@ describe('a backup of this server', () => {
       file.data.users = file.data.users.filter((u) => u.username !== 'mia');
       assert.deepEqual(home.look(file.data).people, ['mia']);
       const r = await backup.restoreBackup(file);
-      assert.deepEqual([phone().owner_user_id, profile(), await macs(pi), r.home.people], [null, 'Kinder', [MAC, MAC2], ['mia']]);
+      assert.deepEqual([phone().owner_user_id, profile(), await macs(pi), r.people], [null, 'Kinder', [MAC, MAC2], ['mia']]);
     });
   });
 
@@ -200,13 +201,13 @@ describe('a backup of this server', () => {
 });
 
 describe('another server, or another gateway', () => {
-  const preview = async (file) => (await agent.post('/api/v1/settings/restore/preview').set('X-CSRF-Token', csrf).attach('backup', Buffer.from(JSON.stringify(file)), 'b.json').expect(200)).body.summary.home;
+  const preview = async (file) => (await agent.post('/api/v1/settings/restore/preview').set('X-CSRF-Token', csrf).attach('backup', Buffer.from(JSON.stringify(file)), 'b.json').expect(200)).body.summary;
 
   it('the same name alone is not the same gateway: it comes back without, and the page says so before', async () => {
     const file = await copy();
     db.prepare("UPDATE peers SET public_key = 'anderer' WHERE id = ?").run(pi.peer.id);
     db.prepare("UPDATE gateway_meta SET api_token_hash = 'andere' WHERE peer_id = ?").run(pi.peer.id);
-    assert.deepEqual(await preview(file), { keeps: ['nas'], bare: ['pi'], gone: ['pi'], assigns: ['pi'], locked: [], people: [] });
+    assert.deepEqual((await preview(file)).home, { keeps: ['nas'], bare: ['pi'], gone: ['pi'], assigns: ['pi'] });
     const r = await backup.restoreBackup(file);
     assert.deepEqual(r.home.bare, ['pi']);
     assert.notEqual(idOf('pi'), pi.peer.id);
@@ -237,12 +238,135 @@ describe('another server, or another gateway', () => {
   });
 });
 
-it('every table that hangs on a device says whether it stays', () => {
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((x) => x.name)
-    .filter((t) => db.pragma(`foreign_key_list(${t})`).some((f) => f.table === 'peers' && f.on_delete === 'CASCADE'));
-  assert.deepEqual(tables.sort(), [...home.STAYS, ...home.GOES].sort());
+describe('devices, people and entries that are the same today', () => {
+  const rules = () => require('../src/services/accessRules');
+  const night = new Date('2027-01-06T12:00:00');
+  const enc = () => require('../src/utils/crypto').encrypt('x');
+  let n = 10;
+  const device = (name, key = `key-${name}`, more = {}) => { const e = enc(); const id = Number(db.prepare('INSERT INTO peers (name, public_key, private_key_encrypted, preshared_key_encrypted, allowed_ips, enabled, hostname) VALUES (?, ?, ?, ?, ?, 1, ?)').run(name, key, e, e, `10.8.0.${n++}/32`, more.hostname || null).lastInsertRowid); return id; };
+  const entry = (domain, more = {}) => Number(db.prepare('INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, l4_protocol, l4_listen_port) VALUES (?, ?, 80, 1, ?, ?, ?)').run(domain, '10.0.0.2', more.type || 'http', more.type === 'l4' ? 'tcp' : null, more.port || null).lastInsertRowid);
+  /** One row with whatever has to be in it */
+  const fill = (table, given) => { const cols = db.pragma(`table_info(${table})`).filter((c) => c.name in given || (c.notnull && c.dflt_value === null && !(c.pk && /INT/i.test(c.type)))); db.prepare(`INSERT INTO ${table} (${cols.map((c) => c.name).join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => (c.name in given ? given[c.name] : /INT/i.test(c.type) ? 1 : 'x'))); };
+  const closed = (type, id) => rules().createRule({ target_type: type, target_id: id, mode: 'allow', schedule: 'Mo 00:00-00:01' });
+  const denied = (type, id) => rules().isDenied(type, id, night);
+  const vpn = () => require('../src/services/vpnDns');
+  beforeEach(() => { for (const t of ['routes', 'access_rules', 'peer_groups', 'vpn_dns', 'admin_passkeys', 'api_tokens']) db.prepare(`DELETE FROM ${t}`).run(); });
+
+  it('time rules and profiles go on, and the numbers stay', async () => {
+    const [d, r, port] = [device('tablet'), entry('a.example.com'), entry(null, { type: 'l4', port: '7000' })];
+    for (const [t, id] of [['peer', d], ['route', r], ['route', port]]) closed(t, id);
+    const g = Number(db.prepare("INSERT INTO peer_groups (name) VALUES ('Kinder')").run().lastInsertRowid);
+    vpn().set({ profiles: [vpn().get().profiles[0], { name: 'Streng', peers: [d], peerGroups: [g], users: [kid] }] });
+    await backup.restoreBackup(await copy());
+    assert.deepEqual([idOf('tablet'), row("SELECT id FROM routes WHERE domain = 'a.example.com'").id, row("SELECT id FROM routes WHERE route_type = 'l4'").id, row('SELECT id FROM peer_groups').id], [d, r, port, g]);
+    assert.deepEqual([denied('peer', d), denied('route', r), denied('route', port), row('SELECT COUNT(*) AS n FROM access_rules').n], [true, true, true, 3]);
+    const p = vpn().get().profiles[1];
+    assert.deepEqual([p.peers, p.peerGroups, p.users], [[d], [g], [kid]]);
+  });
+
+  it('other keys since: the rule, the profile and the lock go to the device that could be it', async () => {
+    const d = device('tablet');
+    const file = await copy();
+    closed('peer', d);
+    vpn().set({ profiles: [vpn().get().profiles[0], { name: 'Streng', peers: [d] }] });
+    db.prepare("UPDATE peers SET public_key = 'neu', enabled = 0, name = 'anders' WHERE id = ?").run(d); // its address in the VPN is the same
+    await backup.restoreBackup(file);
+    const now = idOf('tablet');
+    assert.notEqual(now, d);
+    assert.deepEqual([denied('peer', now), vpn().get().profiles[1].peers, row('SELECT enabled FROM peers WHERE id = ?', now).enabled, row('SELECT COUNT(*) AS n FROM access_rules').n], [true, [now], 0, 1]);
+  });
+
+  it('passkeys and connected accounts stay, sign-ins and codes end; role and password come from the file', async () => {
+    const u = () => row("SELECT * FROM users WHERE username = 'mia'");
+    db.prepare("UPDATE users SET webauthn_user_id = 'handle' WHERE id = ?").run(kid);
+    const file = await copy();
+    const cols = db.pragma('table_info(admin_passkeys)').filter((c) => c.notnull && c.dflt_value === null && !(c.pk && /INT/i.test(c.type)));
+    db.prepare(`INSERT INTO admin_passkeys (${cols.map((c) => c.name).join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => (c.name === 'user_id' ? kid : /INT/i.test(c.type) ? 1 : 'x')));
+    const k = db.pragma('table_info(kiosk_pair_codes)').filter((c) => c.notnull && c.dflt_value === null && !(c.pk && /INT/i.test(c.type)));
+    db.prepare(`INSERT INTO kiosk_pair_codes (${k.map((c) => c.name).join(',')}) VALUES (${k.map(() => '?').join(',')})`).run(...k.map((c) => (c.name === 'user_id' ? kid : /INT/i.test(c.type) ? 1 : 'x')));
+    db.prepare("UPDATE users SET role = 'admin', password_hash = 'heute' WHERE id = ?").run(kid);
+    assert.equal(keepLib.look(file.data).accounts.passkeys, 1);
+    fill('portal_tickets', { user_id: kid });
+    await backup.restoreBackup(file);
+    assert.deepEqual([u().id, u().role, u().password_hash === 'heute', u().webauthn_user_id], [kid, 'user', false, 'handle']);
+    assert.deepEqual([row('SELECT COUNT(*) AS n FROM admin_passkeys WHERE user_id = ?', kid).n, row('SELECT COUNT(*) AS n FROM kiosk_pair_codes').n, row('SELECT COUNT(*) AS n FROM portal_tickets').n], [1, 0, 0]);
+  });
+
+  it('fewer rights today than in the backup: nothing to sign in with is taken along', async () => {
+    db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(kid);
+    const file = await copy();
+    db.prepare("UPDATE users SET role = 'user' WHERE id = ?").run(kid);
+    fill('admin_passkeys', { user_id: kid });
+    await backup.restoreBackup(file);
+    assert.deepEqual([row('SELECT role FROM users WHERE id = ?', kid).role, row('SELECT COUNT(*) AS n FROM admin_passkeys').n], ['admin', 0]);
+  });
+
+  it('who uses a device stays said, its access comes from the backup', async () => {
+    const d = device('tablet');
+    fill('api_tokens', { user_id: kid, peer_id: d, token_hash: 'hash-1', name: 'tablet', scopes: '["client"]' });
+    const file = await copy();
+    db.prepare('INSERT INTO device_users (token_id, user_id) VALUES (?, ?)').run(row('SELECT id FROM api_tokens').id, kid);
+    await backup.restoreBackup(file);
+    assert.deepEqual(row('SELECT t.token_hash AS h, d.user_id AS u FROM device_users d JOIN api_tokens t ON t.id = d.token_id'), { h: 'hash-1', u: kid });
+  });
+
+  it('she is not in the backup: her devices stay in the profile of the VPN, and she is named', async () => {
+    const d = device('tablet');
+    db.prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(kid, d);
+    vpn().set({ profiles: [vpn().get().profiles[0], { name: 'Streng', users: [kid] }] });
+    const file = await copy();
+    file.data.users = file.data.users.filter((u) => u.username !== 'mia');
+    assert.deepEqual(keepLib.look(file.data).people, ['mia']);
+    await backup.restoreBackup(file);
+    const p = vpn().get().profiles[1];
+    assert.deepEqual([p.users, p.peers], [[], [d]]);
+  });
+
+  it('an account made anew under an old name is not the old one', async () => {
+    const file = await copy();
+    db.prepare('DELETE FROM users WHERE id = ?').run(kid);
+    const other = (await require('../src/services/users').create({ username: 'mia', password: 'MiaPass123!y', role: 'user' })).id;
+    const k = db.pragma('table_info(admin_passkeys)').filter((c) => c.notnull && c.dflt_value === null && !(c.pk && /INT/i.test(c.type)));
+    db.prepare(`INSERT INTO admin_passkeys (${k.map((c) => c.name).join(',')}) VALUES (${k.map(() => '?').join(',')})`).run(...k.map((c) => (c.name === 'user_id' ? other : /INT/i.test(c.type) ? 1 : 'x')));
+    await backup.restoreBackup(file);
+    assert.deepEqual([row("SELECT id FROM users WHERE username = 'mia'").id, row('SELECT COUNT(*) AS n FROM admin_passkeys').n], [kid, 0]);
+  });
+
+  it('who is locked today stays locked', async () => {
+    const d = device('tablet');
+    const file = await copy();
+    db.prepare("UPDATE peers SET enabled = 0, off_reason = 'admin' WHERE id = ?").run(d);
+    db.prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(kid);
+    assert.deepEqual(keepLib.look(file.data).locked.sort(), ['mia', 'tablet']);
+    await backup.restoreBackup(file);
+    assert.deepEqual([row('SELECT enabled, off_reason FROM peers WHERE id = ?', d), row('SELECT enabled FROM users WHERE id = ?', kid).enabled], [{ enabled: 0, off_reason: 'admin' }, 0]);
+  });
+
+  it('the links that share an entry stay with it', async () => {
+    const r = entry('a.example.com');
+    const k = db.pragma('table_info(route_auth_share_links)').filter((c) => c.notnull && c.dflt_value === null && !(c.pk && /INT/i.test(c.type)));
+    db.prepare(`INSERT INTO route_auth_share_links (${k.map((c) => c.name).join(',')}) VALUES (${k.map(() => '?').join(',')})`).run(...k.map((c) => (c.name === 'route_id' ? r : /INT/i.test(c.type) ? 1 : 'x')));
+    await backup.restoreBackup(await copy());
+    assert.equal(row('SELECT COUNT(*) AS n FROM route_auth_share_links WHERE route_id = ?', r).n, 1);
+  });
+
+  it('a file without people: those of today are not touched', async () => {
+    const file = await copy();
+    delete file.data.users;
+    await backup.restoreBackup(file);
+    assert.equal(row("SELECT id FROM users WHERE username = 'mia'").id, kid);
+  });
+});
+
+it('every table says what a restore does with it, and what hangs on somebody else cannot be forgotten', () => {
+  const all = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map((x) => x.name);
+  const said = Object.values(keepLib.TABLES).flat();
+  assert.deepEqual([...said].sort(), all.sort());
+  const hangs = all.filter((t) => db.pragma(`foreign_key_list(${t})`).some((f) => ['peers', 'users', 'routes', 'peer_groups'].includes(f.table) && f.on_delete === 'CASCADE'));
+  for (const t of hangs) assert.ok(!keepLib.TABLES.alone.includes(t), t);
 });
 
 it('every sentence is there in both languages', () => {
   for (const l of ['de', 'en']) for (const k of ['keeps', 'bare', 'bare_dhcp', 'gone', 'gone_dhcp', 'done_bare', 'locked', 'people']) assert.ok(require(`../src/i18n/${l}.json`)[`st.bk.home_${k}`], `${l} ${k}`);
+  for (const l of ['de', 'en']) for (const k of ['keeps_accounts', 'done_accounts']) assert.ok(require(`../src/i18n/${l}.json`)[`st.bk.${k}`], `${l} ${k}`);
 });

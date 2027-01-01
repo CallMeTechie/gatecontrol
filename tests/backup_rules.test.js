@@ -120,7 +120,7 @@ describe('time rules and a restore', () => {
   it('they are in the backup: deleted since, or another server', async () => {
     const d = device('tablet', 50);
     const e = entry('a.example.com');
-    closed('peer', d, { label: 'Nachts', valid_from: '2020-01-01' });
+    closed('peer', d, { label: 'Nachts', valid_from: '2020-1-1' });
     closed('route', e);
     db.prepare("UPDATE access_rules SET enabled = 0 WHERE target_type = 'route'").run();
     const was = db.prepare('SELECT mode, schedule, valid_from, valid_until, label, enabled, created_at, updated_at FROM access_rules ORDER BY id').all();

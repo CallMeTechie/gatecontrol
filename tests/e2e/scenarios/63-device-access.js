@@ -140,7 +140,7 @@ module.exports = (ctx) => {
       await page.locator('#st-rs-preview').scrollIntoViewIfNeeded();
       await shot(page, 'device-access-backup-preview');
       await page.click('#st-rs-go');
-      step('putting in a backup says that devices locked since get in again', /(locked or deleted since|gesperrte oder gelöschte Geräte)/.test(await asks(page)));
+      step('putting in a backup says that devices deleted since get in again', /(deleted since then get back|gelöschte Geräte kommen)/.test(await asks(page)));
       await shot(page, 'device-access-backup');
       await page.keyboard.press('Escape');
       withDb((db) => db.prepare('DELETE FROM access_rules WHERE id = ?').run(rule));

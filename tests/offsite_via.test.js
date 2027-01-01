@@ -424,7 +424,7 @@ describe('restore of a JSON backup', () => {
     const a = offsite().createTarget({ name: 'R Peer', type: 'webdav', enabled: false, config: { url: `https://${NAS}:5006/GateControl/R1/`, username: 'gc', password: 'pw', via: { kind: 'peer', peerId: pid, port: secure.port }, tls_ca: pki.ca } });
     const b = offsite().createTarget({ name: 'R Route', type: 'webdav', enabled: false, config: { url: `https://${NAS}:5006/GateControl/R2/`, username: 'gc', password: 'pw', via: { kind: 'route', routeId: rid }, tls_ca: pki.ca } });
     const dump = JSON.parse(JSON.stringify(await backup.createBackup()));
-    // another gateway of that name: the same one would keep its number (services/backupHome.js)
+    // another gateway of that name: the same one would keep its number (services/backupKeep.js)
     db.prepare("UPDATE peers SET public_key = 'another gateway' WHERE id = ?").run(pid);
     await backup.restoreBackup(dump);
     const newPeer = db.prepare("SELECT id FROM peers WHERE name = 'Restore Gateway'").get().id;

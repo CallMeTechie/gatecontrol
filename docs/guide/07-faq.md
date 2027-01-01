@@ -390,6 +390,13 @@ GateControl has three kinds of backup. You find them all under “Settings” �
   complete backup (without ⚠) and keep it. Before the download you confirm with
   your passkey or 2FA code, without either with your password.
 
+**Before you restore:** afterwards everything is as the file says. Devices you deleted since
+then get back into the VPN. Delete them once more. Locked devices and accounts stay locked.
+
+On the same server time rules, profiles, passkeys and connected accounts (such as Google) stay
+as they are today. If you restore because a stranger had access, go through the passkeys and
+connected accounts of your users afterwards.
+
 **Check:** under “Local backup files” the newest backup has no ⚠; for the
 off-site target “Test restore” reports no warning.
 

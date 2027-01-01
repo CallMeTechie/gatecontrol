@@ -3080,18 +3080,20 @@
     if (r && (r.code === 'PASSPHRASE_REQUIRED' || r.code === 'DECRYPT_FAILED')) { $('st-rs-passrow').hidden = false; $('st-rs-pass').focus(); }
     return r && r.code ? O.errorText(r, ['offsite.err.generic', r.error || '']) : (r && r.error) || t('st.err.generic');
   }
-  /** What becomes of the home network: its settings are in no backup (services/backupHome.js) → sentences, `warn` when something is lost */
-  function homeLines(x) {
-    const h = x || {};
+  /** What becomes of the home network: its settings are in no backup (services/backupKeep.js) → sentences, `warn` when something is lost */
+  function homeLines(s) {
+    const h = s.home || {};
+    const a = s.accounts || {};
     const names = (l) => (l || []).join(', ');
     const has = (l) => Array.isArray(l) && l.length > 0;
     const out = [];
     if (has(h.keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(h.keeps) }) });
-    if (has(h.locked)) out.push({ text: t('st.bk.home_locked', { names: names(h.locked) }) });
-    if (has(h.people)) out.push({ warn: true, text: t('st.bk.home_people', { names: names(h.people) }) });
+    if (has(s.locked)) out.push({ text: t('st.bk.home_locked', { names: names(s.locked) }) });
+    if (has(s.people)) out.push({ warn: true, text: t('st.bk.home_people', { names: names(s.people) }) });
     if (has(h.bare)) out.push({ warn: true, text: t('st.bk.home_bare', { names: names(h.bare) }) }, { warn: true, text: t('st.bk.home_bare_dhcp') });
     if (has(h.gone)) out.push({ warn: true, text: t('st.bk.home_gone', { names: names(h.gone) }) });
     if (has(h.assigns)) out.push({ warn: true, text: t('st.bk.home_gone_dhcp', { names: names(h.assigns) }) });
+    if (a.passkeys || a.connected) out.push({ text: t('st.bk.keeps_accounts', a) });
     return out;
   }
   let rsHome = [];
@@ -3115,8 +3117,8 @@
       prev.appendChild(el('div', { class: 'st-warn-text st-incomplete-line', text: t('st.bk.restore_incomplete') + ' ' + O.incompleteItems(inc).join('; ') }));
       prev.dataset.state = 'warn';
     }
-    // what gets lost by it: also in the question before (services/backupHome.js, backupRules.js)
-    rsHome = homeLines(s.home);
+    // what gets lost by it: also in the question before (services/backupKeep.js, backupRules.js)
+    rsHome = homeLines(s);
     if (s.rules_lost && s.rules_lost.length) rsHome.push({ warn: true, rules: true, text: t('st.bk.rules_lost', { names: s.rules_lost.join(', ') }) });
     if (s.rules_without) rsHome.push({ warn: true, rules: true, text: t('st.bk.rules_without') });
     rsHome.forEach((x) => prev.appendChild(el('div', { class: (x.warn ? 'st-warn-text ' : '') + (x.rules ? 'st-rules-line' : 'st-home-line'), text: x.text })));
@@ -3139,7 +3141,8 @@
     if (r.ok) {
       const x = r.restored;
       const bare = x.home && x.home.bare && x.home.bare.length ? [t('st.bk.home_done_bare', { names: x.home.bare.join(', ') })] : [];
-      if (x.home && x.home.people && x.home.people.length) bare.push(t('st.bk.home_people', { names: x.home.people.join(', ') }));
+      if (x.people && x.people.length) bare.push(t('st.bk.home_people', { names: x.people.join(', ') }));
+      if (x.accounts && (x.accounts.passkeys || x.accounts.connected)) bare.push(t('st.bk.done_accounts'));
       if (x.rules_lost && x.rules_lost.length) bare.push(t('st.bk.rules_done', { names: x.rules_lost.join(', ') }));
       await D.alert({ title: t('settings.restore_done_title'), message: [t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }), ...bare] });
       window.location.reload();
