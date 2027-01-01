@@ -469,7 +469,7 @@ function deleteProfile(peerId, pid, actor = {}) {
 /**
  * Gateways are about to be deleted, and their rows of the network watch with them. A device put into a profile is kept by the number
  * of such a row: every filter that stays gets the number of the same device on a gateway that stays. One that no other has seen is
- * taken over there. Call it in the transaction of the deletion, before it. → the gateways to be told
+ * taken over there, and so is one somebody decided about: whose it is, a guest, its name, watched. Call it in the transaction of the deletion, before it. → the gateways to be told
  */
 function keepDevices(gone) {
   const out = gone.map(Number);
@@ -488,6 +488,8 @@ function keepDevices(gone) {
     if (!settings.profiles.some((p) => p.devices.some((id) => rows.has(id)))) return null;
     return normalize({ ...settings, profiles: settings.profiles.map((p) => ({ ...p, devices: p.devices.map((id) => (rows.has(id) ? heir(home, rows.get(id)) : id)) })) });
   };
+  const decided = (r) => r.decided_at != null || r.owner_user_id != null || r.guest === 1 || !!r.name || r.status === 'watch';
+  for (const r of rows.values()) { if (!decided(r)) continue; const home = homeIds(r.peer_id).filter((x) => !out.includes(x)); if (home.length) heir(home, r); }
   const told = [];
   for (const { peer_id: id, updated_at: at } of db().prepare(`SELECT peer_id, updated_at FROM gateway_dns WHERE peer_id NOT IN (${marks(out)}) ORDER BY peer_id`).all(...out)) {
     const after = renumbered(get(id), homeIds(id).filter((x) => !out.includes(x)));

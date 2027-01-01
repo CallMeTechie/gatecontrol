@@ -199,6 +199,25 @@ describe('nothing is lost unasked, and nothing that opens is left out', () => {
     assert.deepEqual([prof(a, 'Kinder').safeSearch, prof(b, 'Kinder').safeSearch], [false, true]);
   });
 
+  it('one was made alike with somebody in another home: back again it is asked, and nothing at home is gone', async () => {
+    const d = await gateways.createGateway({ name: 'pi-ferienhaus' });
+    dns.setGeneral(a.peer.id, { enabled: true });
+    dns.createProfile(a.peer.id, { name: 'Kinder', users: [mia], lists: ['adult'] });
+    meet(a, b, c);
+    await wait();
+    dns.setGeneral(d.peer.id, { enabled: true, allowAll: ['ferien.example.com'] });
+    apart(); meet(c, d);
+    await take(d, await view(d)).expect(200);
+    assert.equal(prof(c, 'Kinder'), undefined);
+    // at home goes on by itself meanwhile
+    apart(); meet(a, b); await wait(); ops.reconcileHomes();
+    apart(); meet(a, b, c);
+    const v = await view(a);
+    assert.deepEqual(v.choice.sides.map((x) => x.name), ['pi-keller, pi-dachboden', 'pi-garage']);
+    assert.ok(prof(a, 'Kinder') && prof(b, 'Kinder'));
+    db.prepare('DELETE FROM peers WHERE id = ?').run(d.peer.id);
+  });
+
   it('a third one was away and is as it was: it follows', async () => {
     on(a);
     meet(a, b, c);
@@ -327,6 +346,24 @@ describe('a gateway is deleted', () => {
     const was = logged('netwatch_new_device').length;
     await report(b, [TABLET, CONSOLE]);
     assert.deepEqual([rowOf(b, TABLET).id, rowOf(b, TABLET).online, mac(b, TABLET), logged('netwatch_new_device').length], [row.id, 1, 'Kinder', was]);
+  });
+
+  it('only its person puts a device into the profile, and only the one that goes has seen it: it goes along', async () => {
+    const old = await gateways.createGateway({ name: 'pi-alt' });
+    dns.setGeneral(old.peer.id, { enabled: true });
+    dns.createProfile(old.peer.id, { name: 'Kinder', users: [mia], lists: ['adult'] });
+    await report(old, [TABLET, CONSOLE]);
+    await own(old, TABLET, { ownerUserId: mia, name: 'Tablet' });
+    meet(old, b);
+    await wait();
+    assert.equal(mac(b, TABLET), 'Kinder');
+    await remove(old);
+    assert.equal(mac(b, TABLET), 'Kinder');
+    await report(b, [TABLET]);
+    const r = rowOf(b, TABLET);
+    assert.deepEqual([mac(b, TABLET), r.owner_user_id, r.name, r.ip !== null], ['Kinder', mia, 'Tablet', true]);
+    // nobody decided about the other one: it is not taken along
+    assert.equal(rowOf(b, CONSOLE), undefined);
   });
 
   it('one that never looked around: its first look is still the beginning, nothing is a new device', async () => {

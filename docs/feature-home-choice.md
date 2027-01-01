@@ -13,6 +13,7 @@ verschieden, gewinnt keiner von selbst: Jedes behält seinen Stand, bis eine Per
 | Filter verschieden | Frage. Ohne Antwort wird zwischen ihnen nichts abgeglichen |
 | Dasselbe Gerät gehört verschiedenen Personen, oder ist nur auf einer Seite Gast | Frage für diese Geräte. Der Rest der Geräteliste wird wie bisher zusammengeführt |
 | Waren schon einmal gleich (`agreed`), auch nach einer Trennung | keine Frage, die letzte Änderung gilt für alle |
+| Eines davon wurde inzwischen in einem anderen Heimnetz mit einem Fremden gleich gemacht | Frage, wenn etwas abweicht |
 | … und mehrere wurden während der Trennung für sich geändert | Frage |
 | Ein drittes Gateway kommt dazu | Die ersten beiden sind eine Seite |
 
