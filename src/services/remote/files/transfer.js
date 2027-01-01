@@ -45,6 +45,7 @@ class Upload extends Staged {
     const old = await sftp.lstat(u.target).catch(orNull);
     if (old && old.type === 'dir') throw new SftpError('is_folder');
     if (old && (!replace || old.type !== 'file')) throw new SftpError('exists');
+    u.first = old;
     // beside its place only where nobody else can write; is there no better one, it can not go on after a break
     const where = async () => (trash ? (!trash.root && await trash.isPrivate(folder) ? { at: folder, closed: true } : trash.place(folder)) : { at: folder, closed: true });
     // ready: not only when all of it has arrived. All at once, a slow line needs long for each answer
@@ -121,11 +122,15 @@ class Upload extends Staged {
       const [made, old] = await Promise.all([s.fstat(this.handle), s.lstat(this.target).catch(orNull)]);
       if (made.size !== this.size) throw new SftpError('size'); // what the device really has
       if (old && (!this.replace || old.type !== 'file')) throw new SftpError('exists');
+      // as root the new one gets owner and rights of the old one: it is the one that was there when it began, or nothing is replaced.
+      // A text has its stamp for that, which may be a newer one by now
+      if (old && this.first && this.stamp === null && this.trash.root && ['uid', 'gid', 'mode'].some((k) => old[k] !== this.first[k])) throw new SftpError('changed');
       let now = null;
       if (this.stamp !== null) {
         // before anything is moved. now: what the next saving compares with, read while it is still the account's own
         const [same, mine] = await Promise.all([old && this._same(this.target), text.contentsOf(s, this.part)]);
-        if (!same) throw new SftpError('stale');
+        // whose it is and who may read it: that of the file with these contents, not of another one that lay there for a moment
+        if (!same || ['uid', 'gid', 'mode'].some((k) => same[k] !== old[k])) throw new SftpError('stale');
         now = mine.bytes;
       }
       // remembered: after a break the old one may be in the bin already
@@ -185,9 +190,9 @@ class Upload extends Staged {
     return mode;
   }
 
-  /** Is this the text the person had open? */
+  /** Is this the text the person had open? → its attributes | null */
   async _same(path) {
-    try { return (await text.stampAt(this.sftp, path)) === this.stamp; } catch (e) { if (this.sftp.closed || e.code === 'denied') throw e; return false; }
+    try { const r = await text.stampAt(this.sftp, path); return r.stamp === this.stamp ? r.attrs : null; } catch (e) { if (this.sftp.closed || e.code === 'denied') throw e; return null; }
   }
 
   async _checkOld(path) { if (this.stamp !== null && !(await this._same(path))) throw new SftpError('stale'); }
