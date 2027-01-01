@@ -304,7 +304,7 @@
       return;
     }
     const d = e.data;
-    const nodes = [];
+    const nodes = DH ? [DH.twiceNote(cur.g), DH.takeNote(cur.g)].filter(Boolean) : [];
     if (!d.supported) nodes.push(U.bigNote('warn', 'up', t('gwu.old.title', { min: d.minGateway }), t('gwu.old.text', { version: (d.gateway && d.gateway.version) || '—' }), [U.whatsNew(cur.g)]));
     nodes.push(h('p', { class: 'gwe-d gwu-lead' }, [t('gwu.lead'), ' ', U.guide('feat.uplink')]));
     const hr = hero(d);

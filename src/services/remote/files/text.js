@@ -33,8 +33,8 @@ async function contentsOf(sftp, path, max = TEXT_MAX) {
   } finally { await sftp.closeHandle(h).catch(() => {}); }
 }
 
-/** The stamp of a file as it is on the device. */
-async function stampAt(sftp, path) { const { bytes, attrs } = await contentsOf(sftp, path); return stampOf(bytes, attrs); }
+/** → { stamp, attrs } of a file as it is on the device: both of the very file that was opened, whatever lies at the path a moment later. */
+async function stampAt(sftp, path) { const { bytes, attrs } = await contentsOf(sftp, path); return { stamp: stampOf(bytes, attrs), attrs }; }
 
 /**
  * → { path (the real one), text, latin1, stamp, rights, size, mtime, locked }. locked: nobody may write to it. latin1: no UTF-8, each byte is one character — it goes back the
@@ -48,4 +48,4 @@ async function read(sftp, path) {
   return { path: real, text: bytes.toString(utf8 ? 'utf8' : 'latin1'), latin1: !utf8, stamp: stampOf(bytes, attrs), rights: rightsOf(attrs), size: bytes.length, mtime: attrs.mtime, locked: !(attrs.mode & 0o222) };
 }
 
-module.exports = { read, contentsOf, stampAt, stampOf, isStamp, rightsIn, TEXT_MAX };
+module.exports = { read, contentsOf, stampAt, stampOf, isStamp, rightsIn, rightsOf, TEXT_MAX };

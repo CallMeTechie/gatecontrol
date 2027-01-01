@@ -80,7 +80,7 @@ function valueOf(v) {
   const at = v.at ? { at: v.at } : {};
   if (v.word) return { word: `mcp.word.${v.word}`, ...at, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }), ...(v.days ? { days: v.days.join(',') } : {}), ...(v.what ? { what: v.what.join(',') } : {}) };
   const d = v.device;
-  return { value: shown(d.name), ...(v.rest ? { rest: shown(v.rest) } : {}), ...(d.was ? { was: shown(d.was), since: new Date(d.since).toISOString() } : {}) };
+  return { value: shown(d.name), ...(v.rest ? { rest: shown(v.rest) } : {}), ...(v.owner === undefined ? {} : { owner: v.owner }), ...(d.was ? { was: shown(d.was), since: new Date(d.since).toISOString() } : {}) };
 }
 
 /** Saves it on trial and waits until it is kept. ctx.begun(trial): the three minutes run. Throws trial_* when it did not stay. */
@@ -143,6 +143,8 @@ function functionOf(id, e) {
           throw x;
         }
         if (r.status >= 200 && r.status <= 299 && r.body && r.body.ok === true) return r.body;
+        // refused and taken back, but the web server may still run it
+        if (r.body && r.body.web_server === 'putting_back') throw new McpError('putting_back');
         // the text of the error stays here: it may quote what is stored
         if (r.status === 403 && r.body && r.body.feature) throw new McpError('license_limit');
         const reason = r.body && typeof r.body.code === 'string' && /^[A-Za-z_]{1,60}$/.test(r.body.code) ? r.body.code : null;

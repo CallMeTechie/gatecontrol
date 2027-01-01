@@ -13,7 +13,8 @@ const frame = require('../src/services/plugins/frame');
 
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const subtle = globalThis.crypto.subtle;
-const flush = () => new Promise((r) => setTimeout(r, 20));
+/** Waits for these answers, not for the clock: the key store answers over several timers */
+const answers = async (b, ...ids) => { for (let i = 0; i < 1000 && ids.some((id) => !b.result(id)); i++) await new Promise((r) => setTimeout(r, 5)); for (const id of ids) assert.ok(b.result(id), `no answer to ${id}`); };
 
 describe('the frame client', () => {
   function client() {
@@ -113,17 +114,17 @@ describe('the parent page (plugin-bridge.js)', () => {
     b.send({ type: 'gc-keys', id: 2, op: 'put', name: 'leak', value: open });
     b.send({ type: 'gc-keys', id: 3, op: 'put', name: '../x', value: pair });
     b.send({ type: 'gc-keys', id: 4, op: 'put', name: 'odd', value: { publicKey: pair.publicKey, privateKey: pair.privateKey, extra: 1 } });
-    await flush();
+    await answers(b, 1, 2, 3, 4);
     assert.equal(b.result(1).ok, true);
     assert.deepEqual([2, 3, 4].map((i) => b.result(i).status), [400, 400, 400]);
     assert.deepEqual([...b.idb.stores.get('keys').keys()], ['hello/device-7']);
     b.send({ type: 'gc-keys', id: 5, op: 'get', name: 'device-7' });
     b.send({ type: 'gc-keys', id: 6, op: 'get', name: 'nope' });
-    await flush();
+    await answers(b, 5, 6);
     assert.equal(b.result(5).data.privateKey, pair.privateKey);
     assert.equal(b.result(6).data, null);
     b.send({ type: 'gc-keys', id: 7, op: 'remove', name: 'device-7' });
-    await flush();
+    await answers(b, 7);
     assert.equal(b.result(7).data, true);
     assert.equal(b.idb.stores.get('keys').size, 0);
   });
@@ -133,7 +134,7 @@ describe('the parent page (plugin-bridge.js)', () => {
     const b = bridge({ fetchImpl: async () => ({ ok: true, status: 206, headers: { get: (h) => ({ 'content-length': '4', 'content-range': 'bytes 10-13/100' }[h] || null) }, arrayBuffer: async () => bytes.buffer.slice(0) }) });
     const url = '/plugin-media/' + 'a'.repeat(32) + '.1700000000.7.' + 'b'.repeat(22);
     b.send({ type: 'gc-media-bytes', id: 1, url, start: 10, end: 13 });
-    await flush();
+    await answers(b, 1);
     const r = b.result(1);
     assert.equal(r.ok, true);
     assert.deepEqual([r.data.start, r.data.end, r.data.total], [10, 13, 100]);
@@ -145,7 +146,7 @@ describe('the parent page (plugin-bridge.js)', () => {
     for (const [id, u, s, e] of [[2, '/api/v1/portal/plugins/hello/api/me', null, null], [3, 'https://evil.example' + url, null, null], [4, url, 0, 17 * 1024 * 1024], [5, url + '?x=1', null, null], [6, url, 5, 1]]) {
       b.send({ type: 'gc-media-bytes', id, url: u, start: s, end: e });
     }
-    await flush();
+    await answers(b, 2, 3, 4, 5, 6);
     assert.deepEqual([2, 3, 4, 5, 6].map((i) => b.result(i).status), [400, 400, 400, 400, 400]);
     assert.equal(b.fetched.length, 1);
   });

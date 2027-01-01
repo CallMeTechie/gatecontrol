@@ -205,6 +205,32 @@ describe('tls guard: preflight pauses a host before the first sync', () => {
     }
   });
 
+  it('too many attempts while somebody tries again: one after the other, and the new try is not paused', async () => {
+    dnsMap['turn.example.com'] = { a: [V4], aaaa: [] };
+    await routes.create({ domain: 'turn.example.com', target_ip: '203.0.113.10', target_port: 8080 });
+    const limit = tlsGuard.maxAttempts();
+    assert.ok(limit > 0);
+    const failed = () => tlsGuard.applyLogEvent({ kind: 'error', host: 'turn.example.com', at: new Date().toISOString(), attempt: limit, error: 'timeout' });
+    let atOnce = 0; let most = 0; let begun; let go;
+    const started = new Promise((ok) => { begun = ok; });
+    const gate = new Promise((ok) => { go = ok; });
+    caddy.syncToCaddy = async () => { atOnce += 1; most = Math.max(most, atOnce); begun(); await gate; atOnce -= 1; return true; };
+    try {
+      const again = tlsGuard.retryHost('turn.example.com');
+      await started;
+      const auto = failed();
+      await new Promise((ok) => { setTimeout(ok, 30); });
+      assert.equal(tlsGuard.getRow('turn.example.com').state, 'failed', 'the pause waits');
+      tlsGuard.writeRow('turn.example.com', { attempts: 0, state: 'pending' });
+      go();
+      await Promise.all([again, auto]);
+      assert.equal(most, 1);
+      assert.equal(tlsGuard.getRow('turn.example.com').state, 'pending');
+      await failed();
+      assert.equal(tlsGuard.getRow('turn.example.com').state, 'paused', 'nobody in between: paused as before');
+    } finally { caddy.syncToCaddy = async () => { syncCount++; return true; }; }
+  });
+
   it('listStatus: one row per hostname, summary counts, statusFor for unknown names', () => {
     const s = tlsGuard.listStatus();
     const names = s.hosts.map((h) => h.host);

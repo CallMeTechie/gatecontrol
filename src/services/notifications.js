@@ -135,7 +135,7 @@ const CATALOGUE = [
     // „Adressvergabe (DHCP)“ (docs/feature-home-dhcp.md): a foreign DHCP server in the home network, the DHCP of
     // the gateway not running (Kea stopped, gateway unreachable) — and its all-clear; the gateway hands out
     // addresses without a fixed address of its own, Kea refused the settings; the role started / stopped
-    { id: 'dhcp_alarm', types: ['dhcp_foreign', 'dhcp_down', 'dhcp_ok'] },
+    { id: 'dhcp_alarm', types: ['dhcp_foreign', 'dhcp_twice', 'dhcp_down', 'dhcp_ok'] },
     { id: 'dhcp_warn', types: ['dhcp_no_static', 'dhcp_invalid'] },
     { id: 'dhcp_state', types: ['dhcp_started', 'dhcp_stopped'] },
     // step 4 „Ausfallschutz“: a partner took over the address assignment / the partner is back (synced); the lease

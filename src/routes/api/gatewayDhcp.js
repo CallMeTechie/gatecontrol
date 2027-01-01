@@ -15,6 +15,7 @@
 //   PUT  /:id/dhcp/ha  { standby: <gateway id> | null, backup: <gateway id> | null }   step 4: partners of the failover
 //                                     (on the gateway that hands out the addresses; null/null switches it off)
 //   POST /:id/dhcp/ha/activate-backup  primary AND standby gone for 2 min → the backup takes over (role swap)
+//   POST /:id/dhcp/ha/take-over { leave? }  the partner becomes the first gateway; the old one stands by, or leaves before it is deleted
 
 const { Router } = require('express');
 const { requireAdminSession } = require('../../middleware/auth');
@@ -84,6 +85,12 @@ router.post('/:id/dhcp/ha/activate-backup', requireAdminSession, handle((req) =>
   const g = gw(req);
   const r = dhcp.activateBackup(g.id, { ip: req.ip, user: who(req) });
   return { swapped: r, dhcp: dhcp.view(r.primary) };
+}));
+
+router.post('/:id/dhcp/ha/take-over', requireAdminSession, handle((req) => {
+  const g = gw(req);
+  const swapped = dhcp.takeOver(g.id, { leave: !!req.body && req.body.leave === true }, { ip: req.ip, user: who(req) });
+  return { swapped, dhcp: dhcp.view(g.id) };
 }));
 
 router.get('/:id/dhcp/events', requireAdminSession, handle((req) => {

@@ -25,7 +25,7 @@ const EVENTS = Object.freeze({
   zigbee_device_gone: G, zigbee_router_nightly: G, zigbee_router_flaky: G, zigbee_deconz_restarted: G, zigbee_undervoltage: G, zigbee_channel_missing: G, zigbee_channel_skipped: G,
   wlan_attack: G, wlan_outage: G, wlan_deauth: G, wlan_sensor_down: G, wlan_clear: G, wlan_sensor_up: G, ups_on_battery: G, ups_on_line: G,
   inet_outage: N, netwatch_new_device: N, dns_filter_down: N, dns_filter_up: N, uplink_failover: N, uplink_restored: N, uplink_backup_down: N, uplink_backup_up: N, uplink_unstable: N, uplink_volume: N,
-  dhcp_foreign: N, dhcp_down: N, dhcp_ok: N, dhcp_no_static: N, dhcp_invalid: N, dhcp_started: N, dhcp_stopped: N, dhcp_ha_takeover: N, dhcp_ha_back: N, dhcp_ha_trouble: N, dhcp_ha_ok: N, dhcp_ha_backup: N,
+  dhcp_foreign: N, dhcp_twice: N, dhcp_down: N, dhcp_ok: N, dhcp_no_static: N, dhcp_invalid: N, dhcp_started: N, dhcp_stopped: N, dhcp_ha_takeover: N, dhcp_ha_back: N, dhcp_ha_trouble: N, dhcp_ha_ok: N, dhcp_ha_backup: N,
   home_choice: N, house_lte: N, house_normal: N, house_router: N, house_volume: N,
   route_down: D, route_up: D, route_created: D, route_deleted: D, circuit_breaker_open: D, circuit_breaker_closed: D,
   peer_connected: P, peer_disconnected: P, peer_created: P, peer_deleted: P, peer_expired: P,

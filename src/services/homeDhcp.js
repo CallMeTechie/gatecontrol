@@ -59,7 +59,7 @@ const MAX_CERT = 4096;
 
 const DEFAULTS = Object.freeze({
   stage: 'off', rangeStart: '', rangeEnd: '', excludes: [], leaseKnownH: 72, leaseNewH: 12, dns: 'auto', dnsServers: [],
-  reservations: [], reservationsChecked: false, net: null, gen: 0, stageAt: 0, ha: null,
+  reservations: [], reservationsChecked: false, net: null, gen: 0, stageAt: 0, ha: null, hold: null, leaving: false,
 });
 
 /** What the API answers with, by the word of the error (also of PUT …/features). Anything else is a fault: 500. */
@@ -69,7 +69,7 @@ const HTTP_STATUS = {
   range_empty: 400, gateway_in_range: 409, house_in_range: 409, reservation_gateway: 409, reservation_house: 409, ha_first_offline: 409, no_net: 409, not_capable: 409, role_taken: 409, no_static: 409, platform_no_dhcp: 409, no_service: 409, prepare_first: 409,
   // step 4: failover
   ha_backup_needs_standby: 400, ha_same: 400, ha_needs_on: 409, ha_not_capable: 409, ha_platform: 409, ha_not_in_home: 409, ha_other_net: 409,
-  ha_self_in_range: 409, ha_self_reserved: 409, ha_off: 409, ha_no_backup: 409, ha_partners_online: 409, ha_too_soon: 409, ha_backup_offline: 409,
+  ha_self_in_range: 409, ha_self_reserved: 409, ha_off: 409, ha_no_backup: 409, ha_partners_online: 409, ha_too_soon: 409, ha_backup_offline: 409, ha_first_online: 409, ha_partner_offline: 409, ha_partner_waits: 409, ha_still_there: 409,
 };
 
 class DhcpError extends Error {
@@ -229,6 +229,10 @@ function normalizeSettings(raw) {
     gen: Number.isSafeInteger(r.gen) && r.gen > 0 ? r.gen : 0,
     stageAt: Number.isSafeInteger(r.stageAt) && r.stageAt > 0 ? r.stageAt : 0,
     ha: normHa(r.ha),
+    // the first gateway before this one, until it has said that it stopped (takeOver())
+    hold: r.hold && Number.isSafeInteger(r.hold.id) && r.hold.id > 0 && usableHost(r.hold.self) ? { id: r.hold.id, self: r.hold.self.trim() } : null,
+    // switched off while it handed out addresses, and not known yet whether it stopped
+    leaving: r.leaving === true && r.stage === 'off',
   };
 }
 
@@ -341,6 +345,30 @@ function roleHolder(peerId) {
     if (settingsOf(id).stage !== 'off') return { id, name: gatewayName(id) };
   }
   return null;
+}
+
+/**
+ * Has it reported since then that Kea is stopped? mode and the role in the lease sync are only what the gateway was told. What Kea does
+ * says its service alone, and only while it reports (`ready`) and has the settings of now. No word counts as no.
+ */
+function stoppedSince(peerId, since) {
+  const st = statusOf(telemetryOf(peerId));
+  if (!st || st.service !== 'ready' || !st.kea || st.kea.running || alive(peerId).lastSeen <= since) return false;
+  if (st.mode === 'off') return st.state === 'idle' && !st.serviceGen;
+  const h = haStatusOf(telemetryOf(peerId));
+  return !!h && !!h.role && h.role !== 'primary' && ['prepared', 'guard_unavailable', 'no_lan', 'invalid'].includes(st.state) && st.serviceGen === st.gen;
+}
+
+/**
+ * The other gateways of the home that hand out addresses as well, when this one does → [{ id, name, online, enabled, trouble }].
+ * They began before they were in one home. trouble: it says that it cannot do it right now. Partners of the failover are not meant: their own stage is off. Nothing is switched off by itself.
+ */
+function twice(peerId) {
+  if (settingsOf(peerId).stage !== 'on') return [];
+  return homeIds(peerId).filter((id) => Number(id) !== Number(peerId) && settingsOf(id).stage === 'on').map((id) => {
+    const st = statusOf(telemetryOf(id));
+    return { id: Number(id), name: gatewayName(id), online: alive(id).online, enabled: !!db().prepare('SELECT 1 FROM peers WHERE id = ? AND enabled = 1').get(id), trouble: !!st && ['failed', 'invalid', 'no_lan', 'guard_unavailable'].includes(st.state) };
+  });
 }
 
 function versionAtLeast(v, min) {
@@ -495,6 +523,9 @@ function finalize(peerId, before, after, patch, tel, now = Date.now()) {
     throw new DhcpError('invalid', 'the gateway already hands out the addresses — "Zurück an den Heimrouter" first');
   } else if (wants === 'on') {
     if (before.stage === 'off') throw new DhcpError('prepare_first', 'prepare the gateway first (assistant step 4)');
+    // asked for the last time when it was prepared: two gateways may have come together since
+    const r = before.stage === 'on' ? null : roleHolder(peerId);
+    if (r) throw new DhcpError('role_taken', `gateway "${r.name}" already has the address assignment of this home network`);
     out.stage = 'on';
     if (before.stage !== 'on') out.stageAt = now;
   } else if (wants === 'off') {
@@ -515,7 +546,8 @@ function finalize(peerId, before, after, patch, tel, now = Date.now()) {
   }
   // step 4: partners of the failover (only while the primary hands out the addresses)
   if (haReq) out.ha = buildHa(peerId, out, before.ha, haReq, tel, now);
-  if (out.stage === 'off') out.ha = null;
+  if (out.stage === 'off') { out.ha = null; out.hold = null; }
+  out.leaving = out.stage === 'off' && (before.stage === 'on' || before.leaving === true);
   if (out.ha) {
     // the partners' addresses are not handed out and not reserved for a device
     for (const m of [out.ha.standby, out.ha.backup].filter(Boolean)) {
@@ -539,6 +571,8 @@ function filterOn(peerId) {
 function configPayload(peerId, s) {
   const id = Number(peerId);
   const d = s && s.dhcp ? s.dhcp : null;
+  const held = heldPayload(id);
+  if (held !== undefined) return held;
   if (d && d.stage !== 'off' && d.net) return payloadFor(id, id, d, 'primary');
   const g = groupOf(id);
   if (!g || g.primary === id) return null;
@@ -546,6 +580,41 @@ function configPayload(peerId, s) {
   return m ? payloadFor(g.primary, id, g.settings, m.role) : null;
 }
 
+/**
+ * While the first gateway before has not said that it stopped (takeOver()), its partner goes on as its partner: it does it only as
+ * long as the other one is silent, and the lease sync keeps both apart. The old one is told to stop, or to wait. undefined: not held
+ */
+function heldPayload(id) {
+  const own = settingsOf(id);
+  // its own first: another gateway of the home may hand out addresses as well
+  const g = own.stage === 'on' && own.hold ? groupWith(id, own) : own.stage === 'off' ? holderFor(id) : null;
+  if (!g) return undefined;
+  const h = g.settings.hold;
+  if (id === h.id) {
+    const m = g.members.find((x) => x.id === id);
+    const p = m ? payloadFor(g.primary, id, g.settings, m.role) : null;
+    return p && p.ha ? { ...p, ha: { ...p.ha, pending: true } } : p;
+  }
+  const d = g.settings;
+  const backup = d.ha ? [d.ha.standby, d.ha.backup].find((m) => m && m.id !== h.id) || null : null;
+  const was = { ...d, net: { ...d.net, self: h.self }, ha: { standby: { id: g.primary, self: d.net.self }, backup, port: HA_PORT } };
+  const p = id === g.primary ? payloadFor(h.id, id, was, 'standby') : backup && backup.id === id ? payloadFor(h.id, id, was, 'backup') : null;
+  return p && p.ha ? { ...p, ha: { ...p.ha, pending: p.ha.peers.some((x) => !x.cert) } } : p;
+}
+/** The group that waits for this gateway to stop, or that it stands by in while another one is waited for. */
+function holderFor(id) {
+  const all = db().prepare('SELECT peer_id FROM gateway_features').all().map((r) => [r.peer_id, settingsOf(r.peer_id)]).filter(([, d]) => d.stage === 'on' && d.hold && d.net).map(([x, d]) => groupWith(x, d));
+  return all.find((g) => g.settings.hold.id === id) || all.find((g) => g.members.some((m) => m.id === id)) || null;
+}
+/** The old first gateway stopped (or is deleted): its partner becomes what it is called here. → was somebody waiting for it? */
+function release(oldId) {
+  const x = holderFor(Number(oldId));
+  if (!x || x.settings.hold.id !== Number(oldId)) return false;
+  const g = { id: x.primary, d: x.settings };
+  require('./gatewayFeatures').writeDhcp(g.id, { ...g.d, hold: null, gen: (g.d.gen || 0) + 1 }, { why: 'the first gateway before stopped' });
+  for (const m of g.d.ha ? [g.d.ha.standby, g.d.ha.backup] : []) if (m) { try { require('./gatewayFeatures').notifyGateway(m.id); } catch { /* next poll */ } }
+  return true;
+}
 function payloadFor(primaryId, peerId, d, role) {
   if (!d || d.stage === 'off' || !d.net) return null;
   const self = role === 'primary' ? d.net.self : (memberOf(d, peerId) || {}).self;
@@ -588,17 +657,24 @@ function memberOf(d, peerId) {
 
 /** The failover of the home network of `peerId` → { primary, settings, members: [{ id, role, self }] } | null */
 function groupOf(peerId) {
+  // two gateways may hand out addresses there, each with partners of its own: the one it belongs to goes first
+  let first = null;
   for (const id of homeIds(peerId)) {
     const s = settingsOf(id);
     if (s.stage === 'off' || !s.net) continue;
-    const members = [{ id, role: 'primary', self: s.net.self }];
-    if (s.ha) {
-      members.push({ id: s.ha.standby.id, role: 'standby', self: s.ha.standby.self });
-      if (s.ha.backup) members.push({ id: s.ha.backup.id, role: 'backup', self: s.ha.backup.self });
-    }
-    return { primary: id, settings: s, members };
+    const g = groupWith(id, s);
+    if (g.members.some((m) => m.id === Number(peerId))) return g;
+    first = first || g;
   }
-  return null;
+  return first;
+}
+function groupWith(id, s) {
+  const members = [{ id, role: 'primary', self: s.net.self }];
+  if (s.ha) {
+    members.push({ id: s.ha.standby.id, role: 'standby', self: s.ha.standby.self });
+    if (s.ha.backup) members.push({ id: s.ha.backup.id, role: 'backup', self: s.ha.backup.self });
+  }
+  return { primary: id, settings: s, members };
 }
 
 /** 'primary' | 'standby' | 'backup' | null — the role of a gateway in its home network's failover */
@@ -804,13 +880,63 @@ function activateBackup(primaryId, meta = {}, now = Date.now()) {
   const F = require('./gatewayFeatures');
   const next = {
     ...d, stage: 'on', stageAt: now, gen: (d.gen || 0) + 1, net: { ...d.net, self: B.self },
-    ha: { standby: { id, self: d.net.self }, backup: { id: S.id, self: S.self }, port: d.ha.port || HA_PORT, at: now, swappedAt: now },
+    ha: { standby: { id, self: d.net.self }, backup: { id: S.id, self: S.self }, port: d.ha.port || HA_PORT, at: now, swappedAt: now }, hold: null,
   };
   F.writeDhcp(B.id, next, { ...meta, why: 'backup takes over' });
-  F.writeDhcp(id, { ...d, stage: 'off', stageAt: now, gen: (d.gen || 0) + 1, ha: null }, { ...meta, why: 'backup took over' });
+  F.writeDhcp(id, { ...d, stage: 'off', stageAt: now, gen: (d.gen || 0) + 1, ha: null, leaving: true }, { ...meta, why: 'backup took over' });
   try { F.notifyGateway(S.id); } catch { /* next poll */ }
   emit('ha_backup', B.id, { at: now, data: {} });
   return { primary: B.id, standby: id, backup: S.id };
+}
+
+/**
+ * Can the partner (standby) become the first gateway? Offline is not enough: the server may only not reach the first one, which goes
+ * on at home. So its partner has to say that it does it now. leave: the first one goes away for good; while it is online its partner
+ * has to be in step, and the first one is told to stop. → { can, why, id, name, reservations } | null without a partner
+ */
+function takeOverState(primaryId, d, { leave = false } = {}) {
+  if (!d || d.stage !== 'on' || !d.ha) return null;
+  const S = d.ha.standby;
+  const h = haStatusOf(telemetryOf(S.id));
+  let why = null;
+  if (!alive(S.id).online) why = 'partner_offline';
+  else if (alive(primaryId).online) {
+    if (!leave) why = 'first_online';
+    else if (!h || !h.active || h.pending || h.state !== 'hot-standby') why = 'partner_waits';
+  } else if (!h || !h.active || h.state !== 'partner-down' || h.serving !== true) why = 'partner_waits';
+  // it sees the first one hand out addresses: only the server does not reach it
+  else if (h.split) why = 'still_there';
+  return { can: !why, why, id: S.id, name: gatewayName(S.id), reservations: d.reservations.length };
+}
+
+/**
+ * The partner becomes the first gateway, with range and fixed addresses. The old one stands by, or leaves (before it is deleted).
+ * It may come back at any moment with what it knew before, or still run: until it said that it stopped, both keep the roles they have
+ * in the lease sync (heldPayload()), so never two hand out addresses on their own.
+ */
+function takeOver(primaryId, { leave = false } = {}, meta = {}, now = Date.now()) {
+  const id = Number(primaryId);
+  const d = settingsOf(id);
+  const st = takeOverState(id, d, { leave });
+  if (!st) throw new DhcpError('ha_off', 'this gateway has no failover');
+  if (!st.can) throw new DhcpError('ha_' + st.why, `the partner cannot become the first gateway: ${st.why}`);
+  const { standby: S, backup: B } = d.ha;
+  const mates = leave ? { standby: B, backup: null } : { standby: { id, self: d.net.self }, backup: B };
+  const F = require('./gatewayFeatures');
+  db().transaction(() => {
+    F.writeDhcp(S.id, { ...d, stageAt: now, gen: (d.gen || 0) + 1, net: { ...d.net, self: S.self }, ha: mates.standby ? { ...mates, port: d.ha.port || HA_PORT, at: now, swappedAt: now } : null, hold: { id, self: d.net.self } }, { ...meta, why: 'partner becomes the first gateway' });
+    F.writeDhcp(id, { ...d, stage: 'off', stageAt: now, gen: (d.gen || 0) + 1, ha: null, hold: null, leaving: true }, { ...meta, why: 'partner became the first gateway' });
+  })();
+  if (B) { try { F.notifyGateway(B.id); } catch { /* next poll */ } }
+  return { primary: S.id, standby: mates.standby ? mates.standby.id : null, backup: mates.backup ? mates.backup.id : null };
+}
+
+/** Switched off here, but not known to have stopped: deleted now, it would perhaps go on. No word counts as yes. */
+function stillRuns(peerId) {
+  if (settingsOf(peerId).stage !== 'off' || roleOf(peerId)) return false;
+  const d = settingsOf(peerId);
+  const st = statusOf(telemetryOf(peerId));
+  return (d.leaving && !stoppedSince(peerId, d.stageAt)) || (!!st && !!st.kea && st.kea.running);
 }
 
 // ─── A gateway that hands out the addresses is deleted ─────────────────
@@ -850,6 +976,7 @@ const noted = () => { const v = json(require('./settings').get(NOBODY_KEY, ''), 
 const note = (list) => require('./settings').set(NOBODY_KEY, JSON.stringify(list.slice(-10)));
 /** They were deleted (endsWith() from before). Written down only where another gateway can still tell how it goes on. Best effort. */
 function noteEnded(list, now = Date.now()) {
+  try { releaseGone(); } catch (e) { logger.warn({ err: e.message }, 'dhcp: a partner still waits for a deleted gateway'); }
   if (!list.length) return;
   try {
     const open = list.filter((x) => x.rest.length && !x.router);
@@ -1016,6 +1143,12 @@ function pushFor(kind, peerId, ev) {
       facts: [f('who', T.t(lang, router ? 'push.dhcp.who.router' : 'push.dhcp.who.other')), f('count', ev.data && ev.data.count)].filter(Boolean),
     };
   }
+  if (kind === 'twice') {
+    const more = ev.names.length > 1 ? '_more' : '';
+    return { title: T.t(lang, 'push.dhcp.title.twice' + more, { n: ev.names.length + 1 }), body: T.t(lang, 'push.dhcp.body.twice' + more, { ...p, others: ev.names.join(', ') }), facts: [] };
+  }
+  if (kind === 'twice_gone') return { title: T.t(lang, 'push.dhcp.title.twice_gone'), body: T.t(lang, 'push.dhcp.body.twice_gone'), facts: [] };
+  if (kind === 'twice_ok') return { title: T.t(lang, 'push.dhcp.title.ok'), body: T.t(lang, 'push.dhcp.body.twice_ok', p), facts: [] };
   if (kind === 'down') {
     return { title: T.t(lang, 'push.dhcp.title.down'), body: T.t(lang, ev.reason === 'unreachable' ? 'push.dhcp.body.unreachable' : 'push.dhcp.body.failed', p), facts: [] };
   }
@@ -1045,6 +1178,9 @@ const ACTIVITY = {
   foreign: { type: 'dhcp_foreign', severity: 'warning', key: 'foreign', msg: (gw) => `Foreign DHCP server in the home network of gateway "${gw}"` },
   foreign_clear: { type: 'dhcp_ok', severity: 'success', key: 'foreign', msg: (gw) => `No foreign DHCP server any more at gateway "${gw}"` },
   down: { type: 'dhcp_down', severity: 'warning', key: 'down', msg: (gw) => `DHCP of gateway "${gw}" not running` },
+  twice: { type: 'dhcp_twice', severity: 'warning', key: 'twice', msg: (gw) => `Gateway "${gw}" and another one of the same home network both hand out addresses` },
+  twice_ok: { type: 'dhcp_ok', severity: 'success', key: 'twice', msg: (gw) => `Only one gateway hands out addresses again in the home network of gateway "${gw}"` },
+  twice_gone: { type: 'dhcp_ok', severity: 'info', key: 'twice', msg: () => 'The gateways that both handed out addresses in one home network are deleted' },
   up: { type: 'dhcp_ok', severity: 'success', key: 'down', msg: (gw) => `DHCP of gateway "${gw}" runs again` },
   no_static: { type: 'dhcp_no_static', severity: 'warning', key: 'warn', msg: (gw) => `Gateway "${gw}" hands out addresses but has no fixed address` },
   invalid: { type: 'dhcp_invalid', severity: 'warning', key: 'warn', msg: (gw) => `DHCP settings of gateway "${gw}" refused by Kea` },
@@ -1065,7 +1201,7 @@ function emit(kind, peerId, ev) {
   try {
     require('./activity').log(a.type, a.msg(gatewayName(peerId) || peerId), {
       source: 'gateway', severity: a.severity,
-      details: { peer_id: peerId, home: homeKey(peerId), dhcpKey: a.key, kind, push: pushFor(pushKind, peerId, ev) },
+      details: { peer_id: peerId, home: homeKey(peerId), dhcpKey: a.key, ...(ev && ev.key ? { twice: ev.key } : {}), kind, push: pushFor(pushKind, peerId, ev) },
     });
   } catch (e) { logger.warn({ err: e.message, kind }, 'dhcp: notice not written'); }
 }
@@ -1111,6 +1247,9 @@ function ingest(peerId, body, now = Date.now()) {
       else if (ev.kind === 'started') {
         if (down.has(id)) { emit('up', id, ev); down.delete(id); }
         emit('started', id, ev);
+      // told to stop because its partner took over: nobody has to look at the home router
+      } else if (ev.kind === 'stopped' && ['off', 'prepare'].includes(ev.data.why) && waitedFor(id)) {
+        if (ev.at >= since(id)) release(id); // its clock may be slow: then its next report says it
       } else if (ev.kind === 'stopped' && ev.data.why === 'off') emit('stopped', id, ev);
       else if (ev.kind === 'no_static') emit('no_static', id, ev);
       else if (ev.kind === 'invalid') emit('invalid', id, ev);
@@ -1133,6 +1272,19 @@ function ingest(peerId, body, now = Date.now()) {
   }
   return { accepted, ignored, leases: leases ? leases.list.length : null, ...(haCert ? { ha: { certSha256: haCert } } : {}) };
 }
+
+/** Does its partner wait for it to stop? */
+const waitedFor = (id) => { const g = holderFor(Number(id)); return !!g && g.settings.hold.id === Number(id); };
+/** Gateways of this home that really hand out addresses right now, by their own word → [id] */
+function serving(peerId) {
+  return homeIds(peerId).map(Number).filter((id) => {
+    const t = telemetryOf(id);
+    const [st, h] = [statusOf(t), haStatusOf(t)];
+    return alive(id).online && !!st && st.service === 'ready' && st.state === 'running' && !!st.kea && st.kea.running && (!h || !h.active || h.serving === true);
+  });
+}
+/** When was this gateway told to stop last? A report from before that says nothing about it. */
+const since = (id) => settingsOf(id).stageAt || 0;
 
 /** Notices of the failover: taken over, partner back, sync disturbed / fine again. */
 function haEvent(id, ev) {
@@ -1169,7 +1321,7 @@ function tick(now = Date.now()) {
       const sb = alive(s.ha.standby.id);
       const sbGone = !sb.online && (!sb.lastSeen || now - sb.lastSeen > UNREACHABLE_MS);
       gone = gone && sbGone;
-      channelCheck(id, s, r.alive === 1, sb.online, now, out);
+      if (!s.hold) channelCheck(id, s, r.alive === 1, sb.online, now, out);
     }
     if (gone && !down.has(id)) {
       down.set(id, 'unreachable');
@@ -1181,7 +1333,80 @@ function tick(now = Date.now()) {
       out.push({ peerId: id, type: 'dhcp_ok' });
     }
   }
+  twiceCheck(now, out);
+  releaseGone();
   return out;
+}
+
+/** It stopped: nobody waits for its word any more. Nothing for the gateway changes by that. */
+function left(id) { db().prepare("UPDATE gateway_features SET settings = json_set(settings, '$.dhcp.leaving', json('false')) WHERE peer_id = ?").run(id); }
+/** Partners that wait for a first gateway which stopped meanwhile, or is deleted. */
+function releaseGone() {
+  for (const r of db().prepare('SELECT peer_id FROM gateway_features').all()) {
+    const d = settingsOf(r.peer_id);
+    if (d.hold && (!gatewayName(d.hold.id) || stoppedSince(d.hold.id, d.stageAt))) release(d.hold.id);
+    if (d.leaving && stoppedSince(r.peer_id, d.stageAt)) left(r.peer_id);
+  }
+}
+
+const TWICE_KEY = 'dhcp_twice';
+/** It hands out addresses and has looked since: nobody else does. */
+function saysAlone(id, since) {
+  const st = statusOf(telemetryOf(id));
+  return !!st && st.state === 'running' && !!st.foreign && st.foreign.checkedAt > since && !st.foreign.seen;
+}
+/**
+ * Two gateways of one home hand out addresses: one notice, and the all-clear. Kept over a restart. A home that falls apart for a
+ * moment (a gateway is offline) neither ends it nor says it again. Switched off here is not the end: a gateway that is not reached, or
+ * is deleted, goes on. So it ends when all but one have said that they stopped, or the one that is left sees nobody else.
+ * Stored: [{ key: number the notice goes by, on: [ids], off: [{ id, at }] }]
+ */
+function twiceCheck(now, out) {
+  const settings = require('./settings');
+  const stored = json(settings.get(TWICE_KEY, ''), []);
+  const was = Array.isArray(stored) ? stored.filter((x) => x && Number.isSafeInteger(x.key) && Array.isArray(x.on) && Array.isArray(x.off)) : [];
+  const isOn = (id) => !!gatewayName(id) && settingsOf(id).stage === 'on';
+  const next = was.map((x) => {
+    const off = x.off.filter((o) => !isOn(o.id));
+    return { key: x.key, had: x.on.slice(), on: x.on.filter(isOn), off: [...off, ...x.on.filter((id) => !isOn(id)).map((id) => ({ id, at: (gatewayName(id) && settingsOf(id).stageAt) || now }))] };
+  });
+  const seen = new Set();
+  for (const { peer_id: id } of db().prepare('SELECT peer_id FROM gateway_features ORDER BY peer_id').all()) {
+    const others = seen.has(id) ? [] : twice(id).map((x) => x.id);
+    if (!others.length) continue;
+    const all = [id, ...others];
+    all.forEach((x) => seen.add(x));
+    // whatever was said about one of them goes on as one
+    const known = next.filter((x) => x.on.some((y) => all.includes(y)));
+    const one = known[0] || { key: id, had: [], on: [], off: [] };
+    const had = new Set(known.flatMap((x) => x.had));
+    for (const x of known.slice(1)) { one.off.push(...x.off); one.on.push(...x.on); next.splice(next.indexOf(x), 1); }
+    one.on = [...new Set([...one.on, ...all])].sort((a, b) => a - b);
+    one.off = one.off.filter((o) => !one.on.includes(o.id));
+    one.had = one.on.slice();
+    if (!known.length) next.push(one);
+    if (known.length === 1 && all.every((x) => had.has(x))) continue;
+    const peer = one.on[0];
+    emit('twice', peer, { at: now, key: one.key, names: one.on.slice(1).map((x) => gatewayName(x) || `#${x}`) });
+    out.push({ peerId: peer, type: 'dhcp_twice' });
+  }
+  const open = next.filter((x) => {
+    const gone = !x.on.length && !x.off.some((o) => gatewayName(o.id));
+    const going = gone ? [] : x.off.filter((o) => !gatewayName(o.id) || !stoppedSince(o.id, o.at));
+    const since = Math.max(0, ...x.off.map((o) => o.at));
+    if (x.on.length + going.length > 1 && !(x.on.length === 1 && saysAlone(x.on[0], since))) return true;
+    const peer = [...x.on, ...x.off.map((o) => o.id)].find((id) => gatewayName(id));
+    if (!peer) {
+      // all of them are deleted: nobody is left who could tell
+      emit('twice_gone', x.key, { at: now, key: x.key });
+      out.push({ peerId: x.key, type: 'dhcp_ok' });
+      return false;
+    }
+    emit('twice_ok', peer, { at: now, key: x.key });
+    out.push({ peerId: peer, type: 'dhcp_ok' });
+    return false;
+  }).map(({ key, on, off }) => ({ key, on, off }));
+  if (JSON.stringify(open) !== JSON.stringify(was)) settings.set(TWICE_KEY, JSON.stringify(open));
 }
 
 /**
@@ -1318,6 +1543,7 @@ function haView(peerId, tel, now = Date.now()) {
     ...base, role, primaryId: g.primary, primaryName: gatewayName(g.primary), configured: !!d.ha, members, candidates,
     primaryReady: { capable: caps(telemetryOf(g.primary)).includes(HA_CAPABILITY), platform: primaryCaps.ok, platformReason: primaryCaps.reason, on: d.stage === 'on' },
     backup: d.ha ? backupState(g.primary, d, now) : null,
+    takeOver: g.primary === id ? takeOverState(id, d) : null,
     protected: !!bothUp,
     serving: servingM ? { id: servingM.id, name: servingM.name, role: servingM.role } : null,
     sync, setupAt: d.ha ? iso(d.ha.at) : null, swappedAt: d.ha && d.ha.swappedAt ? iso(d.ha.swappedAt) : null,
@@ -1359,6 +1585,8 @@ function view(peerId) {
       : (s.dns === 'custom' ? s.dnsServers : (s.dns === 'router' || !filter ? [net ? net.router : null].filter(Boolean) : [net ? net.self : null].filter(Boolean))),
     leases: leasesOf(id, s),
     home: { gateways: homeRows, size: homeRows.length },
+    twice: twice(id),
+    online: alive(id).online,
     limits: { leaseH: LEASE_H, excludes: MAX_EXCLUDES, reservations: MAX_RESERVATIONS },
     ha: haView(id, tel),
     defaults: { leaseKnownH: DEFAULTS.leaseKnownH, leaseNewH: DEFAULTS.leaseNewH },
@@ -1389,11 +1617,11 @@ function badge(peerId, tel) {
 
 module.exports = {
   normalizeSettings, patchField, finalize, configPayload, problemsOf, pools, readiness, statusOf, addressState, netOf,
-  suggestRange, suggestReservations, suggest, ingest, parseEvent, parseLeases, tick, prune, events, view, badge, leasesOf,
+  suggestRange, suggestReservations, suggest, twice, ingest, parseEvent, parseLeases, tick, prune, events, view, badge, leasesOf,
   pushFor, splitPools, settingsOf, roleHolder, _down: down, online: alive,
   // step 4: failover
   endsWith, noteEnded, nobody, nobodyDone,
-  groupOf, roleOf, haCandidate, haView, haBlock, haStatusOf, haLive, certOf, parseCert, afterSet, notifyGroup, backupState, activateBackup, normHa,
+  groupOf, roleOf, haCandidate, haView, haBlock, haStatusOf, haLive, certOf, parseCert, afterSet, notifyGroup, backupState, activateBackup, takeOverState, takeOver, stillRuns, serving, releaseGone, normHa,
   _channel: channel, _lastHaState: lastHaState,
   DhcpError, HTTP_STATUS, DEFAULTS, MIN_GATEWAY, MIN_GATEWAY_HA, CAPABILITY, HA_CAPABILITY, HA_PORT, BACKUP_AFTER_MS, CHANNEL_TROUBLE_MS, RETENTION_DAYS, MAX_EVENTS, UNREACHABLE_MS, STATES,
 };

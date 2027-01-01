@@ -61,6 +61,8 @@ router.get('/permissions', (req, res) => {
       rdp: hasScope('client:rdp') && hasFeature('remote_desktop'),
     },
     scopes,
+    // a narrow key for the VPN service of a PC can be fetched (POST /client/service-key)
+    serviceKey: req.tokenAuth === true && req.tokenPeerId != null,
     // DNS protection of the VPN devices: null, or the plugin that serves the apps
     // (GET/POST /api/v1/client/plugins/<plugin>/api/…) and the state of the filter.
     vpnDns: vpnDnsInfo(),

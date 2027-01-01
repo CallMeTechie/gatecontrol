@@ -158,6 +158,81 @@ module.exports = (ctx) => {
         await page.waitForTimeout(300);
         step('dhcp-ha: 390 px without sideways scroll', (await overflow(page)) <= 1, 'overflow ' + (await overflow(page)));
         await cardShot(page, 'gatewaydhcpha-390');
+
+        // the partner does it: it can become the first gateway, here and before the old one is deleted
+        const taken = () => withDb((db) => JSON.parse((db.prepare('SELECT settings FROM gateway_features WHERE peer_id = ?').get(S) || { settings: '{}' }).settings).dhcp);
+        step('dhcp-ha: first one offline: the partner can become the first gateway', await until(page, () => /feste Adresse/.test((document.querySelector('#gwe-tabpanel > [data-dhcp-take]:first-child') || {}).textContent || '')));
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await shot(page, 'gatewaydhcpha-uebernahme-390', false);
+        await page.click('[data-fk="gdh-take-wait"]');
+        step('dhcp-ha: "Warten" closes the note and changes nothing', await until(page, () => !document.querySelector('[data-dhcp-take]')) && (taken() || { stage: 'off' }).stage === 'off');
+        await page.evaluate((id) => { window.GCGatewayManage.run('gm-delete', id); }, P);
+        const who = await page.waitForSelector('.gwm-next', { timeout: 6000 }).then((n) => n.textContent()).catch((e) => String(e));
+        step('dhcp-ha: deleting asks who does it afterwards, the partner is chosen', /übernimmt/.test(who) && /Heimrouter/.test(who) && /nicht wieder ein/.test(who) && await page.isChecked('input[name="gwm-next"][value="partner"]'), who);
+        await page.waitForTimeout(300);
+        await shot(page, 'gatewaydhcpha-loeschen-390', false);
+        await page.locator('[role="dialog"]:visible').last().locator('button:has-text("Abbrechen")').click();
+        await loadFresh(page, `${BASE}/gateways#gw/${P}/lte`);
+        await page.click('[data-fk="gdh-take"]');
+        step('dhcp-ha: taken over: range and fixed address moved along, the old one stands by', await until(page, () => !!document.querySelector('[data-dhcp-ha="standby"]') && !document.querySelector('[data-dhcp-take]')) && taken().stage === 'on' && taken().reservations.length === 1 && taken().ha.standby.id === P);
+
+        // deleted while both are online: only after the old one has stopped and the other one does it (the DELETE itself is caught)
+        withDb((db) => {
+          const d = taken();
+          const first = { ...d, hold: null, leaving: false, net: { ...d.net, self: '198.51.100.20' }, ha: { ...d.ha, standby: { id: S, self: '198.51.100.21' }, backup: null } };
+          for (const [id, v] of [[P, first], [S, { ...first, stage: 'off', ha: null }]]) db.prepare("UPDATE gateway_features SET settings = json_set(settings, '$.dhcp', json(?)) WHERE peer_id = ?").run(JSON.stringify(v), id);
+        });
+        await heartbeat(P, live('primary', 'hot-standby'));
+        await heartbeat(S, live('standby', 'hot-standby'));
+        withDb((db) => db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ? WHERE peer_id IN (?, ?)').run(Date.now(), P, S));
+        const deleted = [];
+        const catchDelete = (route) => { if (route.request().method() !== 'DELETE') return route.fallback(); deleted.push(route.request().url()); return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); };
+        await page.route('**/api/v1/peers/*', catchDelete);
+        await loadFresh(page, `${BASE}/gateways#gw/${P}`);
+        await page.waitForFunction(() => !!window.GCGatewayManage, null, { timeout: 8000 });
+        await page.evaluate((id) => { window.GCGatewayManage.run('gm-delete', id); }, P);
+        await page.waitForSelector('#gwm-delete-ip', { timeout: 6000 });
+        await page.fill('#gwm-delete-ip', await page.getAttribute('#gwm-delete-ip', 'placeholder'));
+        await page.click('#gwm-delete-ok');
+        step('dhcp-ha: deleting waits until the old one has stopped', await until(page, () => /hört auf/.test(document.querySelector('#gwm-delete-status').textContent)) && !deleted.length);
+        await page.waitForTimeout(300);
+        await shot(page, 'gatewaydhcpha-loeschen-wartet-390', false);
+        await heartbeat(P, { mode: 'off', gen: 0, applied: 0, serviceGen: 0, state: 'idle', kea: { version: '2.6.5', running: false } });
+        await page.waitForTimeout(4000);
+        const early = deleted.length;
+        await heartbeat(S, live('standby', 'partner-down', { serving: true }));
+        for (let i = 0; i < 20 && !deleted.length; i++) await page.waitForTimeout(500);
+        step('dhcp-ha: … and until the other one does it', early === 0 && deleted.length === 1, `${early} ${deleted.length}`);
+        await page.unroute('**/api/v1/peers/*', catchDelete);
+
+        // both hand out addresses: on already before they came into one home
+        withDb((db) => {
+          const own = JSON.parse(db.prepare('SELECT settings FROM gateway_features WHERE peer_id = ?').get(S).settings);
+          own.dhcp.ha = null;
+          own.dhcp.hold = null;
+          own.dhcp.net.self = '198.51.100.20';
+          const other = { ...own, dhcp: { ...own.dhcp, reservations: [], net: { ...own.dhcp.net, self: '198.51.100.21' } } };
+          for (const [id, v] of [[P, own], [S, other]]) db.prepare('INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?) ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings').run(id, JSON.stringify(v), Date.now());
+        });
+        await heartbeat(P);
+        await heartbeat(S, { mode: 'on', state: 'running' });
+        withDb((db) => db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id = ?').run(Date.now() - 10 * MIN, S));
+        await loadFresh(page, `${BASE}/gateways#gw/${P}/lte`);
+        step('dhcp-ha: two hand out addresses: said at the top, with the way to the other one', await until(page, (sid) => {
+          const n = document.querySelector('#gwe-tabpanel > [data-dhcp-twice]:first-child');
+          return n && /beide Adressen/.test(n.textContent) && !!n.querySelector(`a[href="#gw/${sid}/lte"]`);
+        }, S));
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await shot(page, 'gatewaydhcpha-zwei-390', false);
+        await page.click('[data-fk="gdh-twice-off"]');
+        const box = page.locator('[role="dialog"]:visible, [role="alertdialog"]:visible, dialog[open]:visible').last();
+        await box.waitFor({ timeout: 6000 });
+        const said = await box.textContent();
+        step('dhcp-ha: switching off here says what is lost and that the other one is offline', /Eine feste Adresse/.test(said) && /nicht erreichbar/.test(said), said.slice(0, 300));
+        await page.waitForTimeout(300);
+        await shot(page, 'gatewaydhcpha-zwei-aus-390', false);
+        await box.locator('.btn-danger').click();
+        step('dhcp-ha: switched off here: the note is gone', await until(page, () => document.querySelector('[data-dhcp]') && !document.querySelector('[data-dhcp-twice]')));
         await page.setViewportSize({ width: 1440, height: 1000 });
       } finally {
         withDb((db) => {

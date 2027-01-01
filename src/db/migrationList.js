@@ -5389,6 +5389,23 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_plugin_action_runs_pair ON plugin_action_runs(caller, target);`,
     detect: (db) => tableExists(db, 'plugin_action_runs'),
   },
+  {
+    version: 195,
+    name: 'client_service_keys',
+    // The narrow key of the VPN service on a Windows PC (services/serviceKeys.js), beside the access of its app: one in use,
+    // and at most one new that was not used yet. Only the hash, times in milliseconds. In no backup.
+    sql: `
+      CREATE TABLE IF NOT EXISTS client_service_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        token_id INTEGER NOT NULL REFERENCES api_tokens(id) ON DELETE CASCADE,
+        key_hash TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL,
+        first_used_at INTEGER,
+        last_used_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_client_service_keys_token ON client_service_keys(token_id);`,
+    detect: (db) => tableExists(db, 'client_service_keys'),
+  },
 ];
 
 module.exports = { migrations };

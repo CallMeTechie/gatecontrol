@@ -180,10 +180,11 @@ function usageAll() {
 // ─── Backup (services/backup.js): the list survives a restore (with the same server key it stays valid) ───
 
 function exportBackup() {
-  try { return db().prepare('SELECT plugin_id, target_id, target_name, kind, account, comment, target_json, from_json, applied_json, offered_json, helper, state, error, last_try_at, last_ok_at, created_at FROM core_key_lines ORDER BY id').all(); } catch { return null; }
+  return db().prepare('SELECT plugin_id, target_id, target_name, kind, account, comment, target_json, from_json, applied_json, offered_json, helper, state, error, last_try_at, last_ok_at, created_at FROM core_key_lines ORDER BY id').all();
 }
 
-function restoreBackup(list) {
+/** skip(reason, name): a row that is not taken over */
+function restoreBackup(list, skip = () => {}) {
   if (!Array.isArray(list)) return 0;
   const q = db();
   q.prepare('DELETE FROM core_key_lines').run();
@@ -192,7 +193,7 @@ function restoreBackup(list) {
   let n = 0;
   const str = (v, max) => (typeof v === 'string' && v.length <= max ? v : null);
   for (const r of list) {
-    if (!r || !str(r.plugin_id, 64) || !str(r.target_id, 64) || !KINDS.has(r.kind) || !str(r.comment, 120)) continue;
+    if (!r || !str(r.plugin_id, 64) || !str(r.target_id, 64) || !KINDS.has(r.kind) || !str(r.comment, 120)) { skip('not valid', r && (r.target_name || r.comment)); continue; }
     ins.run(r.plugin_id, r.target_id, str(r.target_name, 120), r.kind, str(r.account, 64), r.comment, str(r.target_json, 4096), str(r.from_json, 4096), str(r.applied_json, 1024),
       str(r.offered_json, 1024), r.helper === 1 ? 1 : 0, STATES.has(r.state) ? r.state : 'pending', str(r.error, 40), str(r.last_try_at, 40), str(r.last_ok_at, 40),
       str(r.created_at, 40) || new Date().toISOString().slice(0, 19).replace('T', ' '));

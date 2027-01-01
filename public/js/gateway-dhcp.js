@@ -421,6 +421,41 @@
     return m && m.role !== 'primary' ? m.role : null;
   }
 
+  // ─── Two gateways hand out addresses ──────────────────────────────────
+  /** At the top of the tab, null when only one does it. */
+  function twiceNote(g) {
+    const d = entry(g.peer_id).data;
+    const others = (d && d.twice) || [];
+    if (!others.length) return null;
+    const many = others.length > 1;
+    const p = { me: g.name || '—', other: others.map((x) => x.name || '—').join(', '), n: others.length + 1 };
+    const off = btn(t('gdh.twice.here'), 'gdh-twice-off', 'btn-primary', () => D.confirm({ title: t('gdh.twice.ask', p), message: K.twiceLines(d, p.me).map((x) => t(x.key, x.params)), danger: true, okLabel: t('gdh.twice.ok') })
+      .then((yes) => (yes ? act(g.peer_id, 'POST', '/dhcp/stop', undefined, d.online === false ? 'gdh.twice.sent_later' : 'gdh.twice.sent') : null)));
+    // one that is deactivated goes on, but has no page to switch it off
+    const out = others.filter((x) => x.enabled === false).map((x) => ' ' + t('gdh.twice.disabled', { name: x.name || '—' })).join('');
+    const note = U.bigNote('warn', 'warn', t(many ? 'gdh.twice.title_more' : 'gdh.twice.title', p), t(many ? 'gdh.twice.text_more' : 'gdh.twice.text', p) + out,
+      [off, ...others.filter((x) => x.enabled !== false).map((x) => h('a', { class: 'btn btn-ghost', href: '#gw/' + encodeURIComponent(String(x.id)) + '/lte', text: t('gdh.twice.to', { name: x.name || '—' }) }))]);
+    note.setAttribute('data-dhcp-twice', String(others.length));
+    return note;
+  }
+
+  // ─── The first gateway is offline, its partner hands out the addresses ──
+  function takeNote(g) {
+    const e = entry(g.peer_id);
+    const s = e.data && e.data.ha && e.data.ha.takeOver;
+    if (!s || !s.can) return null;
+    const first = (e.data.ha.members || []).find((m) => m.role === 'primary');
+    const since = (first && first.lastSeen) || '-';
+    if (e.takeWaits === since) return null; // „Warten“ for this time it is offline
+    const p = { old: g.name || '—', name: s.name || '—' };
+    const moves = t(s.reservations > 1 ? 'gdh.take.moves' : s.reservations ? 'gdh.take.moves_one' : 'gdh.take.moves_none', { n: s.reservations });
+    const note = U.bigNote('warn', 'warn', t('gdh.take.title', p), t('gdh.take.text', { ...p, moves }), [
+      btn(t('gdh.take.button', p), 'gdh-take', 'btn-primary', () => U.api('POST', url(g.peer_id, '/dhcp/ha/take-over'), {}).then(() => { U.toast(t('gdh.take.sent', p)); return refresh(g.peer_id); }, (err) => { D.alert({ message: errText(err), danger: true }); return refresh(g.peer_id); })),
+      btn(t('gdh.take.wait'), 'gdh-take-wait', 'btn-ghost', () => { e.takeWaits = since; changed(); })]);
+    note.setAttribute('data-dhcp-take', String(s.id));
+    return note;
+  }
+
   // ═══ The card ═══════════════════════════════════════════════════════════
   function card(g) {
     const id = g.peer_id;
@@ -503,5 +538,5 @@
   /** Fresh data and a redraw of the tab (after a change elsewhere). */
   function refresh(id) { return load(id, true).then(changed, changed); }
 
-  window.GCGatewayDhcp = { card, load, refresh, onChange, _cache: cache };
+  window.GCGatewayDhcp = { card, twiceNote, takeNote, load, refresh, onChange, _cache: cache };
 })();

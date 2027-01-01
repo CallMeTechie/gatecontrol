@@ -30,6 +30,7 @@ const admin = http.createServer((req, res) => {
     if (load && waits) { const w8 = waits; waits = null; await w8; res.writeHead(400); res.end('no'); return; }
     if (mode === 'read500' ? !load : load && mode.startsWith('load')) { /* that is it */ } else if (REAL) [status, text] = await passOn(req, body); else { if (load) live = JSON.parse(body); [status, text] = [200, load ? '' : JSON.stringify(live)]; }
     if (mode === 'late' && load) { mode = 'up'; [status, text] = [500, 'too late']; }
+    if (mode === 'late2' && load) { mode = 'load500'; [status, text] = [500, 'too late']; }
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(text);
   });
@@ -120,7 +121,7 @@ describe('the web server refuses, or is not there', () => {
       await setMode(m);
       const r = await send('put', `/routes/${id}`, { external_enabled: false });
       assert.ok(r.status >= 400 && r.body.ok === false, JSON.stringify(r.body));
-      assert.equal(r.body.web_server, undefined, 'nothing was stored');
+      assert.equal(r.body.web_server, 'putting_back', 'the web server goes on refusing: nobody knows what it runs');
       assert.equal(row(id).external_enabled, 1);
       // a list of devices goes back as a whole, also the one that is switched off
       const l = await send('put', `/routes/${id}`, { acl_enabled: true, acl_peers: [peer] });
@@ -152,8 +153,14 @@ describe('a refused change is taken back as a whole', () => {
     await setMode('up');
     await later(async () => !sync.isPending(), 'settled');
     mode = 'late';
-    assert.ok((await send('put', `/routes/${id}`, { external_enabled: true })).status >= 400);
-    assert.equal(row(id).external_enabled, 0);
+    const r = await send('put', `/routes/${id}`, { external_enabled: true });
+    assert.ok(r.status >= 400);
+    // put back at once: with the answer it is as before
+    assert.deepEqual([row(id).external_enabled, await openFor(id), r.body.web_server], [0, false, undefined]);
+    mode = 'late2';
+    const s = await send('put', `/routes/${id}`, { external_enabled: true });
+    assert.deepEqual([s.status >= 400, row(id).external_enabled, await openFor(id), s.body.web_server], [true, 0, true, 'putting_back']);
+    await setMode('up');
     await later(async () => await openFor(id) === false, 'what is stored');
   });
 
@@ -232,7 +239,7 @@ describe('the web server of another instance', () => {
 
 it('the words for it are there, on the page and for Claude', () => {
   const layout = require('node:fs').readFileSync(require.resolve('../templates/aurora/layout.njk'), 'utf8');
-  for (const l of ['de', 'en']) for (const k of ['web_server.pending', 'web_server.other_instance', 'mcp.ui.reason.not_served', 'mcp.ui.reason.other_web_server']) assert.ok(require(`../src/i18n/${l}.json`)[k], `${l} ${k}`);
-  for (const k of ['web_server.pending', 'web_server.other_instance']) assert.ok(layout.includes(`'${k}'`));
+  for (const l of ['de', 'en']) for (const k of ['web_server.pending', 'web_server.putting_back', 'web_server.other_instance', 'mcp.ui.reason.putting_back', 'mcp.ui.reason.not_served', 'mcp.ui.reason.other_web_server']) assert.ok(require(`../src/i18n/${l}.json`)[k], `${l} ${k}`);
+  for (const k of ['web_server.pending', 'web_server.putting_back', 'web_server.other_instance']) assert.ok(layout.includes(`'${k}'`));
   for (const l of ['de', 'en']) assert.ok(!/versucht|trying/.test(require(`../src/i18n/${l}.json`)['web_server.other_instance'] + require(`../src/i18n/${l}.json`)['mcp.ui.reason.other_web_server']));
 });
