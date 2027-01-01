@@ -15,6 +15,9 @@ let _timer = null;
 
 function _key(type, id) { return `${type}:${id}`; }
 
+/** A restore gave new numbers: the next pass begins as after a start, and says nobody was let in who was not. */
+function renumbered() { lastDenied = new Set(); }
+
 /**
  * One reconciliation pass.
  *  1. Orphan sweep — drop rules whose target row no longer exists.
@@ -135,4 +138,4 @@ function stop() {
   }
 }
 
-module.exports = { reconcile, reconcileNow, start, stop };
+module.exports = { reconcile, reconcileNow, renumbered, start, stop };

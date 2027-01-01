@@ -3080,6 +3080,7 @@
     if (r && (r.code === 'PASSPHRASE_REQUIRED' || r.code === 'DECRYPT_FAILED')) { $('st-rs-passrow').hidden = false; $('st-rs-pass').focus(); }
     return r && r.code ? O.errorText(r, ['offsite.err.generic', r.error || '']) : (r && r.error) || t('st.err.generic');
   }
+  let rsWarn = [];
   async function previewRestore() {
     if (!rsFile) return;
     $('st-rs-box').hidden = false;
@@ -3100,6 +3101,11 @@
       prev.appendChild(el('div', { class: 'st-warn-text st-incomplete-line', text: t('st.bk.restore_incomplete') + ' ' + O.incompleteItems(inc).join('; ') }));
       prev.dataset.state = 'warn';
     }
+    // what gets lost by it: also in the question before (services/backupRules.js)
+    rsWarn = s.rules_lost && s.rules_lost.length ? [t('st.bk.rules_lost', { names: s.rules_lost.join(', ') })] : [];
+    if (s.rules_without) rsWarn.push(t('st.bk.rules_without'));
+    rsWarn.forEach((text) => prev.appendChild(el('div', { class: 'st-warn-text st-rules-line', text })));
+    if (rsWarn.length) prev.dataset.state = 'warn';
     rsPluginAware = !!s.plugin_aware;
     rsReady = true;
     $('st-rs-go').hidden = false;
@@ -3107,7 +3113,7 @@
   $('st-rs-go').addEventListener('click', async (e) => {
     if (!rsReady) return;
     const detail = t('settings.restore_warning_detail') + ' ' + t('settings.restore_warning_devices') + (rsPluginAware ? ' ' + t('settings.restore_warning_plugins') : '');
-    if (!(await D.confirm({ danger: true, title: t('settings.restore_confirm'), message: t('settings.restore_warning'), detail, okLabel: t('settings.restore_confirm_ok') }))) return;
+    if (!(await D.confirm({ danger: true, title: t('settings.restore_confirm'), message: rsWarn.length ? [t('settings.restore_warning'), ...rsWarn] : t('settings.restore_warning'), detail, okLabel: t('settings.restore_confirm_ok') }))) return;
     // „Bist du es?“ before the file goes out (it can be large)
     const btn = $('st-rs-go');
     const token = await window.GCConfirm.ask({ method: 'POST', path: '/api/v1/settings/restore', level: 'admin' });
@@ -3117,7 +3123,7 @@
     busy(btn, false);
     if (r.ok) {
       const x = r.restored;
-      await D.alert({ title: t('settings.restore_done_title'), message: t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }) });
+      await D.alert({ title: t('settings.restore_done_title'), message: [t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }), ...(x.rules_lost && x.rules_lost.length ? [t('st.bk.rules_done', { names: x.rules_lost.join(', ') })] : [])] });
       window.location.reload();
     } else { $('st-rs-preview').textContent = restoreError(r); $('st-rs-preview').dataset.state = 'crit'; }
   });
