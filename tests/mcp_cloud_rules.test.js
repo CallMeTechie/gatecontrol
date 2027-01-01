@@ -9,9 +9,10 @@ const { world } = require('./helpers/mcp');
 
 let w, kim, lisa, accesses, stage, store, grants, pk;
 const B = '/api/v1/mcp';
-const ALL = { outward: 'ask', devices: 'ask', home: 'ask' };
+const ALL = { web: 'ask', outward: 'ask', devices: 'ask', home: 'ask' };
+const SEES = ['state', 'addresses', 'devices', 'home', 'plugins'];
 const row = (id) => w.db.prepare('SELECT * FROM mcp_accesses WHERE id = ?').get(id);
-const connect = (areas = ALL) => store.access(accesses.addCloud(kim.id, { passkeyId: pk, areas }));
+const connect = (areas = ALL, sees = SEES) => store.access(accesses.addCloud(kim.id, { passkeyId: pk, areas, sees }));
 const code = (fn) => Promise.resolve().then(fn).then(() => null, (e) => e.code);
 
 before(async () => {
@@ -22,14 +23,15 @@ before(async () => {
   pk = w.db.prepare('SELECT id FROM admin_passkeys WHERE user_id = ?').get(kim.id).id;
 });
 after(() => w.teardown());
+before(() => require('../src/services/mcp/cloud')._changesForTest(['set', 'vpn', 'open', 'people', 'mail', 'own_limits', 'fixed']));
 beforeEach(() => { w.reset(); w.db.prepare('DELETE FROM mcp_grants').run(); w.db.prepare("DELETE FROM mcp_accesses WHERE kind = 'cloud'").run(); if (accesses.stopped()) accesses.setStopped(null); require('../src/services/reauth')._resetForTest(); });
 
 describe('what it may be set to', () => {
   it('asks or is off; everything else does not exist for it', () => {
     const areas = accesses.areasOf(connect());
-    assert.deepEqual(Object.entries(areas).filter(([, m]) => m !== 'off'), [['outward', 'ask'], ['devices', 'ask'], ['home', 'ask']]);
+    assert.deepEqual(Object.entries(areas).filter(([, m]) => m !== 'off'), [['outward', 'ask'], ['devices', 'ask'], ['home', 'ask'], ['web', 'ask']]);
     for (const a of Object.keys(stage.AREAS)) for (const m of stage.AREAS[a][0]) {
-      const fine = m === 'off' || (m === 'ask' && Object.hasOwn(stage.CLOUD, a));
+      const fine = m === 'off' || (m === 'ask' && ['devices', 'home'].includes(a)); // `outward` needs `web`, see mcp_cloud_changes
       if (fine) connect({ [a]: m }); else assert.throws(() => connect({ [a]: m }), (e) => e.code === 'invalid' && e.extra.field === 'areas', `${a} ${m}`);
     }
   });
@@ -161,12 +163,12 @@ describe('its end', () => {
 
   it('loosening it does not bring it back when what it stands on is gone', async () => {
     for (const broken of ["UPDATE users SET email = 'neu2@example.com' WHERE username = 'kim'", 'UPDATE mcp_accesses SET expires_at = 1', 'UPDATE mcp_accesses SET expires_at = 9e15', "UPDATE mcp_accesses SET expires_at = 'x'"]) {
-      const a = connect({ devices: 'ask' });
+      const a = connect({ devices: 'ask' }, ['devices']);
       w.db.prepare(broken).run();
       assert.ok(['identity', 'over'].includes(accesses.problemOf(row(a.id))), broken);
       await kim.get(B).expect(200);
       w.db.prepare('UPDATE mcp_accesses SET enabled = 1 WHERE id = ?').run(a.id);
-      for (const body of [{ areas: { home: 'ask' } }, { sees: ['state'] }]) for (const [method, path] of [['post', `${B}/accesses/${a.id}/confirm`], ['put', `${B}/accesses/${a.id}`]]) assert.ok(['no_access', 'invalid'].includes((await kim[method](path, body)).body.code), broken);
+      for (const body of [{ areas: { home: 'ask' } }, { sees: SEES }]) for (const [method, path] of [['post', `${B}/accesses/${a.id}/confirm`], ['put', `${B}/accesses/${a.id}`]]) assert.ok(['no_access', 'invalid'].includes((await kim[method](path, body)).body.code), broken);
       assert.ok(accesses.problemOf(row(a.id)), broken);
     }
   });

@@ -163,6 +163,11 @@ async function control(b) {
     require('../../src/services/mcp/store').used(a.id);
     ids = { works: !!signIn.accessOf(r.body.access_token, a.cloud_path) };
   }
+  if (b.claude && b.claude.cloudAsk) {
+    const a = db().prepare("SELECT id FROM mcp_accesses WHERE kind = 'cloud' AND enabled = 1").get();
+    const id = db().prepare("SELECT id FROM routes WHERE domain = 'intern.example.com'").get().id;
+    ids = { request: (await require('../../src/services/mcp').propose(a.id, { steps: [{ function: 'routes.note', params: { id, note: 'Nur für die Werkstatt' } }], reason: 'Du wolltest wissen, wofür die Adresse da ist.', request_key: 'cloud-e2e-0001' })).id };
+  }
   if (b.claude && b.claude.mail) {
     for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, v);
   }

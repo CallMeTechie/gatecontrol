@@ -317,12 +317,30 @@ nicht. Hast du noch keinen, führt dich die Seite hin.
 ### Was Claude sieht
 
 Du erlaubst jeden Abschnitt einzeln: Zustand und Störungen, Webadressen, Geräte und Gateways,
-Heimnetz, Plugins. Abschalten wirkt sofort, Einschalten bestätigst du mit dem Passkey. Ändern
-kann Claude auf diesem Weg noch nichts.
+Heimnetz, Plugins. Abschalten wirkt sofort, Einschalten bestätigst du mit dem Passkey.
 
 - Ob das Gerät einer Person gerade online ist, sieht Claude hier nie.
 - Störungen nennen die betroffene Webadresse nur, wenn du auch „Webadressen“ erlaubst.
 - Was Claude nachsieht, geht an Anthropic und steht danach in deinen Unterhaltungen.
+
+### Was Claude ändern darf
+
+Am Anfang nichts. Auf der Seite stellst du jeden Bereich auf **„Fragen“** oder **„Aus“**:
+
+| Bereich | Was dazugehört |
+|---|---|
+| Webadressen ändern | im VPN anlegen, umbenennen, woanders hinführen, ausschalten, löschen |
+| Ins Internet öffnen | alles, was danach jeder erreichen kann |
+| Geräte und Gateways | Namen, Tags, Updates von Gateways, Verbünde |
+| Heimnetz | Werbefilter, Adressvergabe, Notleitung, WLAN-Wächter |
+
+- Claude fragt **jedes Mal**. „Allein“ und „Zugriff auf Zeit“ gibt es hier nicht.
+- Es gilt nur der Passkey, den du beim Einrichten gewählt hast. Ein Code aus der 2FA-App genügt nicht.
+- Ändern kann Claude nur, was es auch sehen darf.
+- Wer hineinkommt, Personen, Server, Sicherungen und dein Smart Home bleiben außen vor.
+
+Auf der Seite der Anfrage steht oben, dass sie über das Internet kam. Bestätige sie nur, wenn du
+gerade selbst mit Claude daran arbeitest.
 
 ### Verlängern und beenden
 

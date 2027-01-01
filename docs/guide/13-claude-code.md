@@ -310,11 +310,29 @@ have none yet, the page leads you there.
 
 You allow each section on its own: state and problems, web addresses, devices and gateways, home
 network, plugins. Switching one off works at once, switching one on you confirm with the passkey.
-Claude cannot change anything this way yet.
 
 - Claude never sees here whether the device of a person is online right now.
 - Problems name the web address concerned only if you allow “Web addresses” as well.
 - What Claude looks up goes to Anthropic and stands in your conversations afterwards.
+
+### What Claude may change
+
+Nothing at first. On the page you set each area to **“Ask”** or **“Off”**:
+
+| Area | What belongs to it |
+|---|---|
+| Change web addresses | make them in the VPN, rename, lead elsewhere, switch off, delete |
+| Open to the internet | everything that anybody can reach afterwards |
+| Devices and gateways | names, tags, updates of gateways, pools |
+| Home network | DNS filter, address assignment, backup line, Wi-Fi guard |
+
+- Claude asks **every time**. “Alone” and “access for a while” do not exist here.
+- Only the passkey you chose when you set it up counts. A code from the 2FA app is not enough.
+- Claude can only change what it may see as well.
+- Who gets in, people, the server, backups and your smart home stay out of it.
+
+The page of the request says at the top that it came over the internet. Confirm it only if you are
+working on that with Claude yourself right now.
 
 ### Extending and ending
 

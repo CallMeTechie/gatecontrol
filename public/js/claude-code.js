@@ -35,7 +35,7 @@
     paths.forEach((d) => { const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); s.append(p); });
     return s;
   }
-  const IC = { save: ['M5 4h11l3 3v13H5z', 'M8 4v5h7V4', 'M8 20v-6h8v6'], log: ['M4 6h16M4 12h16M4 18h10'], back: ['M19 12H5M11 6l-6 6 6 6'], info: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 11v5M12 8h.01'], stop: ['M7 7h10v10H7z'], copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'], wait: ['M20 11a8 8 0 1 0-2 6', 'M20 5v6h-6'], ok: ['m5 12 5 5 9-10'], warn: ['M12 4 2.5 20h19L12 4z', 'M12 10v4M12 17h.01'], lock: ['M6 11h12v9H6z', 'M9 11V8a3 3 0 0 1 6 0v3'], web: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'], device: ['M4 5h16v11H4z', 'M9 20h6M12 16v4'], clock: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 7v5l3 2'],
+  const IC = { cloud: ['M7 18a4.500 4.500 0 0 1-.5-9 6 6 0 0 1 11.500 1.500A3.800 3.800 0 0 1 17.500 18z'], save: ['M5 4h11l3 3v13H5z', 'M8 4v5h7V4', 'M8 20v-6h8v6'], log: ['M4 6h16M4 12h16M4 18h10'], back: ['M19 12H5M11 6l-6 6 6 6'], info: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 11v5M12 8h.01'], stop: ['M7 7h10v10H7z'], copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'], wait: ['M20 11a8 8 0 1 0-2 6', 'M20 5v6h-6'], ok: ['m5 12 5 5 9-10'], warn: ['M12 4 2.5 20h19L12 4z', 'M12 10v4M12 17h.01'], lock: ['M6 11h12v9H6z', 'M9 11V8a3 3 0 0 1 6 0v3'], web: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'], device: ['M4 5h16v11H4z', 'M9 20h6M12 16v4'], clock: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 7v5l3 2'],
     activity: ['M2 12s3.600-7 10-7 10 7 10 7-3.600 7-10 7S2 12 2 12z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'], home: ['m4 11 8-7 8 7', 'M6 10v10h12V10'], traffic: ['M7 20V10M12 20V4M17 20v-7'], notices: ['M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7', 'M10 20h4'], plugins: ['M6 3h9l4 4v14H6z', 'M9 12h7M9 16h7'], ai: ['M12 3v4M12 17v4M3 12h4M17 12h4', 'M12 9l3 3-3 3-3-3z'] };
   const button = (label, ic, fn, cls = '') => el('button', { type: 'button', class: `btn ${cls}`.trim(), on: { click: fn } }, [ic ? icon(...IC[ic]) : null, label]);
   const link = (label, href, cls = 'btn btn-primary') => el('a', { class: cls, href, text: label });
@@ -177,8 +177,8 @@
       all.forEach((b) => { b.disabled = false; });
       await show();
     }
-    const home = () => (r.access && r.access.peerId ? `/settings/mcp/computers/${r.access.peerId}` : '/settings/mcp');
-    const logOf = () => (r.access && r.access.peerId ? `${home()}#log-${r.access.id}` : home());
+    const home = () => (r.access && r.access.cloud ? '/settings/mcp/cloud' : r.access && r.access.peerId ? `/settings/mcp/computers/${r.access.peerId}` : '/settings/mcp');
+    const logOf = () => (r.access && (r.access.peerId || r.access.cloud) ? `${home()}#log-${r.access.id}` : home());
 
     /** What became of it, and what can still be done. */
     function ended() {
@@ -201,7 +201,7 @@
       if (!r.can.approve) return [...now, note(T(`mcp.ui.why.${r.whyNot}`, { computer: (r.access && r.access.computer) || '' })), el('div', { class: 'clc-askbuttons' }, [no]), el('p', { class: 'clc-muted center', text: left })];
       const yes = factor && factor.ready ? button(T(factor.method === 'passkey' ? 'mcp.ui.with_passkey' : 'mcp.ui.with_code'), 'lock', (e) => press(e, approve), 'btn-primary') : null;
       const login = yes && r.behindSignIn ? button(T('mcp.ui.behind_sign_in'), null, (e) => press(e, async () => { const x = await call('POST', `/requests/${id}/behind-sign-in`, {}); window.location.replace(`/settings/mcp/requests/${x.request.id}`); })) : null;
-      return [...now, r.braked ? note(T('mcp.ui.braked')) : null, yes ? null : factorNote(factor), el('div', { class: 'clc-askbuttons' }, [yes, login, no]), el('p', { class: 'clc-muted center', text: left })];
+      return [...now, r.braked ? note(T('mcp.ui.braked')) : null, yes ? null : factorNote(factor), yes && r.access && r.access.cloud && !r.byPerson ? el('p', { class: 'clc-muted center', text: T('mcp.cloud.ask.key', { passkey: r.access.passkey || '–' }) }) : null, el('div', { class: 'clc-askbuttons' }, [yes, login, no]), el('p', { class: 'clc-muted center', text: left })];
     }
 
     // ─── On trial ───
@@ -324,13 +324,15 @@
       const many = r.steps.length > 1;
       const isOpen = r.state === 'open';
       const end = isOpen ? open() : ended();
+      const cloud = r.access && r.access.cloud && !r.byPerson;
       body.replaceChildren(...[
+        cloud && isOpen ? el('div', { class: 'clc-note warn' }, [icon(...IC.cloud), el('span', {}, bold(T('mcp.cloud.ask.from')))]) : null,
         ...(isOpen ? [] : [end[0]]),
         many ? el('p', { class: 'clc-muted', text: T('mcp.ui.steps', { n: r.steps.length }) }) : null,
         ...r.first.flatMap((n) => stepCard(r.steps.find((s) => s.n === n), many)),
         r.reason ? reasonCard() : null,
         ...(isOpen ? end : end.slice(1)),
-        r.access && !r.byPerson ? el('p', { class: 'clc-muted center', text: T('mcp.ui.asked_from', { account: r.access.account, computer: r.access.computer || '–' }) }) : null,
+        r.access && !r.byPerson ? el('p', { class: 'clc-muted center', text: cloud ? T('mcp.cloud.ask.by', { name: r.access.person || '–' }) : T('mcp.ui.asked_from', { account: r.access.account, computer: r.access.computer || '–' }) }) : null,
       ].filter(Boolean));
       if (!isOpen) say(body.querySelector('.clc-title').textContent);
       if (focused) (body.querySelector('button') || document.getElementById('clc-x')).focus();
@@ -900,6 +902,16 @@
         el('div', { class: 'clc-seg', role: 'group', 'aria-label': T(`mcp.cloud.sees.${s}`) }, [true, false].map((v) => el('button', { type: 'button', 'aria-pressed': String(a.sees.includes(s) === v), text: v ? P('allowed') : T('mcp.ui.mode.off'), on: { click: () => { if (a.sees.includes(s) !== v) set(s, v); } } }))))));
     }
 
+    /** What it may propose, only where it may look as well. Each change is asked, whatever stands here. */
+    function changes(a) {
+      const set = async (x, m) => { try { if (await confirmed('PUT', `/accesses/${a.id}`, `/accesses/${a.id}/confirm`, { areas: { [x]: m } }, P('confirm_changes'))) say(T('mcp.ui.saved')); } catch (e) { await failed(e); } look(); };
+      return card(h(P('may_change')), ...['web', 'outward', 'devices', 'home'].map((x) => {
+        const shut = !a.sees.includes(c.needs[x]) ? P('needs', { section: T(`mcp.cloud.sees.${c.needs[x]}`) }) : x === 'outward' && a.areas.web === 'off' ? P('needs_web', { area: T('mcp.cloud.area.web') }) : null;
+        return two(el('b', { text: T(`mcp.cloud.area.${x}`) }), shut || T(`mcp.cloud.area.${x}.sub`),
+          el('div', { class: 'clc-seg', role: 'group', 'aria-label': T(`mcp.cloud.area.${x}`) }, ['ask', 'off'].map((m) => { const b = el('button', { type: 'button', 'aria-pressed': String(a.areas[x] === m), text: T(`mcp.ui.mode.${m}`), on: { click: () => { if (a.areas[x] !== m) set(x, m); } } }); b.disabled = !!shut && m === 'ask'; return b; })));
+      }));
+    }
+
     function show() {
       clearTimeout(next);
       if (window.location.hash.startsWith('#log-')) {
@@ -914,11 +926,11 @@
       const can = c.licensed && !c.stopped;
       const go = can && ready().length && !c.waiting && !a ? button(P(c.on ? 'connect' : 'turn_on'), null, openDialog, 'btn-primary') : null;
       out.push(card(two(h(P(c.on ? 'on' : 'off'), c.on ? 'green' : 'grey'), c.on ? P(!n ? 'on_none' : n === 1 ? 'on_one' : 'on_many', { n }) : P('off_sub'), go, c.on ? button(P('off_do'), null, turnOff, 'clc-red') : null),
-        a || c.waiting ? null : el('dl', { class: 'clc-facts' }, ['look', 'never', 'to'].map((k) => el('div', {}, [el('dt', { text: P(`about.${k}`) }), el('dd', { text: P(`about.${k}_what`) })])))));
+        a || c.waiting ? null : el('dl', { class: 'clc-facts' }, ['look', 'change', 'never', 'to'].map((k) => el('div', {}, [el('dt', { text: P(`about.${k}`) }), el('dd', { text: P(`about.${k}_what`) })])))));
       if (can && !c.waiting && !ready().length) out.push(keyless());
       if (c.waiting) out.push(waiting());
       if (c.accesses.length) out.push(card(h(P('people')), ...c.accesses.map(person)));
-      if (a && works(a)) out.push(sections(a), note(T('mcp.cloud.never')));
+      if (a && works(a)) out.push(sections(a), changes(a), note(P('each', { passkey: a.passkey || '–' })), note(T('mcp.cloud.never')));
       if (c.accesses.length && !state.stopped) out.push(card(two(h(T('mcp.ui.stop')), T('mcp.ui.stop_sub'), button(T('mcp.ui.stop_do'), 'stop', async () => { await once(() => call('POST', '/stop', {})); look(); }, 'clc-red'))));
       body.replaceChildren(...out);
       if (c.waiting) next = setTimeout(watch, 5000);

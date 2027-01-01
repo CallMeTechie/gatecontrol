@@ -15,6 +15,23 @@ const SECTIONS = Object.freeze({
   home: ['home.cache', 'home.dhcp', 'home.house', 'home.internet', 'home.radio', 'home.uplink'],
   plugins: ['plugins.list', 'plugins.get', 'plugins.updates', 'plugins.catalog', 'plugins.catalog_entry'],
 });
+/**
+ * What it may propose to change, by area (stage.js CLOUD), in the same way: not here, not for it. Left out on purpose: who gets in
+ * and the sign-in in front (routes/entrance), protection, people and their devices at home, places, sensors, lamps, televisions,
+ * joining or removing things of the smart home, and everything for the own computer. A function that leads back is here as well.
+ */
+const CHANGES = Object.freeze({
+  web: ['routes.add', 'routes.add_port', 'routes.switch', 'routes.visible', 'routes.point', 'routes.rename', 'routes.note', 'routes.delete', 'routes.watch', 'routes.check', 'routes.certificate_retry', 'routes.reset_breaker',
+    'hosts.create', 'hosts.add_entry', 'hosts.change', 'hosts.switch', 'hosts.follow_domain', 'hosts.delete'],
+  devices: ['peers.rename', 'peers.tag', 'peers.hostname', 'peers.switch', 'gateways.check', 'gateways.self_test', 'gateways.down_after', 'gateways.port', 'gateways.update', 'gateways.update_seen',
+    'pools.create', 'pools.gateways', 'pools.settings', 'pools.dissolve'],
+  home: ['home.switch', 'home.dns_switch', 'home.dns_settings', 'home.dns_standard', 'home.dns_exceptions', 'home.check_domain', 'home.set_cache', 'home.clear_cache', 'home.speedtest', 'home.test_uplink', 'home.backup_line', 'home.backup_line_limits',
+    'home.dhcp_prepare', 'home.dhcp_settings', 'home.dhcp_partners', 'home.dhcp_start', 'home.dhcp_stop', 'home.dhcp_take_over', 'home.house_settings', 'home.house_on', 'home.house_off', 'home.house_share_on', 'home.house_share_off',
+    'home.wlan_guard_switch', 'home.radio_check', 'home.radio_firmware', 'home.channel_advice', 'home.channel_job', 'home.measure_wifi', 'home.reconnect_zigbee'],
+});
+let changeable = new Set(Object.values(CHANGES).flat());
+const mayChange = (id) => changeable.has(id);
+function _changesForTest(ids) { if (process.env.NODE_ENV === 'test') changeable = new Set(ids || Object.values(CHANGES).flat()); }
 const NAMES = Object.freeze(Object.keys(SECTIONS));
 const OF = new Map(NAMES.flatMap((s) => SECTIONS[s].map((id) => [id, s])));
 
@@ -61,4 +78,4 @@ function trim(id, value, sees) {
   return [...gone];
 }
 
-module.exports = { SECTIONS, NAMES, sectionOf, read, check, trim };
+module.exports = { CHANGES, mayChange, _changesForTest, SECTIONS, NAMES, sectionOf, read, check, trim };

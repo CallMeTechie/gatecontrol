@@ -12,6 +12,7 @@
 const store = require('./store');
 const accesses = require('./accesses');
 const functions = require('./functions');
+const cloud = require('./cloud');
 const stage = require('./stage');
 const notices = require('./notices');
 const brake = require('./brake');
@@ -66,7 +67,7 @@ async function prepared(access, step, requestId = null, undo = false, byPerson =
   if (!fn) throw new McpError('unknown_function', { function: String(step.function).slice(0, 100) });
   if (fn.locked) throw new McpError('refused', { function: fn.id });
   // without a computer much does not exist at all: said before anything is looked at for it
-  if (!byPerson && accesses.isCloud(access) && stage.stageOf(fn, accesses.areasOf(access)) === 'refuse') throw new McpError('refused', { function: fn.id });
+  if (!byPerson && accesses.isCloud(access) && (!cloud.mayChange(fn.id) || stage.stageOf(fn, accesses.areasOf(access)) === 'refuse')) throw new McpError('refused', { function: fn.id });
   const r = await fn.prepare(step.params, { access, userId: access.owner_user_id, requestId, undo });
   if (typeof r.target !== 'string' || !r.target) throw new Error(`function ${fn.id} names no target`);
   // said now, not after somebody confirmed it for nothing: what cannot be compared would never run
@@ -90,7 +91,7 @@ function problemOf(r, access) {
   return access && access.owner_user_id === r.owner_user_id && accesses.admin(r.owner_user_id) ? null : 'owner';
 }
 /** The stage of a function for a request. The person confirms each of her own, whatever an area says; locked stays locked. */
-const stageFor = (r, fn, access) => (r.by_person ? (fn.locked ? 'refuse' : 'ask') : stage.stageOf(fn, accesses.areasOf(access), grants.full(access.id)));
+const stageFor = (r, fn, access) => (r.by_person ? (fn.locked ? 'refuse' : 'ask') : accesses.isCloud(access) && !cloud.mayChange(fn.id) ? 'refuse' : stage.stageOf(fn, accesses.areasOf(access), grants.full(access.id)));
 
 /**
  * Claude proposes. body: { steps: [{ function, params }], reason?, request_key } → the request's row: already approved
