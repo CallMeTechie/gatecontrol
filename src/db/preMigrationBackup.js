@@ -84,18 +84,12 @@ function listSnapshots(dbPath) {
 }
 
 /**
- * Absolute path of a snapshot for download, or null (strict name check, no
- * path separators, must be a regular file in the snapshot directory).
+ * Absolute path of a snapshot for download or removal, or null. The name asked for is only compared: the path is made of the name
+ * read from the directory itself (listSnapshots: strict names, regular files only).
  */
 function snapshotPath(dbPath, name) {
-  if (!isFileDb(dbPath) || !parseName(name)) return null;
-  const dir = preMigrationDir(dbPath);
-  const p = path.join(dir, name);
-  if (path.dirname(p) !== dir) return null;
-  try {
-    const st = fs.lstatSync(p);
-    return st.isFile() ? p : null;
-  } catch { return null; }
+  const found = listSnapshots(dbPath).find((f) => f.name === name);
+  return found ? path.join(preMigrationDir(dbPath), found.name) : null;
 }
 
 function prune(dir, keep, logger, kind = 'update') {
