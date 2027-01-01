@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.408.2] — 2027-01-01
+
+### Fixes
+- Nummern von Konten und Gruppen werden nach dem Einspielen von einem anderen Server nicht wiederverwendet (#804)
+
+---
+
 ## [1.408.1] — 2027-01-01
 
 ### Fixes
