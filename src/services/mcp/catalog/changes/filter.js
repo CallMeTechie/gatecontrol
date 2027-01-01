@@ -229,7 +229,7 @@ module.exports = {
     call: (p, now) => ({ params: { id: p.gateway, pid: dns().DEFAULT_ID }, body: body(now.is, rules(p, now.is).after) }), out: () => ({ changed: true }),
   }),
   'home.profile_add': later({
-    route: 'POST /gateways/:id/dns/profiles', partial: true, area: 'home', effect: 'change', right: 'personal',
+    route: 'POST /gateways/:id/dns/profiles', partial: true, area: 'home', effect: 'change', right: 'home',
     de: 'Werbefilter: Profil anlegen', en: 'DNS filter: make a profile', params: { gateway: GW, profile: { type: 'text', max: 40, say: 'Name, for example "Kinder"' }, block: RULES.block, safe_search: RULES.safe_search, times: RULES.times },
     clean: mayKnow, state: ({ gateway: g, profile: n }) => profile(g, n),
     plan(p, now, ctx) {
@@ -247,7 +247,7 @@ module.exports = {
     call: (p) => { const { after } = rules(p, EMPTY(p.profile)); return { params: { id: p.gateway }, body: { name: p.profile, lists: after.lists, safeSearch: after.safeSearch, schedules: after.schedules } }; }, out: () => ({ made: true }),
   }),
   'home.profile_change': later({
-    route: 'PUT /gateways/:id/dns/profiles/:pid', partial: true, area: 'home', effect: 'change', right: 'personal',
+    route: 'PUT /gateways/:id/dns/profiles/:pid', partial: true, area: 'home', effect: 'change', right: 'home',
     de: 'Werbefilter: Profil ändern', en: 'DNS filter: change a profile',
     params: { gateway: GW, profile: PROFILE, name: { type: 'text', max: 40, optional: true, say: 'New name' }, ...RULES,
       add_person: { type: 'id', optional: true, say: 'Number of a person from people.list: all their devices at home follow this profile' }, remove_person: { type: 'id', optional: true, say: 'Number of a person: their devices follow the standard profile again' },
@@ -276,7 +276,7 @@ module.exports = {
     call: (p, now) => ({ params: { id: p.gateway, pid: now.id }, body: body(now.is, moved(p, now, rules(p, now.is).after).after) }), out: () => ({ changed: true }),
   }),
   'home.profile_delete': later({
-    route: 'DELETE /gateways/:id/dns/profiles/:pid', area: 'home', effect: 'hard', deletes: true, right: 'personal',
+    route: 'DELETE /gateways/:id/dns/profiles/:pid', area: 'home', effect: 'hard', deletes: true, right: 'home',
     de: 'Werbefilter: Profil löschen', en: 'DNS filter: delete a profile', params: { gateway: GW, profile: PROFILE }, clean: mayKnow, state: (p) => profile(p.gateway, p.profile),
     plan(p, now) {
       is({ on: now.on });

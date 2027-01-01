@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.404.0] — 2027-01-01
+
+### Features
+- Kommen zwei Gateways zusammen, wählt eine Person, welcher Werbefilter gilt (#777)
+
+---
+
 ## [1.403.0] — 2027-01-01
 
 ### Features

@@ -8,6 +8,7 @@ const activity = require('../activity');
 const logger = require('../../utils/logger');
 
 const REJECT = 'mcp_request_reject';
+const END = 'mcp_full_end';
 const keyOf = (id) => `mcp-request:${id}`;
 
 /** To the person, past every rule of the notification centre (hub.emitMcp). */
@@ -32,6 +33,21 @@ function factorOfNotice(notificationId) {
 /** An access was switched on or loosened, or went off by itself. Never waits behind a request. */
 function access(a, on) {
   try { return require('../notify/hub').emitMcp(on ? 'mcp_access_on' : 'mcp_access_off', { userId: a.owner_user_id, accessId: a.id }); } catch (e) { logger.warn({ err: e.message }, 'mcp: person not told'); return null; }
+}
+
+/** Access for a while: on, still on (n changes so far), ended. */
+function full(what, g, n = 0) {
+  try { return require('../notify/hub').emitMcp(`mcp_full_${what}`, { userId: g.user_id, grantId: g.id, n }); } catch (e) { logger.warn({ err: e.message }, 'mcp: person not told'); return null; }
+}
+/** It is over: no phone offers to end it any more. */
+function withdrawFull(id) {
+  try { for (const n of getDb().prepare("SELECT id FROM notifications WHERE collapse_key = ? AND event_type IN ('mcp_full_on', 'mcp_full_still') AND revoked_at IS NULL").all(`mcp-full:${id}`)) require('../notify/hub').revoke(n.id); } catch (e) { logger.warn({ err: e.message }, 'mcp: notice not withdrawn'); }
+}
+/** The access for a while a notice is about, null for anything else. */
+function grantOfNotice(notificationId) {
+  const n = getDb().prepare('SELECT source, event_type, collapse_key FROM notifications WHERE id = ?').get(notificationId);
+  const m = n && n.source === 'system' && /^mcp_full_(?:on|still)$/.test(n.event_type) ? /^mcp-full:(\d{1,12})$/.exec(n.collapse_key || '') : null;
+  return m ? Number(m[1]) : null;
 }
 
 /** Whatever goes wrong here never touches the request. */
@@ -93,4 +109,4 @@ function requestOfNotice(notificationId) {
   return require('./store').isRequestId(id) ? id : null;
 }
 
-module.exports = { REJECT, keyOf, log, access, factor, factorStays, factorOfNotice, waiting, ended, withdraw, isWaiting, requestOfNotice };
+module.exports = { REJECT, END, full, withdrawFull, grantOfNotice, keyOf, log, access, factor, factorStays, factorOfNotice, waiting, ended, withdraw, isWaiting, requestOfNotice };

@@ -596,9 +596,11 @@ function prune(now = Date.now()) {
   try { return db().prepare('DELETE FROM ai_requests WHERE at < ?').run(now - LIMITS.logDays * 86400000).changes; } catch { return 0; }
 }
 
-function requestsLog({ plugin, limit } = {}) {
+function requestsLog({ plugin, limit, userId = null, since = 0 } = {}) {
   const n = Math.max(1, Math.min(500, Number(limit) || 100));
-  const rows = plugin
+  const rows = userId !== null
+    ? db().prepare(`SELECT * FROM ai_requests WHERE ${PLUGINS_ONLY} AND user_id = ? AND at >= ? AND (? IS NULL OR plugin_id = ?) ORDER BY id DESC LIMIT ?`).all(userId, since, plugin || null, plugin || null, n)
+    : plugin
     ? db().prepare('SELECT * FROM ai_requests WHERE plugin_id = ? ORDER BY id DESC LIMIT ?').all(String(plugin), n)
     : db().prepare(`SELECT * FROM ai_requests WHERE ${PLUGINS_ONLY} ORDER BY id DESC LIMIT ?`).all(n);
   return rows.map((r) => ({
@@ -608,19 +610,20 @@ function requestsLog({ plugin, limit } = {}) {
   }));
 }
 
-/** Sums of a month ('YYYY-MM', default this one) by plugin, provider and day. */
-function usage(month) {
+/** Sums of a month ('YYYY-MM', default this one) by plugin, provider and day. userId: only what this person caused. */
+function usage(month, { userId = null, since = 0 } = {}) {
+  const whose = userId === null ? PLUGINS_ONLY : `${PLUGINS_ONLY} AND user_id = ${Number(userId)} AND at >= ${Number(since)}`;
   const m = typeof month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : monthKey();
   const [y, mo] = m.split('-').map(Number);
   const from = new Date(y, mo - 1, 1).getTime();
   const to = new Date(y, mo, 1).getTime();
   const q = (col) => db().prepare(`SELECT ${col} AS k, COUNT(*) AS n, COALESCE(SUM(cost_microcents), 0) AS micro,
     COALESCE(SUM(input_tokens), 0) AS tin, COALESCE(SUM(output_tokens), 0) AS tout
-    FROM ai_requests WHERE at >= ? AND at < ? AND ${PLUGINS_ONLY} GROUP BY k ORDER BY micro DESC`).all(from, to)
+    FROM ai_requests WHERE at >= ? AND at < ? AND ${whose} GROUP BY k ORDER BY micro DESC`).all(from, to)
     .map((r) => ({ key: r.k, requests: r.n, costCents: centsOf(r.micro), inputTokens: r.tin, outputTokens: r.tout }));
-  const total = db().prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(cost_microcents), 0) AS micro, COALESCE(SUM(estimated), 0) AS est FROM ai_requests WHERE at >= ? AND at < ? AND ${PLUGINS_ONLY}`).get(from, to);
+  const total = db().prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(cost_microcents), 0) AS micro, COALESCE(SUM(estimated), 0) AS est FROM ai_requests WHERE at >= ? AND at < ? AND ${whose}`).get(from, to);
   const cfg = config();
-  const byDay = db().prepare(`SELECT at, cost_microcents AS micro FROM ai_requests WHERE at >= ? AND at < ? AND ${PLUGINS_ONLY}`).all(from, to);
+  const byDay = db().prepare(`SELECT at, cost_microcents AS micro FROM ai_requests WHERE at >= ? AND at < ? AND ${whose}`).all(from, to);
   const days = new Map();
   for (const r of byDay) {
     const d = new Date(r.at);
@@ -635,7 +638,7 @@ function usage(month) {
     requests: total.n,
     costCents: centsOf(total.micro),
     estimated: total.est > 0,
-    budgetCents: cfg.budgetCents,
+    budgetCents: userId === null ? cfg.budgetCents : undefined,
     byPlugin: q('plugin_id').map((r) => ({ plugin: r.key, ...r, key: undefined })),
     byProvider: q('provider').map((r) => ({ provider: r.key, ...r, key: undefined })),
     byDay: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)).map((e) => ({ day: e.day, requests: e.requests, costCents: centsOf(e.micro) })),

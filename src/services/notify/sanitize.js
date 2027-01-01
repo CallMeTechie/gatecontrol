@@ -55,7 +55,7 @@ function quickAction(a, opts) {
 const CALLBACK_ID_RE = /^[a-z0-9_-]{1,32}$/;
 // the callbacks of the core itself: rejecting a plan of the assistant (assistant/plans onAck) or a request of Claude Code (mcp onAck). Never one that approves —
 // a locked Android phone runs such a button without asking who presses it
-const CORE_CALLBACKS = new Set(['assistant_plan_reject', 'mcp_request_reject', 'mcp_factor_not_me']);
+const CORE_CALLBACKS = new Set(['assistant_plan_reject', 'mcp_request_reject', 'mcp_factor_not_me', 'mcp_full_end']);
 
 /**
  * A callback button of a plugin push → { id, label, type: 'callback' } or

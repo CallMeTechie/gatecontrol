@@ -69,7 +69,7 @@ module.exports = {
     call: (p) => ({ params: { id: p.gateway }, body: patchOf(p) }), out: () => ({ changed: true }),
   }),
   'home.dhcp_fixed': later({
-    route: 'PUT /gateways/:id/dhcp', partial: true, area: 'home', effect: 'change', right: 'personal',
+    route: 'PUT /gateways/:id/dhcp', partial: true, area: 'home', effect: 'change', right: 'home',
     de: 'Feste Adresse für ein Gerät im Heimnetz', en: 'Fixed address for a device at home',
     params: { gateway: GW, device: { type: 'id', say: 'Number of the device from home.devices' }, address: IP('The address it always gets; left out: none any more') }, clean: mayKnow,
     state({ gateway: g, device }) {
