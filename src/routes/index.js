@@ -495,7 +495,7 @@ function portalLink() {
 }
 
 pages.forEach(({ path, template, nav, titleKey, member }) => {
-  router.get(path, requireAuth, (req, res) => {
+  router.get(path, apiLimiter, requireAuth, (req, res) => {
     const activeNav = nav || template;
     const extraLocals = {};
     const isAdmin = !!(res.locals.user && res.locals.user.role === 'admin');

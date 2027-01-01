@@ -5,7 +5,7 @@ const logger = require('../../../utils/logger');
 const clientUpdates = require('../../../services/clientUpdates');
 const delivery = require('../../../services/delivery');
 const warnOnce = require('../../../utils/warnOnce');
-const { extractToken } = require('../../../middleware/auth');
+const { accessOf } = require('../../../middleware/auth');
 const serviceKeys = require('../../../services/serviceKeys');
 
 // Updates come from ACTIV.8 only (services/delivery.js): latest.json of the
@@ -233,14 +233,6 @@ function pickInstallerAsset(clientType, release, signed) {
   return assets.find(a => a.name.endsWith('.exe') && a.name.includes('Setup'));
 }
 
-/** The VPN service of a PC asks with its own key (services/serviceKeys.js): the channel of the device, nothing recorded. */
-function serviceRequester(raw, req) {
-  const r = serviceKeys.check(raw, req.method, serviceKeys.UPDATE_CHECK, req.headers['x-machine-fingerprint']);
-  if (r.refused) return null;
-  serviceKeys.used(r.key, req.ip);
-  return { peer: require('../../../services/peers').getById(r.token.peer_id) || null, service: true };
-}
-
 /**
  * The peer behind an optional API token on the (public) update routes. The
  * Windows clients send X-API-Token with every check, Android its token too.
@@ -250,11 +242,11 @@ function serviceRequester(raw, req) {
  */
 function resolveRequester(req) {
   try {
-    const serviceKey = serviceKeys.of(req);
-    if (serviceKey) return serviceRequester(serviceKey, req);
-    const raw = extractToken(req);
-    if (!raw) return null;
-    return clientUpdates.resolveTokenPeer(raw, '/api/v1/client/update/check');
+    const access = accessOf(req);
+    const r = access && clientUpdates.peerOfToken(access.token, '/api/v1/client/update/check');
+    if (!r || serviceKeys.refusal(access, req)) return null;
+    serviceKeys.used(access.service, req.ip);
+    return { ...r, service: access.service !== null };
   } catch (err) {
     logger.debug({ err: err.message }, 'Update check: token lookup failed, treating as anonymous');
     return null;

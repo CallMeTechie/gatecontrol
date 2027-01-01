@@ -151,13 +151,30 @@ describe('it leaves the device as the app described it', () => {
     assert.equal(await left(d.raw), app1 - 1);
   });
 
-  it('update check: the channel of the device; any refusal is the general answer', () => {
-    const d = device();
-    const key = serviceKeys.issue(d.tokenId, null);
-    const ask = (fp) => serviceKeys.check(key, 'GET', serviceKeys.UPDATE_CHECK, fp);
-    assert.equal(ask().token.peer_id, d.peerId);
+  it('update check: the channel of the device; any refusal is the general answer, never 401', async () => {
+    const d = await withKey();
+    const update = require('../src/routes/api/client').updateRouter;
+    for (const channel of ['stable', 'beta']) update._setReleaseForTest('pro', channel, null);
+    require('../src/services/clientUpdates').setPeerChannel(d.peerId, 'beta');
+    const channel = async (key, path = 'update/check', more = {}) => (await get(`${P}/${path}?version=1.0.0&client=pro&platform=windows`, key, more).expect(200)).body.channel;
+    assert.equal(await channel(d.raw), 'beta');
+    const described = db.prepare('SELECT * FROM peers WHERE id = ?').get(d.peerId);
+    assert.equal(await channel(d.key), 'beta');
+    assert.equal(await channel(`gcs_${'0'.repeat(64)}`), 'stable');
+    bind('global');
+    assert.equal(await channel(d.key, 'update/check', { 'X-Machine-Fingerprint': FP }), 'stable');
+    bind('off');
     db.prepare(`UPDATE api_tokens SET scopes = '["client:dns"]' WHERE id = ?`).run(d.tokenId);
-    assert.equal(ask().refused, 'scope');
+    assert.equal(await channel(d.key), 'stable');
+    assert.deepEqual(db.prepare('SELECT * FROM peers WHERE id = ?').get(d.peerId), described);
+  });
+
+  it('two keys in one request: the one of the app decides, with its own rules', async () => {
+    const [a, b] = [await withKey(), await withKey()];
+    const both = (path) => supertest(app).get(`${P}/${path}`).set('Authorization', `Bearer ${a.raw}`).set('X-API-Token', b.key);
+    assert.equal((await both('peer-info').query({ peerId: a.peerId }).expect(200)).body.peer.id, a.peerId);
+    await both('peer-info').query({ peerId: b.peerId }).expect(403);
+    await supertest(app).get(`${P}/permissions`).set('Authorization', `Bearer gc_${'0'.repeat(96)}`).set('X-API-Token', b.key).expect(403);
   });
 });
 

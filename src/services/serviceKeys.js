@@ -6,10 +6,10 @@
 // holds for the key as well, because every request is checked against the access. Stored as a hash, in no backup.
 //
 //   issue(tokenId, ip)       → the key, once. The one in use goes on until the new one is used for the first time
-//   find(raw)                → { id, tokenId } | null
-//   used(key, ip)            it got in: the first time, it replaces the one before
-//   boundElsewhere(token, fingerprint)   machine binding, compared only — binding is for the app
-//   allowed(method, path)    only these, exactly as written
+//   authenticate(req)        → { token, service } | null   the access behind the key of a request
+//   refusal(access, req)     → the answer, or null   a few paths, exactly as written; machine binding, compared only — binding
+//                            is for the app
+//   used(service, ip)        it got in: the first time, it replaces the one before
 //   revoke(tokenId, ip)      both of a device (administrator) → how many
 //
 // No API token: extractToken and tokens.authenticate know only `gc_`, so nothing else of GateControl takes this key.
@@ -23,18 +23,11 @@ const FINGERPRINT_RE = /^[0-9a-f]{64}$/;
 const UNUSED_MS = 24 * 3600000; // a new one nobody used
 const USED_EVERY_MS = 60000; // last_used_at, as with the access itself
 const HEADER = 'x-api-token';
-const UPDATE_CHECK = '/api/v1/client/update/check';
-const PATHS = Object.freeze(['/api/v1/client/config', '/api/v1/client/config/check', '/api/v1/client/policy', '/api/v1/client/peer-info', UPDATE_CHECK]);
+const PATHS = Object.freeze(['/api/v1/client/config', '/api/v1/client/config/check', '/api/v1/client/policy', '/api/v1/client/peer-info', '/api/v1/client/update/check']);
 
 const sha = (raw) => crypto.createHash('sha256').update(raw).digest('hex');
 const log = (what, message, tokenId, ip) => activity.log(`token_service_key_${what}`, message, { source: 'api', ipAddress: ip, severity: 'info', details: { tokenId } });
 const nameOf = (tokenId) => (getDb().prepare('SELECT name FROM api_tokens WHERE id = ?').get(tokenId) || {}).name;
-
-/** The key of a request, or null: only from its own header. */
-function of(req) {
-  const raw = req.headers && req.headers[HEADER];
-  return typeof raw === 'string' && raw.startsWith('gcs_') ? raw : null;
-}
 
 const allowed = (method, path) => method === 'GET' && PATHS.includes(path);
 
@@ -56,6 +49,7 @@ function find(raw, now = Date.now()) {
 }
 
 function used(key, ip, now = Date.now()) {
+  if (key === null) return;
   if (key.firstUsedAt !== null) {
     if (now - key.lastUsedAt >= USED_EVERY_MS || now < key.lastUsedAt) getDb().prepare('UPDATE client_service_keys SET last_used_at = ? WHERE id = ?').run(now, key.id);
     return;
@@ -75,25 +69,19 @@ function boundElsewhere(token, fingerprint) {
   return !token.machine_fingerprint || typeof fingerprint !== 'string' || !FINGERPRINT_RE.test(fingerprint) || fingerprint !== token.machine_fingerprint;
 }
 
-/**
- * The access behind a key, for `path` → { key, token, scopes } | { refused }:
- * unauthorized (unknown, or the access ran out) · account_disabled · device_disabled · scope · binding
- */
-function check(raw, method, path, fingerprint) {
-  const key = find(raw);
-  const token = key && require('./tokens').getById(key.tokenId);
-  if (!token || (token.expires_at && !(new Date(token.expires_at) > new Date()))) return { refused: 'unauthorized' };
-  const users = require('./users');
-  if (token.user_id && !users.isEnabled(token.user_id)) return { refused: 'account_disabled' };
-  if (!allowed(method, path)) return { refused: 'scope' };
-  const device = require('./deviceAccess');
-  if (token.peer_id == null) return { refused: 'scope' };
-  if (device.resting(token) && !device.mayWhileResting(method, path)) return { refused: 'device_disabled' };
-  const user = token.user_id ? users.getById(token.user_id) : null;
-  const scopes = user ? users.filterScopesForRole(token.scopes, user.role) : token.scopes;
-  if (!require('./tokens').checkScope(scopes, path, method)) return { refused: 'scope' };
-  if (boundElsewhere(token, fingerprint)) return { refused: 'binding' };
-  return { key, token, scopes };
+/** The access behind the key of a request → { token, service } | null: no such key, or the access ran out. Only from its own header. */
+function authenticate(req) {
+  const service = find(req.headers && req.headers[HEADER]);
+  const token = service && require('./tokens').getById(service.tokenId);
+  return token && !(token.expires_at && !(new Date(token.expires_at) > new Date())) ? { token, service } : null;
+}
+
+/** What the narrow key may not → the answer (403), or null. Asked for every access; the app's own is not concerned. */
+function refusal({ token, service }, req) {
+  if (service === null) return null;
+  // as the caller wrote it: another spelling of an allowed path is none of them
+  if (token.peer_id == null || !allowed(req.method, String(req.originalUrl).split('?')[0])) return { ok: false, error: 'Token does not have permission for this resource' };
+  return boundElsewhere(token, req.headers['x-machine-fingerprint']) ? { ok: false, error: 'Token is bound to a different machine', code: 'binding' } : null;
 }
 
 function revoke(tokenId, ip) {
@@ -102,4 +90,4 @@ function revoke(tokenId, ip) {
   return n;
 }
 
-module.exports = { of, allowed, issue, find, used, check, revoke, boundElsewhere, PATHS, UPDATE_CHECK, UNUSED_MS };
+module.exports = { authenticate, refusal, issue, find, used, revoke };
