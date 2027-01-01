@@ -210,6 +210,28 @@ module.exports = (ctx) => {
             await m.getByText('Hier gibt es keinen Papierkorb, deshalb lässt sich die alte Datei nicht ersetzen.').waitFor();
             step(`files as administrator on a phone (${theme}): a group that could not stay, and an account without a bin, are said after an upload`, await wide(m) <= 0);
             await m.unroute('**/do', up);
+            // copied into the folder of an account: said before, and after
+            await m.getByRole('button', { name: 'Neu laden' }).click();
+            const copy = async (r) => {
+              const b = r.request().postDataJSON();
+              if (b.op === 'list') { const x = await r.fetch(); await r.fulfill({ json: { ...await x.json(), way: 'account', as: 'kim' } }); } else if (b.op === 'paste') await r.fulfill({ json: { ok: true, job: 'j1' } });
+              else if (b.op === 'paste_go') await r.fulfill({ json: { ok: true, state: 'done', now: null, at: 1, of: 1, files: 1, bytes: 1, all: 1, done: [Buffer.from('kontakt.html').toString('base64url')], failed: [], skipped: [], kept: [], given: 1 } });
+              else await r.fallback();
+            };
+            await m.route('**/do', copy);
+            await m.getByRole('button', { name: 'Neu laden' }).click();
+            await m.locator('.rf-foot').getByText('kim').waitFor();
+            await ctx.shot(m, '54-admin-phone-by-account-' + theme, false);
+            await row(m, 'kontakt.html').getByRole('button', { name: /Mehr/ }).click();
+            await m.getByRole('menuitem', { name: /Kopieren/ }).click();
+            await dlg(m).getByText('Was du hier einfügst, gehört danach in der Regel „kim“.').waitFor();
+            await ctx.shot(m, '54-admin-phone-copy-whose-' + theme, false);
+            await dlg(m).getByRole('button', { name: /kopieren/ }).last().click();
+            await dlg(m).getByText('Eine Kopie gehört jetzt dem Konto, dem auch der Ordner gehört.').waitFor();
+            await dlg(m).getByRole('button', { name: 'Schließen' }).click();
+            step(`files as administrator on a phone (${theme}): with whose rights, and whose a copy will be`, await wide(m) <= 0);
+            await m.unroute('**/do', copy);
+            await m.getByRole('button', { name: 'Neu laden' }).click();
           }
           // what the device would say to a system folder and without a bin: answered here
           const asked = [];

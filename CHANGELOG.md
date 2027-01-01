@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.398.0] — 2027-01-01
+
+### Features
+- „Als Administrator“ kopiert, verschiebt und lädt herunter mit den Rechten des Kontos, dem der Ordner gehört (#779)
+
+---
+
+## [1.397.0] — 2027-01-01
+
+### Features
+- Verbünde, Domains und Scan-Ziele stehen in der Sicherung (#787)
+
+---
+
 ## [1.396.0] — 2027-01-01
 
 ### Features

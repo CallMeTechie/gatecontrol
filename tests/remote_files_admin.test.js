@@ -539,6 +539,22 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     }
   });
 
+  it('broken off when the old file was in the bin, and another one lies there by then: that one is not replaced', { skip: !asRoot }, async () => {
+    await rise();
+    const f = p('z.conf');
+    for (const there of [true, false]) {
+      fs.rmSync(f, { force: true });
+      fs.writeFileSync(f, 'alt', { mode: 0o600 });
+      const { upload } = await act({ op: 'upload', as: 'root', dir: id(home), name: 'z.conf', size: 0, taken: 'replace', owner: 'root' });
+      const u = w.root.uploads.get(upload);
+      await w.root.trash.put(Buffer.from(f), { system: true, onPlace: (place) => { u.old = { ...place, sure: true }; } });
+      if (there) { fs.writeFileSync(f, 'anders'); fs.chownSync(f, 1234, 1235); }
+      const code = await w.root.uploadFinish(upload).then(() => 'ok', (e) => e.code);
+      assert.equal(code, there ? 'changed' : 'ok');
+      if (there) { await w.root.uploadCancel(upload); assert.deepEqual([fs.readFileSync(f, 'utf8'), fs.statSync(f).uid], ['anders', 1234]); } else assert.equal(fs.statSync(f).size, 0);
+    }
+  });
+
   it('sudo needs somebody the tries are counted for', () => {
     const o = { person: 1, connect: async () => {}, audit: () => {}, sudo: true };
     for (const more of [{}, { target: 'x' }, { login: 'x' }, { target: '', login: 'x' }, { target: 'x', login: '' }]) assert.throws(() => new Workspace({ ...o, ...more }), TypeError, JSON.stringify(more));
