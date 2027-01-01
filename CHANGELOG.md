@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.408.0] — 2027-01-01
+
+### Features
+- Claude Code richtet Gateway-Verbünde ein und aktualisiert Gateways, immer mit Bestätigung (#800)
+
+---
+
 ## [1.407.0] — 2027-01-01
 
 ### Features
