@@ -5576,7 +5576,7 @@
   "st.bk.hm.rest": "Übriges",
   "st.bk.hm.filter_none": "Nichts fällt weg, und nichts wird lockerer.",
   "st.bk.hm.profiles": "Dazu kommt: {{names}}.",
-  "st.bk.hm.unclear": "Die Gateways waren damals verschieden eingestellt. Der Werbefilter bleibt deshalb wie heute.",
+  "st.bk.hm.unclear": "Die Gateways waren damals verschieden eingestellt. Jedes bekommt seinen Stand von damals. Welcher gilt, wählst du danach am Gateway unter „DNS-Filter“.",
   "st.bk.hm.url_lost": "Die Adresse deines DNS-Anbieters lässt sich nicht lesen. Es bleibt der Anbieter von heute.",
   "st.bk.hm.renamed_1": "1 Gerät heißt wieder wie damals.",
   "st.bk.hm.renamed_n": "{{n}} Geräte heißen wieder wie damals.",

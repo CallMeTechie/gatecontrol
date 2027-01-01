@@ -244,21 +244,16 @@ describe('from a backup, decided at the gateway', () => {
         dns().setGeneral(a, { allowAll: [`nura${open}.example.com`] });
         if (open) for (const m of members) db.prepare(`INSERT INTO gateway_pool_members (${Object.keys(m).join(', ')}) VALUES (${Object.keys(m).map(() => '?').join(', ')})`).run(...Object.values(m));
         const was = [look(a), look(b)];
-        const before_ = await copy();
-        await go(old, ALL);
+        const r = await go(old, ALL);
         assert.notDeepEqual([look(a), look(b)], was);
-        // the file has each as it was; what it cannot say is which of them holds, and the page does not guess
-        const then_ = before_.data.home.gateways;
-        assert.notDeepEqual(then_.find((g) => g.gateway === 'pi-keller').filter.allowAll, then_.find((g) => g.gateway === 'pi-dachboden').filter.allowAll);
-        const h = require('../src/services/backupHome').look(before_.data).homes;
-        assert.ok(h.every((x) => x.unclear), 'together today and different in the file');
-        // so each side is brought back where it is kept: at the gateway
-        const c = require('../src/services/homeChoice');
-        const back = c.replacedView(a);
-        const side = back.sides.find((x) => back.sides.length === 1 || /pi-keller/.test(x.name));
-        c.restore(a, side.id, back.at, {});
-        assert.equal(look(a), was[0]);
+        await go(made(r), ALL);
+        require('../src/services/gatewayOps').reconcileHomes();
+        assert.deepEqual([look(a), look(b)], was);
+        assert.equal(!!require('../src/services/homeChoice').open(a), open, 'asked again, when it was open then');
       }
+      // one filter again, for what follows
+      const c = require('../src/services/homeChoice');
+      c.choose(a, c.open(a).digest);
     });
 
     it('the gateway was gone in between: as before once it was taken over and switched on', async () => {

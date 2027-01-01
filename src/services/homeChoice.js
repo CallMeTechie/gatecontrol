@@ -285,6 +285,8 @@ function compare(home, to, more = new Map()) {
 }
 /** The sides a home has right now: one, or while it is open which holds, each of them → [[gateway]] */
 function sidesOf(home) { const q = home.length > 1 ? look(home, stored().agreed) : null; return q ? q.sides.map((x) => x.ids) : [home.slice()]; }
+/** They were never made alike, as far as anybody knows: if they differ, it is asked which holds. */
+function undecided(home) { const s = stored(); s.agreed = s.agreed.filter((x) => !x.ids.every((id) => home.includes(id))); store(s); }
 /** Gateways that came together by a restore and not by themselves: none follows the other unasked. before: the homes until then */
 function parted(before) {
   const among = (homes, ids) => homes.some((h) => ids.every((id) => h.includes(id)));
@@ -444,4 +446,4 @@ function replacedView(peerId) {
   }) };
 }
 
-module.exports = { ChoiceError, open, need, noTrial, alike, renumber, together, resting, refresh, settle, compare, keepNow, sidesOf, parted, choose, restore, view, viewAfter, replacedView, KEEP_MS };
+module.exports = { ChoiceError, open, need, noTrial, alike, renumber, together, resting, refresh, settle, compare, keepNow, sidesOf, parted, undecided, choose, restore, view, viewAfter, replacedView, KEEP_MS };

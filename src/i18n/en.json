@@ -5576,7 +5576,7 @@
   "st.bk.hm.rest": "The rest",
   "st.bk.hm.filter_none": "Nothing goes, and nothing opens.",
   "st.bk.hm.profiles": "Added: {{names}}.",
-  "st.bk.hm.unclear": "The gateways were set up differently then. So the DNS filter stays as it is today.",
+  "st.bk.hm.unclear": "The gateways were set up differently then. Each gets what it had. You choose which one holds afterwards at the gateway, in “DNS filter”.",
   "st.bk.hm.url_lost": "The address of your DNS provider cannot be read. The provider of today stays.",
   "st.bk.hm.renamed_1": "1 device has its name of then again.",
   "st.bk.hm.renamed_n": "{{n}} devices have their names of then again.",
