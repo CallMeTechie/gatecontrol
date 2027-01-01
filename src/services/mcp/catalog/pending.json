@@ -170,6 +170,7 @@
  "PUT /settings/alerts",
  "PUT /settings/autobackup",
  "DELETE /settings/autobackup/:filename",
+ "DELETE /settings/backup/pre-migration/:name",
  "POST /settings/autobackup/run",
  "PUT /settings/backup/offsite",
  "POST /settings/backup/ssh-key/rotate",

@@ -96,6 +96,7 @@
   "DELETE /routes/:id/branding/logo": "+abc+c+cccccccccccce",
   "DELETE /routes/:id/share-links/:linkId": "+abc+c+cccccccccccce",
   "DELETE /settings/autobackup/:filename": "+abcicciccccccccccce",
+  "DELETE /settings/backup/pre-migration/:name": "+abcicciccccccccccce",
   "DELETE /settings/backup/targets/:id": "+abcicciccccccccccce",
   "DELETE /settings/domains/:id": "+abcicciccccccccccce",
   "DELETE /settings/household/sessions/:id": "+abcicciccccccccccce",
