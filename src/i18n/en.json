@@ -8313,6 +8313,8 @@
   "push.dhcp.title.twice_more": "{{n}} gateways hand out addresses",
   "push.dhcp.body.twice_more": "{{place}}: “{{gateway}}”, {{others}} hand out addresses in the same home network. Devices may get the same address and fail. Only one should do it.",
   "push.dhcp.body.twice_ok": "{{place}}: No longer several gateways hand out addresses in the home network of “{{gateway}}”.",
+  "push.dhcp.title.twice_gone": "Gateways deleted",
+  "push.dhcp.body.twice_gone": "Several gateways handed out addresses in one home network and are deleted now. GateControl no longer sees whether they still run. Switch them off where they stand.",
   "push.dhcp.title.no_static": "DHCP gateway without a fixed address",
   "push.dhcp.body.no_static": "Gateway “{{gateway}}” hands out the addresses but gets its own by DHCP. After a restart it would find no DHCP server – give it a fixed address.",
   "push.dhcp.title.invalid": "DHCP settings refused",

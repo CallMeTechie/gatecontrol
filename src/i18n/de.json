@@ -8313,6 +8313,8 @@
   "push.dhcp.title.twice_more": "{{n}} Gateways vergeben Adressen",
   "push.dhcp.body.twice_more": "{{place}}: „{{gateway}}“, {{others}} vergeben im selben Heimnetz Adressen. Geräte können dieselbe Adresse bekommen und ausfallen. Nur eines soll es tun.",
   "push.dhcp.body.twice_ok": "{{place}}: Im Heimnetz von „{{gateway}}“ vergeben nicht mehr mehrere Gateways Adressen.",
+  "push.dhcp.title.twice_gone": "Gateways gelöscht",
+  "push.dhcp.body.twice_gone": "Mehrere Gateways haben in einem Heimnetz Adressen vergeben und sind jetzt gelöscht. GateControl sieht nicht mehr, ob sie noch laufen. Schalte sie dort aus, wo sie stehen.",
   "push.dhcp.title.no_static": "DHCP-Gateway ohne feste Adresse",
   "push.dhcp.body.no_static": "Gateway „{{gateway}}“ vergibt die Adressen, bezieht seine eigene aber per DHCP. Nach einem Neustart fände es keinen DHCP-Server – feste Adresse vergeben.",
   "push.dhcp.title.invalid": "DHCP-Einstellungen abgelehnt",
