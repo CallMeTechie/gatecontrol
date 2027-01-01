@@ -378,7 +378,11 @@ on its own (`services/plugins/mediaAreas.js`, since migration 177):
 - Files missing on a target after an outage (more than 5, or 10 % of the area),
   or all files of an area at any time, are never taken for deleted: the scan
   stops with `mass_missing` and asks (docs/plugins.md "Readable files"). An
-  empty or another disk under the same address deletes nothing.
+  empty or another disk under the same address deletes nothing. The same when
+  the area's folder itself is not there.
+- `list()` of a driver is the whole list or an error. An answer that ends
+  early, a folder that cannot be read or too many files never count as a list,
+  so nothing counts as missing then (tests/storage_lists.test.js).
 
 ### Retired targets
 
