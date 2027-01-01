@@ -195,7 +195,9 @@ router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation(
       ? getDbForRestore().prepare('SELECT username FROM users WHERE id = ?').get(req.session.userId)
       : null;
 
-    const result = await backup.restoreBackup(data);
+    // without_backup: the person was told that the whole backup before it is not possible, and goes on with the copy of the database
+    const autobackup = require('../../../services/autobackup');
+    const result = await backup.restoreBackup(data, { file: String(req.file.originalname || ''), before: String((req.body || {}).without_backup || '') === '1' ? null : autobackup.runBeforeRestore });
 
     // A backup with users replaces the users table and the rows get new ids.
     // Sessions only store the numeric userId, so every other session could now
@@ -223,6 +225,7 @@ router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation(
     res.json({ ok: true, restored: result, csrfToken: newToken });
   } catch (err) {
     if (err.code === 'trial_running') return res.status(409).json({ ok: false, code: err.code, error: req.t('net_trial.err.restore') });
+    if (err.code === 'backup_before' && !err.applied) return res.status(409).json({ ok: false, code: err.code, reason: err.reason, error: req.t(`st.bk.before_${err.reason}`), ...(err.incomplete ? { incomplete: err.incomplete } : {}) });
     if (err.code === 'no_admin') return res.status(409).json({ ok: false, code: err.code, error: req.t('st.bk.no_admin') });
     logger.error({ error: err.message, applied: !!err.applied }, 'Failed to restore backup');
     if (err.code === 'part' && !err.applied) return res.status(409).json({ ok: false, code: 'part', part: err.part, error: req.t('st.bk.fail_part', { part: `${req.t('st.bk.part.' + err.part)}${err.name ? ` (${err.name})` : ''}` }) });
@@ -300,7 +303,7 @@ router.post('/autobackup/run', requireFeature('scheduled_backups'), async (req, 
 router.get('/autobackup/list', async (req, res) => {
   try {
     const autobackup = require('../../../services/autobackup');
-    const files = await autobackup.listBackupFilesWithInfo();
+    const files = await autobackup.listBackupFilesWithInfo({ all: true });
     res.json({ ok: true, files });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to list backup files');

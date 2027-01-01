@@ -1097,10 +1097,16 @@ function dynamicInsert(db, table, excludeCols, given) {
  */
 // one after the other: the second would copy and delete what the first is still writing
 let running = false;
-async function restoreBackup(backup) {
+/**
+ * before: () => { filename, incomplete }, a whole backup made first (autobackup.js runBeforeRestore): with it one gets back on the page.
+ *   It fails or is not complete: { code: 'backup_before', reason: 'space' | 'failed' | 'incomplete' }, nothing is put in
+ * file: the name of the file that is put in; never cleaned away
+ */
+async function restoreBackup(backup, { before = null, file = null } = {}) {
   if (running) throw Object.assign(new Error('a backup is being restored already'), { code: 'running', applied: false });
   running = true;
-  const state = { applied: false, copy: null };
+  const state = { applied: false, copy: null, before, backup: null };
+  const auto = require('./autobackup');
   const copies = require('../db/preMigrationBackup');
   const dbPath = getDb().name;
   try { return await putIn(backup, state); } catch (err) {
@@ -1108,9 +1114,11 @@ async function restoreBackup(backup) {
     err.applied = state.applied;
     // nothing has been changed: its copy is for nothing
     if (!state.applied && state.copy) { try { copies.removeSnapshot(dbPath, state.copy); } catch (e) { logger.warn({ err: e.message }, 'backup restore: the copy of a restore that failed stays'); } }
+    if (!state.applied && state.backup) { try { auto.deleteBackupFile(state.backup); } catch (e) { logger.warn({ err: e.message }, 'backup restore: the backup of a restore that failed stays'); } }
     throw err;
   } finally {
     running = false;
+    if (state.applied && state.backup) { try { auto.pruneBeforeRestore([file, state.backup].filter(Boolean)); } catch (e) { logger.warn({ err: e.message }, 'backup restore: older backups not removed'); } }
     if (state.applied) { try { copies.pruneRestores(dbPath, { logger }); } catch (e) { logger.warn({ err: e.message }, 'backup restore: older copies not removed'); } }
   }
 }
@@ -1181,7 +1189,15 @@ async function putIn(backup, state) {
   // nobody could sign in to put it right
   const refuse = (x) => { if (x.no_admin) throw Object.assign(new Error('Backup restore refused: no active administrator would be left'), { code: 'no_admin' }); };
   refuse(require('./backupKeep').look(backup.data));
-  // the way back: a copy of the database as it is now. Without it nothing goes in.
+  // the way back: a whole backup, when it is wanted …
+  if (state.before) {
+    const no = (reason, err) => Object.assign(new Error(`backup before the restore: ${reason}${err ? `: ${err.message}` : ''}`), { code: 'backup_before', reason, cause: err });
+    let made;
+    try { made = await state.before(); } catch (err) { throw no(['NO_SPACE', 'ENOSPC'].includes(err.code) ? 'space' : 'failed', err); }
+    state.backup = made.filename;
+    if (made.incomplete.length) throw Object.assign(no('incomplete'), { incomplete: made.incomplete });
+  }
+  // … and a copy of the database as it is now. Without it nothing goes in.
   const safety = await require('../db/preMigrationBackup').snapshotBeforeRestore(db, { logger });
   state.copy = safety && safety.name;
   // the off-site targets stay; the peer / route of their "Verbindung" is found again by name / domain
@@ -1754,6 +1770,7 @@ async function putIn(backup, state) {
     ...rulesLooked,
     targets: targetsLooked,
     copy: safety && safety.name,
+    backup: state.backup,
     missing: [...parts.list(), ...(pluginResult.skipped.length ? [{ what: 'plugins', names: pluginResult.skipped.map((p) => p.id), count: pluginResult.skipped.length }] : [])],
   };
 }
