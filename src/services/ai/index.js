@@ -596,10 +596,10 @@ function prune(now = Date.now()) {
   try { return db().prepare('DELETE FROM ai_requests WHERE at < ?').run(now - LIMITS.logDays * 86400000).changes; } catch { return 0; }
 }
 
-function requestsLog({ plugin, limit, userId = null } = {}) {
+function requestsLog({ plugin, limit, userId = null, since = 0 } = {}) {
   const n = Math.max(1, Math.min(500, Number(limit) || 100));
   const rows = userId !== null
-    ? db().prepare(`SELECT * FROM ai_requests WHERE ${PLUGINS_ONLY} AND user_id = ? AND (? IS NULL OR plugin_id = ?) ORDER BY id DESC LIMIT ?`).all(userId, plugin || null, plugin || null, n)
+    ? db().prepare(`SELECT * FROM ai_requests WHERE ${PLUGINS_ONLY} AND user_id = ? AND at >= ? AND (? IS NULL OR plugin_id = ?) ORDER BY id DESC LIMIT ?`).all(userId, since, plugin || null, plugin || null, n)
     : plugin
     ? db().prepare('SELECT * FROM ai_requests WHERE plugin_id = ? ORDER BY id DESC LIMIT ?').all(String(plugin), n)
     : db().prepare(`SELECT * FROM ai_requests WHERE ${PLUGINS_ONLY} ORDER BY id DESC LIMIT ?`).all(n);
@@ -611,8 +611,8 @@ function requestsLog({ plugin, limit, userId = null } = {}) {
 }
 
 /** Sums of a month ('YYYY-MM', default this one) by plugin, provider and day. userId: only what this person caused. */
-function usage(month, { userId = null } = {}) {
-  const whose = userId === null ? PLUGINS_ONLY : `${PLUGINS_ONLY} AND user_id = ${Number(userId)}`;
+function usage(month, { userId = null, since = 0 } = {}) {
+  const whose = userId === null ? PLUGINS_ONLY : `${PLUGINS_ONLY} AND user_id = ${Number(userId)} AND at >= ${Number(since)}`;
   const m = typeof month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : monthKey();
   const [y, mo] = m.split('-').map(Number);
   const from = new Date(y, mo - 1, 1).getTime();

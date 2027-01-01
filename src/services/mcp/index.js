@@ -11,7 +11,7 @@ const requests = require('./requests');
 const notices = require('./notices');
 const factors = require('./factors');
 const grants = require('./grants');
-const { KINDS } = require('./personal');
+const { KINDS, renumbered } = require('./personal');
 const { McpError } = require('./errors');
 const logger = require('../../utils/logger');
 
@@ -307,6 +307,7 @@ function beforeRestore() {
     for (const a of all) store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
     requests.dropAll('restored');
     grants.endAll('restored');
+    renumbered();
     require('./web').relink(addresses);
     factors.blockedAfter(blocked);
     // the accounts may be others now: no factor of the last week decides

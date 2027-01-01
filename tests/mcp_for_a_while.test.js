@@ -63,6 +63,8 @@ beforeEach(() => {
   w.db.prepare('UPDATE mcp_accesses SET brake_at = NULL').run();
   require('../src/services/mcp/accesses').setStopped(null);
   areas({ personal: 'ask', devices: 'ask' });
+  require('../src/services/settings').set('mcp.accounts_since', '0');
+  w.db.prepare("UPDATE users SET created_at = datetime('now', '-1 minute') WHERE id = ?").run(kim.id);
   own(1);
 });
 
@@ -190,6 +192,7 @@ describe('the end', () => {
       assert.equal(require('../src/services/mcp/accesses').problemOf(w.store.access(access.id)), null, what);
       assert.deepEqual([grants.live(access.id, 'activity'), grants.full(access.id)], [null, false], `${what}, on again`);
       assert.ok(both.every((g) => grants.row(g.id).ended_at), what);
+      assert.equal(Number(require('../src/services/settings').get('mcp.accounts_since', '0')) > 0, what === 'restored', what);
     }
   });
 
@@ -263,6 +266,26 @@ describe('only what is hers, and nobody\'s', () => {
     bait((await look('logs.activity')).result.entries);
     assert.ok((await look('peers.traffic', { id: box })).result.data.every((x) => x.upload === 0));
     assert.deepEqual((await look('status.top_devices')).result.peers, []);
+  });
+
+  it('after a backup was put in, or before her account was there, a number or a name may have been somebody else', async () => {
+    see('activity'); see('ai'); see('notices');
+    log('peer_updated', 'KOEDER', { source: 'admin', details: { userId: kim.id } });
+    log('login', 'User kim logged in', { source: 'admin', ipAddress: '198.51.100.7' });
+    w.db.prepare("UPDATE activity_log SET created_at = datetime('now', '-10 minutes')").run();
+    const ago = Date.now() - 10 * MIN;
+    w.db.prepare("INSERT INTO ai_requests (at, plugin_id, user_id, kind, outcome) VALUES (?, 'KOEDER', ?, 'text', 'ok')").run(ago, kim.id);
+    const id = Number(w.db.prepare("INSERT INTO notifications (event_id, event_type, source, priority, title, created_at) VALUES ('x', 'gateway_down', 'system', 'normal', 'KOEDER', ?)").run(new Date(ago).toISOString()).lastInsertRowid);
+    w.db.prepare("INSERT INTO notification_deliveries (notification_id, token_id, user_id, state) VALUES (?, 1, ?, 'sent')").run(id, kim.id);
+    const all = async () => [(await look('logs.activity')).result.entries, (await look('ai.requests')).result.requests, (await look('ai.usage')).result.usage.requests, (await look('notices.history')).result.items, (await look('notices.get', { id })).error];
+    bait(await all()); // her account is younger
+    w.db.prepare("UPDATE users SET created_at = datetime('now', '-1 day') WHERE id = ?").run(kim.id);
+    assert.deepEqual((await all()).map((x) => (Array.isArray(x) ? JSON.stringify(x).includes('KOEDER') : x)), [true, true, 1, true, undefined]);
+    require('../src/services/mcp/personal').renumbered();
+    const now = await all();
+    bait(now);
+    assert.deepEqual([now[2], now[4]], [0, 'not_found']);
+    w.db.prepare('DELETE FROM ai_requests').run();
   });
 
   it('requests: from her devices by address; not from others, the internet or the network behind a gateway', async () => {

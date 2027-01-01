@@ -32,6 +32,18 @@ function addressesOf(userId) {
   }
   return out;
 }
+const RENUMBERED = 'mcp.accounts_since';
+/**
+ * From when on the number and the name of this account mean her: after a backup was put in they may have been somebody
+ * else's before, and a name is free again when its account is deleted.
+ */
+function accountSince(userId) {
+  const u = getDb().prepare('SELECT created_at FROM users WHERE id = ?').get(userId);
+  if (!u) throw new McpError('no_access');
+  return Math.max(Number(require('../settings').get(RENUMBERED, '0')) || 0, sqlMs(u.created_at) || 0);
+}
+/** A backup was put in. */
+const renumbered = () => require('../settings').set(RENUMBERED, String(Date.now()));
 const plainIp = (ip) => String(ip || '').replace(/^::ffff:/i, '');
 const sqlMs = (t) => Date.parse(`${String(t).replace(' ', 'T')}Z`);
 const json = (s) => { try { const v = JSON.parse(s); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
@@ -58,6 +70,7 @@ function activity({ query }, who) {
   const me = getDb().prepare('SELECT id, username FROM users WHERE id = ?').get(who.userId);
   if (!me) throw new McpError('no_access');
   const mine = devicesOf(me.id);
+  const begun = accountSince(me.id);
   const gw = gateways();
   const said = new Set(signIns(me.username));
   const f = require('../activity').filterSql({ severities: query.severity ? [query.severity] : null, category: query.category || null, eventTypes: query.event ? [query.event] : [], from: time(query.from, 'from'), to: time(query.to, 'to') });
@@ -66,8 +79,9 @@ function activity({ query }, who) {
     const d = json(r.details);
     const device = d.peerId ?? d.peer_id ?? null;
     let whose = null;
-    if (d.userId !== undefined && d.userId !== null) whose = d.userId === me.id ? 'hers' : null;
-    else if (said.has(r.message) || String(r.message).startsWith(`User ${me.username} logged in with passkey `)) whose = 'hers';
+    const since = sqlMs(r.created_at) >= begun;
+    if (d.userId !== undefined && d.userId !== null) whose = d.userId === me.id && since ? 'hers' : null;
+    else if (since && said.has(r.message) || (since && String(r.message).startsWith(`User ${me.username} logged in with passkey `))) whose = 'hers';
     else if (device !== null && mine.has(device)) whose = sqlMs(r.created_at) >= mine.get(device) && !r.ip_address ? 'hers' : null;
     else if (NOBODYS.includes(r.event_type) && ['system', 'monitor'].includes(r.source) && !r.ip_address) whose = [device, d.fromPeerId ?? null, d.toPeerId ?? null].every((x) => x === null || gw.has(x)) ? 'nobodys' : null;
     if (whose) all.push({ event_type: r.event_type, source: r.source, ip_address: /failed/.test(r.event_type) ? null : r.ip_address, severity: r.severity, created_at: r.created_at, message: r.message });
@@ -170,13 +184,13 @@ const told = (n) => n.source === 'system' && (NOBODYS.includes(n.event_type) || 
 const NOTE = 'SELECT n.id, n.event_type, n.priority, n.source, n.title, n.body, n.created_at FROM notifications n WHERE EXISTS (SELECT 1 FROM notification_deliveries d WHERE d.notification_id = n.id AND d.user_id = ?)';
 function notices({ query }, who) {
   const limit = Math.min(200, Math.max(1, query.limit || 50));
-  const from = new Date(Date.now() - Math.min(365, Math.max(1, query.days || 7)) * 86400000).toISOString();
+  const from = new Date(Math.max(accountSince(who.userId), Date.now() - Math.min(365, Math.max(1, query.days || 7)) * 86400000)).toISOString();
   const items = getDb().prepare(`${NOTE} AND n.created_at >= ? AND n.id < ? ORDER BY n.id DESC`).all(who.userId, from, query.before || Number.MAX_SAFE_INTEGER).filter(told);
   return { items: items.slice(0, limit), next_before: items.length > limit ? items[limit - 1].id : null };
 }
 function notice({ params }, who) {
   const n = getDb().prepare(`${NOTE} AND n.id = ?`).get(who.userId, Number(params.id));
-  if (!n || !told(n)) throw new McpError('not_found');
+  if (!n || !told(n) || Date.parse(n.created_at) < accountSince(who.userId)) throw new McpError('not_found');
   return { notification: n, deliveries: getDb().prepare('SELECT t.name AS device_name, d.state, d.via, d.queued_at, d.delivered_at, d.read_at FROM notification_deliveries d LEFT JOIN api_tokens t ON t.id = d.token_id WHERE d.notification_id = ? AND d.user_id = ? ORDER BY d.seq').all(n.id, who.userId) };
 }
 /** The devices that get hers. */
@@ -210,8 +224,8 @@ function edgeLogs({ params, query }) {
 
 // ─── Use of the AI ───
 
-function aiRequests({ query }, who) { return { requests: require('../ai').requestsLog({ plugin: query.plugin || null, limit: query.limit, userId: who.userId }) }; }
-function aiUsage({ query }, who) { return { usage: require('../ai').usage(query.month, { userId: who.userId }) }; }
+function aiRequests({ query }, who) { return { requests: require('../ai').requestsLog({ plugin: query.plugin || null, limit: query.limit, userId: who.userId, since: accountSince(who.userId) }) }; }
+function aiUsage({ query }, who) { return { usage: require('../ai').usage(query.month, { userId: who.userId, since: accountSince(who.userId) }) }; }
 
 // ─── Asking for a kind ───
 
@@ -236,4 +250,4 @@ const LOOK = Object.freeze({
   },
 });
 
-module.exports = { KINDS, LEFT_OUT, NOBODYS, LOOK, activity, requests, firewall, home, traffic, deviceTraffic, topDevices, notices, notice, noticeDevices, pluginLogs, edgeLogs, aiRequests, aiUsage };
+module.exports = { renumbered, KINDS, LEFT_OUT, NOBODYS, LOOK, activity, requests, firewall, home, traffic, deviceTraffic, topDevices, notices, notice, noticeDevices, pluginLogs, edgeLogs, aiRequests, aiUsage };
