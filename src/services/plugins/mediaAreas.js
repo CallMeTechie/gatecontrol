@@ -1489,7 +1489,8 @@ async function doScan(pluginId, area) {
   // files are still missing since the target failed: the next scan asks as well
   if (outage && stats.missing) stats.outage = true;
   setScan(error, stats);
-  if (a.look === found.LOOK.SCAN) db().prepare('UPDATE plugin_media_areas SET look = 0 WHERE plugin = ? AND area = ? AND look = ?').run(pluginId, area, found.LOOK.SCAN);
+  // it is the right place once a file of the area is there: an empty folder may be the one a disk is still to be mounted on
+  if (a.look === found.LOOK.SCAN && (seen.size || stats.added)) db().prepare('UPDATE plugin_media_areas SET look = 0 WHERE plugin = ? AND area = ? AND look = ?').run(pluginId, area, found.LOOK.SCAN);
   db().prepare('DELETE FROM plugin_media_changes WHERE at < ?').run(new Date(Date.now() - CHANGES_KEEP_MS).toISOString());
   if (out.length) {
     const seq = out[out.length - 1].seq;

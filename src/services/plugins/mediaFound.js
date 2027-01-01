@@ -16,7 +16,7 @@ const logger = require('../../utils/logger');
 const LOOK = Object.freeze({
   NONE: 0,
   FIRST: 1,  // not looked yet: nothing goes there
-  SCAN: 2,   // nothing was there; the first scan still tells what is older than that (a disk that was not mounted)
+  SCAN: 2,   // nothing was there; until a file of the area is, the scans tell what is older than that (a disk that was not mounted)
   WAITS: 3,  // found something: the administrator decides
   ASIDE: 4,  // decided, the worker does it
   TAKE: 5,

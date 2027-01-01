@@ -95,11 +95,13 @@ module.exports = (ctx) => {
         fs.renameSync(disk, disk + '.off');
         const put = await api(page, 'PUT', `/api/v1/plugins/${ID}/media/areas/archiv`, { targetId: target });
         fs.rmSync(disk, { recursive: true, force: true });
+        fs.mkdirSync(path.join(disk + '.off', ID, 'archiv'), { recursive: true });
+        fs.writeFileSync(path.join(disk + '.off', ID, 'archiv', 'Alt.txt'), 'x'.repeat(2500000));
+        fs.utimesSync(path.join(disk + '.off', ID, 'archiv', 'Alt.txt'), new Date('2026-11-12T10:20:00Z'), new Date('2026-11-12T10:20:00Z'));
         fs.renameSync(disk + '.off', disk);
-        write('archiv/Alt.txt', 'x'.repeat(2500000));
         let waits = null;
-        for (let i = 0; i < 60 && !waits; i++) { await page.waitForTimeout(1000); waits = (await area('archiv')).found; }
-        step('storagefound: a disk that was not there: the area waits', put.status === 200 && !!waits && waits.count === 1, JSON.stringify([put.status, waits]));
+        for (let i = 0; i < 30 && !waits; i++) { await page.waitForTimeout(2000); waits = (await area('archiv')).found; } // a target that just failed is left alone for a while
+        step('storagefound: a disk that was not there: the area waits', put.status === 200 && !!waits && waits.count === 1, JSON.stringify([put.status, waits || await area('archiv')]));
         await open();
         step('storagefound: … and says so', await until(page, () => !!document.querySelector('[data-found="archiv"] [data-action="found-take"]')));
         await pics('4-wartet', '[data-found="archiv"]');

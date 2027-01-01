@@ -281,6 +281,7 @@ describe('an area waits', () => {
   it('a disk that shows up only after the change: the first scan asks instead of taking everything in', async () => {
     const a = await fresh('platte');
     await put(a, { targetId: tid }).expect(200);
+    await settle(a); // looked at while the folder was still empty
     write('platte/war-schon-da.txt', 'alt');
     assert.equal(await areas.scanArea(PID, a), null);
     assert.equal((await view(a)).found.count, 1);
@@ -288,9 +289,13 @@ describe('an area waits', () => {
     // afterwards what people put there is taken in as always
     await decide(a, { what: 'aside', token: (await view(a)).found.token }).expect(200);
     await settle(a);
+    H.db().prepare('UPDATE plugin_media_areas SET look_at = ? WHERE plugin = ? AND area = ?').run(new Date(Date.now() - 600000).toISOString(), PID, a); // decided ten minutes ago
     write('platte/neu.txt', 'neu', 2 * 60000);
     await settle(a);
     assert.deepEqual(paths(a), ['neu.txt']);
+    write('platte/altes-foto.txt', 'alt');
+    await settle(a);
+    assert.equal(paths(a).length, 2, 'it is known to be the right place now');
   });
 
   it('the disk of a folder is missing: it waits until it is there; a NAS whose folder nobody has made yet is empty', async () => {

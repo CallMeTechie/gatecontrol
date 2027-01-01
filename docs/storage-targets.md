@@ -184,8 +184,9 @@ from an earlier server). `services/plugins/mediaFound.js`:
   written over. When files of the area are in it too, only the others move,
   one by one. The name stays in the area's `aside`.
 - **The area waits** when it turns out later: the target did not answer, a
-  backup was put in, the target was removed for another one, or the first scan
-  finds files that are older than the change (a disk that was not mounted).
+  backup was put in, the target was removed for another one, or a scan
+  finds files that are older than the change before one of the area was there
+  (a disk that was not mounted).
   Nothing of it appears, nothing is written to the target or deleted there,
   new files stay on this server (uploads end with `server_full` when it has
   less than 512 MB left). `GET …/media/areas` has `found`, and
