@@ -146,6 +146,28 @@ describe('a backup chosen for a home', () => {
     await restore(file);
   });
 
+  it('another file than the one that was shown: nothing goes in', async () => {
+    const file = await copy();
+    dns.setGeneral(a, { allowAll: [] });
+    const shown = picks(file);
+    const other = JSON.parse(JSON.stringify(file));
+    for (const g of other.data.home.gateways) g.filter.profiles[1].lists.push('gambling');
+    await assert.rejects(restore(other, shown), (e) => e.code === 'home_changed');
+    assert.deepEqual([dns.get(a).allowAll, prof(a, 'Kinder').lists], [[], ['ads', 'adult']]);
+    await restore(file, shown);
+  });
+
+  it('set up differently in the file: it is not called the same, and the profiles and the provider of each of them are named', async () => {
+    const file = await copy();
+    const g = file.data.home.gateways.find((x) => x.gateway === 'pi-dachboden');
+    g.filter.profiles.push({ ...g.filter.profiles[1], id: 'neu1', name: 'Nur damals', people: [], macs: [] });
+    g.filter.upstream = { ...g.filter.upstream, provider: 'custom', url_enc: 'nicht:zu:lesen' };
+    const [h] = home().look(file.data).homes;
+    assert.deepEqual([h.unclear, h.same, h.profiles, h.url_lost], [true, false, ['Nur damals'], true]);
+    await restore(file);
+    assert.deepEqual([!!prof(b, 'Nur damals'), !!prof(a, 'Nur damals')], [true, false]);
+  });
+
   it('a file without people: whose a device is stays a matter of today, and the preview says it as it will be', async () => {
     const file = await copy();
     delete file.data.users;
