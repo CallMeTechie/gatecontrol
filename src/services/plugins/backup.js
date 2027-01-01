@@ -286,7 +286,7 @@ async function exportAllRaw() {
     enumerable: false,
     value: async () => { if (snapDir) { const d = snapDir; snapDir = null; await fsp.rm(d, { recursive: true, force: true }).catch(() => {}); } },
   });
-  try { rows = registry.list(); } catch { return out; }
+  rows = registry.list(); // an empty list would take every plugin away when the backup goes in
   if (!rows.length) return out;
   try { snapDir = await newSnapDir(); } catch (err) {
     logger.warn({ err: err.message }, 'backup: no snapshot folder for the plugin data — read into memory');

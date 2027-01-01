@@ -360,17 +360,25 @@ unknown user names".
 
 ### What is in the backup?
 
-GateControl has three kinds of backup. You find them all under “Settings” →
+GateControl has five kinds of backup. You find them all under “Settings” →
 “Backups”:
 
 | File | When it is made | What is in it |
 |---|---|---|
-| `gatecontrol-v…-v…-….db` (“Snapshots before database updates”) | before every update that changes the database | a copy of GateControl's database as it was before the update. No plugin data. For emergencies only; restoring it is a manual job. |
+| `gatecontrol-v…-v…-….db` (“Copies before updates and before a restore”) | before every update that changes the database | a copy of GateControl's database as it was before the update. No plugin data. For emergencies only; restoring it is a manual job. |
+| `gatecontrol-restore-v…-….db` (in the same place) | every time before a backup is restored | a copy of GateControl's database as it was before. Plugin data and accesses for Claude Code are not in it. If the copy fails, GateControl does not restore anything. |
 | `gatecontrol-….json` (“Local backup files”) | on schedule or with “Back up now” | everything you need for a restore: devices, routes, users, settings and the plugins with their databases and files (up to 512 MB). Passwords and keys stay encrypted. |
+| `gatecontrol-before-restore-….json` (“Local backup files”) | every time before a backup is restored | the same as `gatecontrol-….json`. With it you get back to the state before on the page. What is in no backup comes back only with the copy of the database, by hand: home network settings, passkeys and connected accounts of gateways and people that were not in the backup you restored. The last two are kept; scheduled backups are never deleted for them. If this backup fails, the page asks whether to go on with the copy of the database only. |
 | `gatecontrol-….gcbk` (“Off-site”) | after every automatic backup, on your NAS or in the cloud | the same `.json`, compressed and encrypted with your passphrase – that is why it is much smaller. Optionally with GateControl's key, so a new server can read it. |
 
 **Not in it:**
 
+- the **settings of the home network**: DNS filter with profiles and times, devices with names and
+  people, address assignment, house failover, backup line, Wi-Fi guard, cameras and printers. If
+  you put the backup in on the same server, every gateway keeps what is set up today. On a new
+  server you set this up again. Before it goes in, the page names the gateways this is about. If
+  one of them hands out the addresses, switch the address assignment (DHCP) on in the home router
+  first;
 - the files of Drive and plugins on a **storage target** (NAS, cloud) – they
   stay there, the backup only knows their list;
 - short-lived data such as sessions, logs, login attempts and traffic
@@ -383,6 +391,16 @@ GateControl has three kinds of backup. You find them all under “Settings” �
   in the plugin and make the backup again. Until then, download the last
   complete backup (without ⚠) and keep it. Before the download you confirm with
   your passkey or 2FA code, without either with your password.
+
+**Before you restore:** afterwards everything is as the file says. Devices you deleted since
+then get back into the VPN. Delete them once more. Locked devices and accounts stay locked
+if GateControl recognises them in the backup. The preview names all others. It also names who
+becomes administrator again and what is reachable from the internet again. Devices keep the
+access they have today.
+
+On the same server time rules, profiles, passkeys and connected accounts (such as Google) stay
+as they are today. If you restore because a stranger had access, go through the passkeys and
+connected accounts of your users afterwards.
 
 **Check:** under “Local backup files” the newest backup has no ⚠; for the
 off-site target “Test restore” reports no warning.

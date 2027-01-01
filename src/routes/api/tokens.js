@@ -332,4 +332,22 @@ router.delete('/:id/binding', requireFeature('machine_binding'), (req, res) => {
   }
 });
 
+/**
+ * DELETE /api/v1/tokens/:id/service-key — the keys of the VPN service on this device (services/serviceKeys.js) end at once,
+ * also a new one nobody used yet. The access of the app stays; the app fetches another key.
+ */
+router.delete('/:id/service-key', (req, res) => {
+  if (isToken(req)) {
+    return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
+  }
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || !tokens.getById(id)) return res.status(404).json({ ok: false, error: req.t('error.tokens.not_found') });
+    res.json({ ok: true, revoked: require('../../services/serviceKeys').revoke(id, req.ip) });
+  } catch (err) {
+    logger.error({ error: err.message }, 'Failed to revoke service keys');
+    res.status(500).json({ ok: false, error: req.t('error.tokens.update') });
+  }
+});
+
 module.exports = router;

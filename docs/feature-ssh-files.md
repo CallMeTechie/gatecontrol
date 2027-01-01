@@ -584,12 +584,11 @@ getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen 
 - Ist das Terminal nicht verbunden, sagt es die Seite. Am Handy schließt sich die Dateiliste danach, weil sie das Terminal verdeckt.
 - Dateien auf einer eigenen Seite und reine Ansichts-Sitzungen haben den Menüpunkt nicht.
 
-## Mit den Rechten des Kontos ändern („Weg 2“) — Schritt 2 von 4 gebaut
+## Mit den Rechten des Kontos ändern („Weg 2“)
 
-**Stand:** Löschen, Papierkorb, Umbenennen, neue Ordner und Rechte laufen in Zeile 6 über den Kanal des Kontos. Hochladen, Speichern, Kopieren, Verschieben und
-Herunterladen laufen noch über root mit den Regeln aus „Fallen anderer Konten“ (Schritte 3 und 4). Bis dahin sagt die Seite unter der Liste auch dort „Hier dürfen
-auch andere etwas ändern“ und nicht „mit den Rechten von …“, denn das stimmte noch nicht für alles. Beim Löschen und im Papierkorb nennt sie, wessen
-Papierkorb es ist.
+**Stand:** Alle vier Schritte sind gebaut. In Zeile 6 läuft jede Änderung über den Kanal des Kontos, und die Seite sagt unter der Liste „mit den Rechten von …“.
+Die Ausnahmen stehen bei den einzelnen Aktionen: was root oder einem dritten Konto gehört oder gehören soll, geht über root mit den Regeln aus
+„Fallen anderer Konten“.
 
 „Als Administrator“ in einem Ordner, der einem anderen Konto gehört, soll nicht root ändern, sondern ein Kanal mit genau den Rechten dieses
 Kontos. Führt ein untergeschobener Link woandershin, lehnt das Gerät selbst ab. Dann hängt nichts mehr davon ab, ob ein Tausch bemerkt wird.
@@ -633,6 +632,24 @@ gewechselt.
 
 Für die Zeilen 2 bis 5 gelten alle Regeln und Grenzen aus „Fallen anderer Konten“. Verschieben und Kopieren bestimmen den Weg für Quelle und Ziel getrennt.
 
+### Wann root weiter selbst über Pfade ändert
+
+Immer mit den Regeln aus „Fallen anderer Konten“ (`move()`, `give`, Papierkorb von root), außer im ersten Fall, in dem niemand sonst etwas tauschen kann:
+
+1. **Ordner, die nur root ändern kann** (Zeile 1).
+2. **Gemeinsame Ordner, die root gehören,** wie `/tmp` oder Gruppenordner (Zeile 2).
+3. **Ordner von Diensten und Kennungen ohne Anmeldekonto,** wie `www-data` oder aus Containern (Zeile 3).
+4. **Ordner eines Kontos, in die es selbst nicht kommt** (Zeile 4).
+5. **Kein Kanal möglich:** Das Gerät sagt ausdrücklich nein, oder beide Kanäle gehören schon anderen Konten (Zeile 5). Ein verlorener Kanal oder eine unklare Antwort gehört
+   nicht dazu, dann wird abgelehnt.
+6. **Im Ordner eines Kontos (Zeile 6) nur für Dinge, die nicht ihm gehören:**
+   - einen Ordner von root oder einem Dritten löschen, umbenennen oder verschieben (bei einzelnen Dateien tut das das Konto),
+   - die Rechte einer Datei oder eines Ordners von root oder einem Dritten ändern,
+   - eine Datei ersetzen, die root oder einem Dritten gehört,
+   - Neues anlegen, das root oder einem Dritten gehören soll,
+   - einen Text speichern, der beim Öffnen nicht (oder nicht sicher) dem Konto gehörte,
+   - eine Kopie, bei der jemand etwas untergeschoben haben könnte (`_mayOwn`).
+
 ### Der Kanal (`open.js`, `openAs`)
 
 1. **Zahlen.** uid, gid und **jede einzelne Gruppe** sind ganze Zahlen von 1 bis 4294967294, ohne 65534, ohne führende Null. Geprüft wird in GateControl **und** noch einmal im
@@ -672,9 +689,10 @@ nichts mehr geändert, auch nicht über root (`account_lost`): „Die Verbindung
 neu.“ Ansehen geht weiter. Eine Änderung, die gerade lief, steht als `unclear` im Protokoll und wird nicht über root zu Ende gebracht. Zeile 5 gilt nur,
 wenn für dieses Konto noch gar kein Versuch begonnen hat.
 
-**Nur ein ausdrückliches Nein ist „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: die eigene Marke „kein passendes `setpriv`“, keine weiteren
-Kanäle (`exec_refused`) oder eine verständliche Ablehnung von sudo. Alles andere sagt nichts: keine Antwort in der Zeit, ein Ende ohne Marke (etwa kein Speicher oder
-kein Platz für einen weiteren Prozess), `sudo_failed`. Dann wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
+**Nur ein ausdrückliches Nein ist „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: die eigene Marke „kein passendes `setpriv`“ oder „root darf hier
+Kennungen oder Rechte nicht ändern“ (`CapBnd` ohne `SETUID`, `SETGID` oder `SETPCAP`, in manchen Containern), keine weiteren
+Kanäle (`exec_refused`, nur wenn das Gerät beim Öffnen einen Grund nennt) oder eine verständliche Ablehnung von sudo. Alles andere sagt nichts: keine Antwort in der Zeit, ein Ende ohne Marke (etwa kein Speicher oder
+kein Platz für einen weiteren Prozess), `sudo_failed`, ein Kanal, in dem nichts startete (`exec_failed`). Dann wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
 sich ein Vorratskanal nicht nachholen, dann gilt das wie ein verlorener Kanal. Ebenso, wenn ein Vorratskanal von selbst endet, bevor er gebraucht wurde.
 
 **Eine einzelne Anfrage** darf über den Kanal eines Kontos höchstens 60 Sekunden dauern (sonst 200): Wer dort antwortet, läuft mit den Rechten des Kontos und könnte
@@ -713,17 +731,64 @@ eigener Kanal: root öffnet dort nichts, denn das Konto könnte eine Pipe oder e
 Dateien. Wer nur ansehen darf, entfernt dabei nichts. Einträge, die älter als 30 Tage sind, entfernt der Kanal, wenn er
 das erste Mal gebraucht wird.
 
+### Hochladen und Speichern
+
+- **Ein Upload bleibt auf dem Weg, auf dem er begann.** Teil, alte Datei und neuer Name laufen über den Kanal des Kontos, das Teil liegt dort, wo nur das Konto
+  hinkommt, die alte Datei kommt in seinen Papierkorb (`_uploader`).
+- **Über root (`move()` mit `give`)** geht es, wenn das Neue root oder einem dritten Konto gehören soll, oder wenn die Datei, die ersetzt wird oder deren Rechte
+  eine Kopie übernimmt, nicht dem Konto gehört.
+- **Ein Text, der einmal nicht dem Konto gehörte,** geht immer über root, beim Speichern und als Kopie. Was beim Speichern am Pfad liegt, kann inzwischen eine andere Datei
+  sein, untergeschoben, um an den Inhalt zu kommen. Wem der Text beim Öffnen gehörte, merkt sich deshalb der Server (`_wasOpened`), die Seite wird nicht gefragt. Weiß er es nicht
+  mehr oder lagen dort nacheinander Texte verschiedener Besitzer, gehört die Kopie root und ist nur für root lesbar.
+- **Ersetzen über root:** Besitzer und Rechte stammen von genau der Datei, die ersetzt wird: bei einem Text von der, deren Inhalt mit dem Stempel übereinstimmt (ein Blick, eine
+  geöffnete Datei), sonst von der, die schon beim Beginn da war. Liegt dort inzwischen eine andere oder keine mehr, oder kam erst währenddessen eine dazu, wird nichts ersetzt (`stale`, `changed`).
+- **Kein sicherer Papierkorb beim Konto:** Neues geht, Ersetzen nicht (`no_own_trash`). Der von root wird dafür nie genommen.
+- **Endet der Kanal mittendrin,** endet der Upload mit `account_lost`. Die alte Datei ist noch da, oder das Protokoll nennt ihren Platz im Papierkorb des Kontos
+  (`replace_broken`). Beim nächsten „Als Administrator“ holt ein neuer Kanal dieses Kontos sie zurück, nie root.
+- **Text öffnen:** Eine Datei des Kontos liest sein Kanal. Ist er verloren oder unklar, liest root mit der Vorsicht von `openSame`, denn Ansehen geht weiter.
+
+### Kopieren, Verschieben, Herunterladen
+
+- **Zwei Seiten, zwei Kanäle** (`_taker`, `_doer`): Wer am Ursprung liest und wegnimmt, und wer am Ziel anlegt, steht getrennt fest, bevor etwas geschieht. Sind es
+  verschiedene, laufen die Inhalte durch GateControl. Umbenannt wird beim Verschieben nur, wenn beide Seiten dasselbe Konto oder beide root sind.
+- **Wem die Kopie gehört:** In Zeile 6 dem Konto am Ziel. Die Seite sagt es bei der Auswahl des Ordners und nennt danach, wie viele den Besitzer gewechselt haben.
+  Gibt es am Ziel kein solches Konto, bleibt der Besitzer wie bisher.
+- **Nur was niemand untergeschoben haben kann** (`_mayOwn`): Dem Konto am Ziel gehört eine Kopie nur, wenn alles darin schon ihm gehört, oder wenn sicher ist, von wem es
+  kommt. Dafür darf den Ursprungsordner, jeden kopierten Ordner darin und den Weg dorthin niemand ändern können außer root und dem Konto des Ursprungsordners (eine
+  Gruppe mit Schreibrecht zählt immer als andere, auch wenn nur dieses Konto darin ist, siehe Zusatzrechte), und alles muss einem der beiden Konten gehören oder aus Ordnern kommen, die nur root ändert. Sonst
+  könnte jemand in einen offenen Ordner eine fremde verschlossene Datei schieben oder einen Link legen und bekäme mit der Kopie ihren Inhalt. Alles andere legt
+  root an, und jeder Besitzer bleibt.
+- **Warum Herunterladen und ZIP das nicht brauchen:** Ihr Inhalt geht nur an die Person, auf dem Gerät entsteht keine Datei, die ein Konto lesen könnte.
+- **Ersetzen, und der Kanal am Ziel endet:** Liegt die alte Datei dann im Papierkorb des Kontos, nennt das Protokoll ihren Platz (`replace_broken`), und das nächste „Als
+  Administrator“ holt sie zurück, wie beim Hochladen.
+- **Original beim Verschieben:** in den Papierkorb seiner Seite. Gibt es dort keinen, bleibt es stehen, und die Seite sagt es. Endet der Kanal
+  des Ursprungs dabei, sieht root nach, ob das Original noch da ist, und die Seite meldet das. Ist es weg, steht `unclear` im Protokoll.
+- **Herunterladen, Ansehen, ZIP:** Eine Datei des Kontos in seinem Ordner liest sein Kanal. Hängt sie (Pipe, Leihsperre), endet nur dieser. Im ZIP steht sie dann in
+  der Liste der fehlenden Dateien.
+- **Rest:** Ist der Kanal des Kontos schon verloren, liest root mit der Vorsicht von `openSame`. Tauscht das Konto in genau diesem Augenblick die Datei gegen eine Pipe,
+  hängt der root-Kanal bis zur Zeitgrenze und „Als Administrator“ endet. Gelesen oder geändert wird dabei nichts. Dasselbe gilt für eine Datei, die im Ordner eines
+  Kontos liegt und jemand anderem gehört: Die liest immer root.
+- **Protokoll:** `by` nennt das Konto am Ziel, `from_by` das am Ursprung, wenn es ein anderes ist.
+
 ### Einzelfälle
 
 - **Gruppe nicht erhaltbar:** Darf der Kanal die Gruppe der alten Datei nicht setzen, wird ein Text nicht gespeichert (`keeps_owner`, die Seite bietet eine Kopie
-  an). Beim Ersetzen und Kopieren gilt die Hauptgruppe, und die Seite sagt es.
+  an). Beim Ersetzen und Kopieren gilt die Hauptgruppe, und die Seite sagt es. Immer wenn die Gruppe danach eine andere ist, auch weil der Besitzer wechselt,
+  dürfen Gruppe und alle anderen nur noch, was vorher beide durften (aus 0640 und 0604 wird 0600): In der neuen Gruppe können andere Personen sein, und wer in der alten war, zählt
+  jetzt zu allen anderen.
 - **Datei mit Rechten 000,** die dem Konto gehört: Verschieben und Löschen gehen, Lesen nicht. Die Seite rät, erst die Rechte zu ändern. root liest sie nicht.
 - **Ordner von root im Papierkorb des Kontos** (von früher oder vom Konto dorthin gelegt): Das Konto kann ihn nicht leeren. Er bleibt liegen, die Seite
   nennt ihn mit `denied`. Das Aufräumen nach 30 Tagen überspringt ihn.
 - **Verschieben zwischen Konten,** auch zwischen root und einem Konto: immer Kopieren über GateControl, danach kommt das Original in den Papierkorb seiner Seite.
   Die Kopie gehört dem Konto am Ziel. Das sagt die Seite vorher.
 - **Neues, das root oder einem dritten Konto gehören soll,** in einem Ordner nach Zeile 6: Weg über `move()` mit `give`, wie heute.
-- **Zusatzrechte (ACL)** zeigt SFTP nicht. Käme ein Konto nur ihretwegen durch, gilt Zeile 4.
+- **Zusatzrechte (ACL)** zeigt SFTP nicht. Käme ein Konto nur ihretwegen durch, gilt Zeile 4. Dürfen andere über sie schreiben, sieht es aus wie ein Schreibrecht der
+  eigenen Gruppe. Darum reicht „allein in der Gruppe“ nie, wenn Inhalte an ein anderes Konto gehen (`_mayOwn`).
+- **Bekannte Grenze, Zusatzrechte beim Löschen und Umbenennen:** `shared()` verlässt sich bei einem normalen Konto und im Kanal eines Kontos weiter auf „allein in der
+  Gruppe“, sonst würde bei umask 002 Gewöhnliches abgelehnt. Im schlimmsten Fall tauscht jemand, der nur über Zusatzrechte schreiben darf, genau in diesem Augenblick einen
+  Ordner, und eine gleichnamige andere Datei desselben Kontos wird endgültig gelöscht oder umbenannt. Fremde Inhalte bekommt dadurch niemand, und root ist nicht betroffen.
+- **Bekannte Grenze, Kopien von Dateien mit Zusatzrechten:** Die Zusatzrechte selbst gehen nicht mit. SFTP nennt bei solchen Dateien an der Stelle der Gruppenrechte die Obergrenze
+  der Zusatzrechte. Die Gruppe kann an der Kopie deshalb mehr dürfen als am Original.
 
 ### Ende, Protokoll, Tests
 

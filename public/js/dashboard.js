@@ -260,7 +260,7 @@
     update_rolled_back: 'dashboard.fix_update', backup_failed: 'dashboard.fix_backup', backup_incomplete: 'dashboard.fix_backup',
     gateway_disk: 'dashboard.fix_gateway', waf_engine_missing: 'dashboard.fix_waf', gateway_vpn_cert_stale: 'dashboard.fix_gateway',
     license_offline: 'dashboard.fix_license', license_fallback: 'dashboard.fix_license', license_upgrade: 'dashboard.fix_license',
-    child_vpn: 'dashboard.vpndns.open', net_trial_stuck: 'dashboard.fix_logs', dhcp_nobody: 'dashboard.fix_gateway', sign_in_blocked: 'dashboard.fix_entry', list_empty: 'dashboard.fix_entry', account_off: 'dashboard.fix_users', vpn_pending: 'dashboard.fix_logs',
+    child_vpn: 'dashboard.vpndns.open', net_trial_stuck: 'dashboard.fix_logs', net_trial_waits: 'dashboard.fix_trial', dhcp_nobody: 'dashboard.fix_gateway', sign_in_blocked: 'dashboard.fix_entry', list_empty: 'dashboard.fix_entry', account_off: 'dashboard.fix_users', vpn_pending: 'dashboard.fix_logs',
   };
   var CHILD_WHY = {
     off: ['problems.child_vpn_off', 'problems.child_vpn_off_help'], device: ['problems.child_vpn_device', 'problems.child_vpn_device_help'],
@@ -345,6 +345,8 @@
         return { title: t('problems.sign_in_blocked', { entry: entryTitle(p.entry) }), detail: [t(p.reason === 'not_set_up' ? 'problems.sign_in_blocked_not_set_up' : 'problems.sign_in_blocked_detail')] };
       case 'net_trial_stuck':
         return { title: t('problems.net_trial_stuck'), detail: [t('problems.net_trial_stuck_detail')] };
+      case 'net_trial_waits':
+        return { title: t('problems.net_trial_waits'), detail: [t('problems.net_trial_waits_detail')] };
       case 'dhcp_nobody':
         return { title: t('problems.dhcp_nobody'), detail: [t('problems.dhcp_nobody_detail', { name: (p.gateway && p.gateway.name) || '?' })] };
       case 'waf_engine_missing':

@@ -9,7 +9,7 @@ const { McpError } = require('../../errors');
 const names = require('../../names');
 const plain = require('../../plain');
 const times = require('./times');
-const { GW, no, gateway, is, supports, later: laterAt, mayKnow, knows, line, homeOf, marks } = require('./homekit');
+const { GW, no, gateway, is, supports, later: laterAt, awayOnTrial, mayKnow, knows, line, homeOf, marks } = require('./homekit');
 const { MAX, looser, switched, wide, listsOf, timesOf } = require('./looser');
 
 const dns = () => require('../../../homeDns');
@@ -140,8 +140,8 @@ const there = (now) => { if (now.id === null) throw new McpError('not_found', { 
 const alsoVpn = (now) => (now.shared ? ['dns_shared_vpn'] : []);
 
 module.exports = {
-  'home.dns_switch': later({
-    route: 'PUT /gateways/:id/dns', partial: true, area: 'home', effect: 'change',
+  'home.dns_switch': {
+    route: 'PUT /gateways/:id/dns', partial: true, area: 'home', effect: 'change', trial: 'gateway_dns', notes: (p) => awayOnTrial(p, true),
     de: 'Werbefilter im Heimnetz ein- oder ausschalten', en: 'Switch the DNS filter of a home on or off', params: { gateway: GW, on: { type: 'boolean', say: 'true: on' } },
     state: ({ gateway: g }) => state(g, (s) => ({ on: s.enabled, lists: s.profiles[0].lists, profiles: s.profiles.slice(1).map((x) => ({ name: x.name, users: x.users, devices: x.devices, times: x.schedules.length })) }), { pauses: require('../../../homeInternet').runningOn(g).filter((x) => x.kind === 'pause').map((x) => x.name) }),
     plan(p, now, ctx) {
@@ -151,8 +151,8 @@ module.exports = {
       if (p.on) begin(p, now, ctx);
       const off = ['dns_off_names', ...(now.is.lists.length ? ['dns_off_lists'] : []), ...(now.is.profiles.length ? ['dns_off_profiles'] : []), ...(now.pauses.length ? ['dns_off_pauses'] : [])];
       return {
-        // alone in its request: without names the phone at home may not get here any more
-        target: target(now, 'on'), single: true, did: [p.on ? 'dns_on' : 'dns_off', { device: now.name }],
+        // on trial, and so alone in its request: without names the phone at home may not get here any more
+        target: target(now, 'on'), did: [p.on ? 'dns_on' : 'dns_off', { device: now.name }],
         lines: [line(p.gateway), ...(p.on ? [] : [...(now.is.lists.length ? [['no_longer_blocked', listsOf(now.is.lists), 'warn']] : []), ...now.is.profiles.map((x) => ['profile_ends', x.name, 'warn']), ...now.pauses.map((x) => ['pause_ends', x, 'warn'])])],
         warnings: [...(p.on ? ['dns_on_router'] : off), ...(now.home.length > 1 ? ['dns_whole_home'] : [])],
         undo: { function: 'home.dns_switch', params: { gateway: p.gateway, on: now.is.on } },
@@ -160,7 +160,7 @@ module.exports = {
     },
     reached: (p, now) => now.is.on === p.on,
     call: (p) => ({ params: { id: p.gateway }, body: { enabled: p.on } }), out: () => ({ changed: true }),
-  }),
+  },
   'home.dns_settings': later({
     route: 'PUT /gateways/:id/dns', partial: true, area: 'home', effect: 'change',
     de: 'Werbefilter: Anbieter, Aufzeichnung und VPN-Namen', en: 'DNS filter: provider, recording and VPN names',

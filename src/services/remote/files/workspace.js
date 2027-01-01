@@ -60,7 +60,7 @@ const limits = { mend: [300, 1000, 3000, 10000, 30000, 60000, 60000, 60000], gra
 // its parts go as well
 const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
-const ALL_BY_ACCOUNT = false; // steps 3 and 4 (docs „Mit den Rechten des Kontos ändern“)
+const OPENED_MAX = 1000; // texts opened as root (_wasOpened)
 const KNOWN_MS = 30 * 1000; // /etc/passwd and the like, read as root (_wayFor)
 const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'special', 'login', 'is_link', 'no_rights', 'into_itself', 'same_place', 'too_many', 'changed', 'no_place', 'not_file']);
 
@@ -138,6 +138,7 @@ class Workspace {
     this.mending = null; // the timer of _mend()
     this.leaving = null; // the end of a root that is still being waited for
     this.owed = []; // uploads of a root that broke off, whose old file still lies in the bin
+    this.opened = new Map(); // as root: path of a text (latin1) → whose it was and its rights, each time it was opened (_wasOpened)
     this.lastActive = Date.now();
   }
 
@@ -185,7 +186,7 @@ class Workspace {
 
   async _through(u) {
     await u.finishing;
-    if (!u.done && (u.cancelled || LEFT.has(this.why))) await u.cancel(this.sftp).catch(() => {}); // its part still lies there
+    if (!u.done && (u.cancelled || LEFT.has(this.why))) await this._cancel(u, this.sftp).catch(() => {}); // its part still lies there
     await this._giveBack(u, this.sftp);
   }
 
@@ -195,8 +196,9 @@ class Workspace {
     if (u.returning) { await u.returning; return; }
     if (!u.old) return;
     u.returning = (async () => {
-      const r = await u.giveBack(s, this.trash);
-      if (r && r.back) this.audit('restore', { path: show(r.back) });
+      const by = await this._channelOf(u, s);
+      const r = await u.giveBack(by.s, by.trash);
+      if (r && r.back) this.audit('restore', { path: show(r.back), ...(by.by ? { by: by.by } : {}) });
       if (r && r.kept) this._stillInBin(u);
     })();
     try { await u.returning; } catch (e) { if (s.closed) throw e; this._stillInBin(u, { code: e.code }); } finally { u.returning = null; }
@@ -205,7 +207,7 @@ class Workspace {
   /** The line that says where the old file lies: once, then nobody looks after it any more. */
   _stillInBin(u, more = {}) {
     if (!u.old) return;
-    this.audit('replace_broken', { path: show(u.target), in_bin: this._inBin(u.old.bin, u.old.id), ...more });
+    this.audit('replace_broken', { path: show(u.target), in_bin: this._inBin(u.old.bin, u.old.id), ...(u.who ? { by: show(Buffer.from(u.who.name)) } : {}), ...more });
     u.old = null;
   }
 
@@ -332,7 +334,7 @@ class Workspace {
       if (!u.orphan) { await this._giveBack(u, sftp).catch(() => {}); return; }
       u.leaving = true;
       try { await this._giveBack(u, sftp); } catch { u.leaving = false; return; }
-      u.cancel(sftp).then(() => { this.uploads.delete(u.id); }, () => { u.leaving = false; });
+      this._cancel(u, sftp).then(() => { this.uploads.delete(u.id); }, () => { u.leaving = false; });
     })));
     if (this.ended) throw new SftpError('ended');
     return sftp;
@@ -443,7 +445,7 @@ class Workspace {
     // one that is being finished comes to its end, the others go; a device that does not answer holds nobody up
     const leaving = atMost(limits.grace, Promise.all([...r.uploads.values()].map(async (u) => {
       await u.finishing;
-      await u.cancel();
+      await r._cancel(u, r.sftp);
       await r._giveBack(u, r.sftp);
     }).map((p) => p.catch(() => {})))).then(() => { r.close('root_over', why, true); });
     this.leaving = leaving;
@@ -556,8 +558,6 @@ class Workspace {
     if (!this.trash.root) return {};
     // it cannot be told: looking goes on, only changing something will be refused
     const { way, who } = await this._wayFor(s, path).catch((e) => { if (e.code !== 'account_unclear') throw e; return { way: 'move' }; });
-    // uploading and copying are still root's: only when all is the account's the page may say so
-    if (way === 'account' && !ALL_BY_ACCOUNT) return { way: 'move' };
     return { way, ...(way === 'account' || way === 'lost' ? { as: show(Buffer.from(who.name)) } : {}) };
   }
   /** As root: channels with the rights of the accounts whose folders are changed (account.js). Who is lost stays it. */
@@ -598,10 +598,12 @@ class Workspace {
   async _by(d, action, details, fn) {
     if (!d.by) return this._change(d.s, action, details, fn);
     try { return await this._change(d.s, action, { ...details, by: d.by }, fn); } catch (e) {
-      if (d.s.closed && !this.ended && !this.closing) throw new SftpError('account_lost');
+      if (this._lostIn(d)) throw new SftpError('account_lost');
       throw e;
     }
   }
+  /** The channel of an account is gone, and not because all of it ends */
+  _lostIn({ s, by }) { return !!by && !!s.closed && !this.ended && !this.closing; }
 
   _wayFor(s, path) {
     const a = this.accounts;
@@ -874,19 +876,63 @@ class Workspace {
     const asked = paths.join(pathOfId(dir), paths.nameOfId(id));
     // the folder the person saw: what is opened can be saved. A link in it is followed, and its target named
     await here(s, [paths.split(asked).dir]);
-    const [r, list] = await Promise.all([text.read(s, asked), this.write ? mounts.read(s) : null]);
+    const real = (await s.realpath(asked)).raw;
+    const by = await this._reader(s, real);
+    const [r, list] = await Promise.all([text.read(by.s, real), this.write ? mounts.read(s) : null]);
+    if (!r.path.equals(real)) throw new SftpError('moved');
     // another file and no link that leads there: the folder was exchanged
     if (!r.path.equals(asked) && (await s.lstat(asked)).type !== 'link') throw new SftpError('moved');
     this._still();
-    this.audit('open', { path: show(r.path), size: r.size });
+    this.audit('open', { path: show(r.path), size: r.size, ...(by.by ? { by: by.by } : {}) });
     const at = paths.split(r.path);
+    if (this.trash.root) this._wasOpened(r.path, r.rights);
     const danger = this.write ? this._dangerOf(list, r.path) : null;
-    const gap = !!danger && await this._gapIn(s, at.dir);
+    const gap = !!danger && await this._gapIn(by.s, at.dir, by.trash);
     return { text: r.text, latin1: r.latin1, stamp: r.stamp, mtime: r.mtime, locked: r.locked, rights: r.rights, danger, ...(gap ? { gap } : {}), dir: paths.idOf(at.dir), id: paths.idOf(at.name), ...(r.path.equals(asked) ? {} : { path: show(r.path) }) };
   }
 
   // the account connects again by itself (_mend)
   async _gapIn() { return false; }
+  /**
+   * Who takes the entry `a` out of the folder `dir`, and reads it → like _doer; foreign: it is in the folder of an account and not
+   * the account's to take. Only read (`takes` is false), a lost channel is no hindrance: looking goes on.
+   */
+  async _taker(s, dir, a, takes) {
+    const root = { s, trash: this.trash };
+    if (!this.trash.root) return root;
+    const d = await this._doer(s, dir).catch((e) => { if (takes || !['account_lost', 'account_unclear'].includes(e.code)) throw e; return root; });
+    return d.who && a.type === 'dir' && a.uid !== d.who.uid ? { ...root, foreign: true } : d;
+  }
+  /** What belongs to the account of the folder is read by it: a file that hangs holds up its channel and not that of root. */
+  _readerOf(d, e, s) { return d.who && e.uid === d.who.uid ? d.s : s; }
+
+  /**
+   * As root a text comes back from the editor, and what lies at its path may be another file by then, put there to get at the text.
+   * So it is remembered here whose it was; the page is not asked. rights given: another opening. → the Set of all of them | undefined
+   */
+  _wasOpened(path, rights = null) {
+    const { opened } = this.area || this;
+    const k = path.toString('latin1');
+    const was = opened.get(k);
+    if (rights === null) return was;
+    opened.delete(k); // the last one opened is the last one forgotten
+    // once something was forgotten it may have been this one: then nobody knows any more whose it was before
+    opened.set(k, (was || new Set(opened.forgot ? ['?'] : [])).add(rights));
+    if (opened.size > OPENED_MAX) { opened.delete(opened.keys().next().value); opened.forgot = true; }
+    return opened.get(k);
+  }
+  /**
+   * Who reads the file `p` (a real path): as root one that belongs to the account of its folder is read by that account, so that
+   * nothing is opened it may not see itself. Its channel cannot be had: looking goes on as root, with the care of openSame.
+   */
+  async _reader(s, p) {
+    const root = { s, trash: this.trash };
+    if (!this.trash.root) return root;
+    const a = await s.lstat(p);
+    if (a.type !== 'file') return root;
+    const d = await this._doer(s, paths.split(p).dir).catch((e) => { if (!['account_lost', 'account_unclear'].includes(e.code)) throw e; return root; });
+    return d.who && d.who.uid === a.uid ? d : root;
+  }
   /** What the page asks about before the first saving: 'login' (who may sign in) | 'system' | null */
   _dangerOf(list, path) {
     if (/\/authorized_keys2?$/.test(path.toString('latin1'))) return 'login';
@@ -924,7 +970,7 @@ class Workspace {
 
   async _giveUp(u) {
     const s = await this._sftp(); // the connection may be another one than it was begun with
-    await u.cancel(s).catch(() => {}); // its part goes after a day
+    await this._cancel(u, s).catch(() => {}); // its part goes after a day
     await this._giveBack(u, s);
   }
 
@@ -932,18 +978,50 @@ class Workspace {
     const s = await this._sftp();
     const d = pathOfId(dir);
     await here(s, [d]);
-    const own = await this._newOwner(s, d, owner);
+    if (like && this.trash.root) {
+      // whose the text was is what was seen here, not what the page says. Not known any more, or texts of several were opened at this
+      // path: then only root may read the copy
+      const was = [...this._wasOpened(paths.join(d, like.name)) || []];
+      const { rights } = like;
+      if (!rights || !was.includes(text.rightsOf(rights)) || was.some((r) => (text.rightsIn(r) || {}).uid !== rights.uid)) Object.assign(like, { rights: null, unknown: true });
+    }
+    const by = await this._uploader(s, d, name, { taken, owner, like, stamp });
+    const own = by.who ? null : await this._newOwner(s, d, owner);
     let u = null;
     for (let n = 1; !u; n++) {
-      try { u = await Upload.start(s, { dir: d, name: n === 1 ? name : numbered(name, n), size, replace: taken === 'replace', owner: own, trash: this.trash, stamp, like }); } catch (e) {
+      try { u = await Upload.start(by.s, { dir: d, name: n === 1 ? name : numbered(name, n), size, replace: taken === 'replace', owner: own, trash: by.trash, stamp, like }); } catch (e) {
+        if (this._lostIn(by)) throw new SftpError('account_lost');
+        // the bin that is missing is not that of root: another name helps (page)
+        if (by.who && e.code === 'no_trash') throw new SftpError('no_own_trash');
         if (taken !== 'both' || (e.code !== 'exists' && e.code !== 'is_folder') || n >= 99) throw e;
       }
     }
+    u.who = by.who || null;
     // ended meanwhile: its part does not stay
     try { this._still(); } catch (e) { await atMost(limits.grace, u.cancel()); throw e; }
     this.uploads.set(u.id, u);
     return { upload: u.id, part: PART_BYTES, name: show(paths.split(u.target).name) };
   }
+
+  /**
+   * Who brings a file into the folder `d`: as root in the folder of an account that account, unless the file is to belong to somebody
+   * else, or what it replaces or takes its rights from is not the account's (_doer).
+   */
+  async _uploader(s, d, name, { taken, owner, like, stamp = null }) {
+    const root = { s, trash: this.trash };
+    if (!this.trash.root) return root;
+    const at = (n) => s.lstat(paths.join(d, n)).catch((e) => { if (e.code !== 'not_found') throw e; return null; });
+    const [old, model] = await Promise.all([taken === 'replace' ? at(name) : null, like ? at(like.name) : null]);
+    // a text: everything that was opened at its path was the account's. Its contents go out before the stamp is compared
+    const was = like || stamp !== null ? [...this._wasOpened(paths.join(d, like ? like.name : name)) || ['']].map((r) => (text.rightsIn(r) || { uid: 0 }).uid) : [];
+    if (!old && !like && owner !== 'folder') return root;
+    const by = await this._doer(s, d);
+    return by.who && [old && old.uid, model && model.uid, ...was].every((x) => x == null || x === by.who.uid) ? by : root;
+  }
+  /** Its part goes, over the channel it was made with: root does not touch it by its path in the folder of an account. */
+  async _cancel(u, s) { const by = await this._channelOf(u, s); return u.cancel(by.s, by.trash); }
+  /** The channel an upload was begun over, or the one of now that has its place; "account_lost": nobody goes on for an account. */
+  async _channelOf(u, s) { return u.who ? this._as(u.who) : { s, trash: this.trash }; }
 
   /** The upload on the connection of now. */
   async _upload(id) {
@@ -951,7 +1029,8 @@ class Workspace {
     const u = typeof id === 'string' ? this.uploads.get(id) : null;
     if (!u) throw new SftpError('not_found');
     await u.returning; // its old file is just coming back
-    if (u.sftp !== s) await u.attach(s, this.trash);
+    const by = await this._channelOf(u, s);
+    try { if (u.sftp !== by.s) await u.attach(by.s, by.trash); } catch (e) { if (this._lostIn(by)) throw new SftpError('account_lost'); throw e; }
     return u;
   }
 
@@ -962,7 +1041,7 @@ class Workspace {
       const u = await this._upload(id);
       let left = PART_BYTES;
       const limited = (async function* () { for await (const d of steady(source, limits.stall)) { left -= d.length; if (left < 0) throw new SftpError('too_large'); yield d; } })();
-      return { at: await u.append(at, limited) };
+      try { return { at: await u.append(at, limited) }; } catch (e) { if (this._lostIn({ s: u.sftp, by: u.who })) throw new SftpError('account_lost'); throw e; }
     } finally { free(); }
   }
 
@@ -971,17 +1050,23 @@ class Workspace {
     this._writing();
     const u = await this._upload(id);
     if (stamp !== null) { if (u.stamp === null || !text.isStamp(stamp)) throw new SftpError('invalid'); u.stamp = stamp; }
-    const p = await this._change(u.sftp, 'upload', { path: show(u.target), size: u.size, ...(u.replace ? { replaced: true } : {}) }, () => u.finish(() => this._still()));
+    const p = await this._by({ s: u.sftp, by: u.who ? show(Buffer.from(u.who.name)) : undefined }, 'upload', { path: show(u.target), size: u.size, ...(u.replace ? { replaced: true } : {}) }, () => u.finish(() => this._still())).catch((e) => {
+      // nobody goes on for the account: what lies in its bin is said, and comes back with the next „Als Administrator“
+      if (e.code === 'account_lost') { this._left(u); this.uploads.delete(id); }
+      throw e;
+    });
     this.uploads.delete(id);
     this._forget(p);
-    return { id: paths.idOf(paths.split(p).name), ...(u.saved ? { stamp: u.saved } : {}), ...(u.tight ? { tight: true } : {}), ...(u.keptRoot ? { root: 1 } : {}), ...(u.special ? { special: 1 } : {}) };
+    return { id: paths.idOf(paths.split(p).name), ...(u.saved ? { stamp: u.saved } : {}), ...(u.tight ? { tight: true } : {}), ...(u.keptRoot ? { root: 1 } : {}), ...(u.special ? { special: 1 } : {}), ...(u.otherGroup ? { group: 1 } : {}) };
   }
 
   async uploadCancel(id) {
     const s = await this._sftp();
     const u = typeof id === 'string' ? this.uploads.get(id) : null;
     if (!u) throw new SftpError('not_found');
-    await u.cancel(s); // the connection may be another one than it was begun with
+    let by;
+    try { by = await this._channelOf(u, s); } catch (e) { if (!['account_lost', 'account_none'].includes(e.code)) throw e; this._left(u); this.uploads.delete(id); return {}; }
+    await u.cancel(by.s); // the connection may be another one than it was begun with
     await this._giveBack(u, s);
     this.uploads.delete(id);
     return {};
@@ -1068,16 +1153,35 @@ class Workspace {
     try {
       const s = await this._sftp();
       return await this._outgoing('download', t.name, { zip: true, count: t.zip.files, ...(t.count > 1 ? { chosen: t.count } : {}), ...(t.count > 1 && t.links.length ? { links: t.links.slice(0, 20).map((x) => x.to), ...(t.links.length > 20 ? { more_links: t.links.length - 20 } : {}) } : {}) }, async () => {
-        const body = zip.pack(s, t.zip, { lang: t.lang, still: () => this._still() });
+        const body = zip.pack(s, t.zip, { lang: t.lang, still: () => this._still(), reader: this._readers(s) });
         return { size: 0, path: t.path, body, close: async () => { await body.return(); } };
       });
     } finally { t.drop(); }
   }
 
+  /** For a ZIP: who reads the file `e` of it → Sftp. Asked once for each folder. */
+  _readers(s) {
+    if (!this.trash.root) return null;
+    const of = new Map();
+    return async (e) => {
+      const { dir } = paths.split(e.src);
+      const k = dir.toString('latin1');
+      if (!of.has(k)) of.set(k, this._taker(s, dir, { type: 'file' }, false));
+      return this._readerOf(await of.get(k), e, s);
+    };
+  }
+
   /** → { name, size, body, close } — the end of body (or close) writes the log: whole or broken. */
   async download(dir, id, action = 'download') {
     const name = paths.nameOfId(id);
-    return this._outgoing(action, name, {}, async () => download(await this._sftp(), paths.join(pathOfId(dir), name)));
+    const more = {};
+    return this._outgoing(action, name, more, async () => {
+      const s = await this._sftp();
+      const real = (await s.realpath(paths.join(pathOfId(dir), name))).raw; // a link: what it leads to
+      const d = await this._reader(s, real);
+      if (d.by) more.by = d.by;
+      try { return await download(d.s, real); } catch (e) { if (this._lostIn(d)) throw new SftpError('account_lost'); throw e; }
+    });
   }
 
   /** make() → { size (0: not known), path, body, close }; more: goes into the log as well. */
@@ -1156,12 +1260,12 @@ class RootArea extends Workspace {
   }
 
   /** What root left in the bin when it broke off: the next root of the same area brings it back. */
-  _owes(u) { if (!this.area.ended) this.area.owed.push({ target: u.target, old: u.old, part: u.done ? null : u.part }); }
-  bringBack({ target, old, part }) {
-    const u = Object.assign(new Upload(), { target, old, cancelled: true, done: true, leaving: true });
+  _owes(u) { if (!this.area.ended) this.area.owed.push({ target: u.target, old: u.old, part: u.done ? null : u.part, who: u.who || null }); }
+  bringBack({ target, old, part, who = null }) {
+    const u = Object.assign(new Upload(), { target, old, who, cancelled: true, done: true, leaving: true });
     this.uploads.set(u, u); // the end of root waits for it
     // its part is gone though nobody took it away: it did get the name
-    const placed = part ? this.sftp.lstat(part).then(() => false, (e) => { if (e.code === 'not_found') return true; throw e; }) : Promise.resolve(false);
+    const placed = part ? this._channelOf(u, this.sftp).then((by) => by.s.lstat(part)).then(() => false, (e) => { if (e.code === 'not_found') return true; throw e; }) : Promise.resolve(false);
     return placed.then((is) => { u.placed = is; return this._giveBack(u, this.sftp); }).then(() => { this.uploads.delete(u); }, () => { this._left(u); });
   }
 
@@ -1172,7 +1276,7 @@ class RootArea extends Workspace {
   }
 
   /** Would a break while something is replaced here leave it in the bin until somebody becomes root again? */
-  async _gapIn(s, dir) { return !canAtOnce(s) || !(await this.trash.isPrivate(dir)); }
+  async _gapIn(s, dir, trash) { return !canAtOnce(s) || !(await trash.isPrivate(dir)); }
 
   _name(uid) { return uid == null ? null : show(Buffer.from(this.names.get(uid) || String(uid))); }
   _ownerOf(e) { return { owner: this._name(e.uid) }; }

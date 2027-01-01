@@ -1,5 +1,54 @@
 # Changelog
 
+## [1.399.0] — 2027-01-01
+
+### Features
+- Werbefilter und Notleitung gelten bei Claude Code erst drei Minuten auf Probe (#771)
+
+---
+
+## [1.398.0] — 2027-01-01
+
+### Features
+- „Als Administrator“ kopiert, verschiebt und lädt herunter mit den Rechten des Kontos, dem der Ordner gehört (#779)
+
+---
+
+## [1.397.0] — 2027-01-01
+
+### Features
+- Verbünde, Domains und Scan-Ziele stehen in der Sicherung (#787)
+
+---
+
+## [1.396.0] — 2027-01-01
+
+### Features
+- „Als Administrator“ lädt hoch und speichert in Ordnern anderer mit den Rechten dieses Kontos (#773)
+
+---
+
+## [1.395.4] — 2027-01-01
+
+### Fixes
+- Zeitregeln werden beim Einspielen einer Sicherung zugeordnet (#784)
+
+---
+
+## [1.395.3] — 2027-01-01
+
+### Fixes
+- Beim Ersetzen als Administrator stammen Besitzer und Rechte immer von der ersetzten Datei (#782)
+
+---
+
+## [1.395.2] — 2027-01-01
+
+### Fixes
+- Zwei Gateways im selben Heimnetz vergeben nicht mehr unbemerkt beide Adressen (#774)
+
+---
+
 ## [1.395.1] — 2027-01-01
 
 ### Fixes

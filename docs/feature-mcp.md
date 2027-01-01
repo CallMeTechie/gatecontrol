@@ -311,7 +311,8 @@ Alles fragt immer, auch im Vollzugriff.
 
 | Funktion | Rückweg |
 |---|---|
-| `home.dns_switch` (allein in ihrer Anfrage), `home.dns_exceptions`, `home.dns_standard` | alte Werte |
+| `home.dns_switch`, `home.backup_line` (beide auf Probe, `docs/feature-net-trial.md`) | alte Werte |
+| `home.dns_exceptions`, `home.dns_standard` | alte Werte |
 | `home.dns_settings` (Quad9 oder Cloudflare, Rückfall, Aufzeichnen, VPN-Namen) | alte Werte; keiner, wenn vorher ein eigener DNS-Server eingetragen war |
 | `home.profile_add`, `home.profile_change` | löschen, alte Werte |
 | `home.profile_delete` | keiner |
@@ -327,6 +328,30 @@ Alles fragt immer, auch im Vollzugriff.
 - **Gleiche Antworten:** Ohne „persönlich“ sagt Claude Code niemand vorab, dass es schon so eingestellt ist; die Person wird gefragt und sieht es. Ohne „Nachsehen“ sind die Funktionen für Fernseher zu (`refused`).
 - **Profile und `home.tv_sign_out`** brauchen das Recht „persönlich“ und stehen bis dahin auf `not_available_yet`.
 - **Nur in GateControl selbst:** ein eigener DNS-Server (er sähe jede Abfrage und könnte sie umleiten) und einen Fernseher einer Person geben. Fernseher und Anmeldungen der Person selbst fasst Claude nicht an (`own_device`, `refused`).
+
+### Adressen, Ausfallschutz und WLAN-Wächter (F5b)
+
+Alles fragt immer, auch im Vollzugriff. Ein- und Ausschalten der Adressvergabe und des Haus-Failovers stehen allein in ihrer Anfrage.
+
+| Funktion | Rückweg |
+|---|---|
+| `home.dhcp_settings` (Bereich, Ausnahmen, Dauer, DNS), `home.dhcp_fixed`, `home.dhcp_partners` | alte Werte; keiner, wenn vorher ein eigener DNS-Server eingetragen war |
+| `home.dhcp_prepare`, `home.dhcp_start` | ausschalten |
+| `home.dhcp_stop` | vorbereitet: wieder vorbereiten; eingeschaltet: keiner |
+| `home.dhcp_take_over` (drittes Gateway springt ein) | keiner |
+| `home.house_settings`, `home.house_devices`, `home.house_on`, `home.house_off`, `home.house_share_on`, `home.house_share_off` | alte Werte, Gegenstück |
+| `home.backup_line_limits` (Prüfabstand, Datenvolumen; ohne Probe) | alte Werte |
+| `home.wlan_guard_switch`, `home.wlan_guard_device`, `home.wlan_sensor` (ohne Probe: Er beobachtet nur) | alte Werte; keiner, wenn dabei ein anderer Wächter ausgeht oder ein Gerät nicht mehr beobachtet wird |
+
+- **Der Dienst prüft vor der Frage.** `finalize` (Adressvergabe) und `planned` (Haus-Failover) rechnen dasselbe wie beim Speichern; sein Kürzel steht als `reason` in der Antwort.
+- **Nur ein Gateway vergibt Adressen.** `home.dhcp_start` lehnt ab, wenn ein anderes im Heimnetz die Rolle hat, auch wenn beide vorher schon vorbereitet waren.
+- **Ausschalten sagt, wer danach Adressen vergibt:** niemand, bis der Heimrouter es wieder tut. Solange das Haus-Failover an ist, wird es abgelehnt (`house_is_on`).
+- **Adressen gehören nur einem.** Feste Adressen anderer Gateways und die des eingeschalteten Haus-Failovers lehnt der Dienst ab, im Bereich wie als feste Adresse. Hat ein Gerät die Adresse gerade, nennt die Seite es.
+- **Partner** bleiben, solange das erste Gateway offline ist (`ha_first_offline`): Einer von ihnen vergibt dann die Adressen und hörte sofort auf.
+- **Datenvolumen der Notleitung** sperrt den Tunnel, wenn es verbraucht ist. Senken warnt; läuft das Gateway gerade darüber und wäre es damit verbraucht, wird es abgelehnt (`used_up`).
+- **Ohne „persönlich“** sagt niemand vorab, dass ein Gerät eine Adresse hat oder ein Gerät von Gästen ausgewählt ist: Die Person wird gefragt und liest, dass es so nicht geht.
+- **Geräte** (feste Adresse, Haus-Failover, beobachtet) brauchen „persönlich“. Listen schickt GateControl ganz: Was andere Geräte betrifft, bleibt.
+- **Nur in GateControl selbst:** eigene DNS-Server für die Geräte und die Auswahl der eigenen Funknetze für den Sensor.
 
 ### Webadressen und Hosts (F2)
 

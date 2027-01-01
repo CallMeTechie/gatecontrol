@@ -649,6 +649,6 @@ function view(peerId) {
 
 module.exports = {
   normalizeSettings, patchField, finalize, configPayload, ingest, parseEvent, prune, view, events, badge, statusOf,
-  lineOf, onBackup, lineLossNear, homeKey, pushFor, settingsOf, autoAddress,
+  lineOf, volumeOf, onBackup, lineLossNear, homeKey, pushFor, settingsOf, autoAddress,
   UplinkError, DEFAULTS, MIN_GATEWAY, CAPABILITY, CORRELATE_MS, RETENTION_DAYS, MAX_EVENTS,
 };

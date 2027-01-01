@@ -27,6 +27,8 @@ function supports(id, what) {
 const away = (g, home) => (home ? homeOf(g) : [g]).filter((id) => !online(id));
 /** What is saved here reaches the gateway only when it is there. Shown and answered, never compared: it moves by itself. */
 const online = (id) => { const m = getDb().prepare('SELECT alive, last_seen_at FROM gateway_meta WHERE peer_id = ?').get(id); return !!m && m.alive === 1 && m.last_seen_at !== null; };
+/** For what runs on trial: while the gateway is away nothing begins there, and after three minutes the old state holds again. */
+const awayOnTrial = (p, home = false) => { const off = away(p.gateway, home); return !off.length ? [] : [off.includes(p.gateway) ? 'gateway_offline_trial' : 'gateway_offline_other']; };
 /** home: it goes for every gateway of the home, so every one of them has to be there. */
 const later = (e, { home = false } = {}) => ({
   ...e, notes: (p) => { const off = away(p.gateway, home); return !off.length ? [] : [off.includes(p.gateway) ? 'gateway_offline' : 'gateway_offline_other']; }, outcome: (r) => (r.arrived === false ? { ...(e.gone || {}), sum: 'home_later' } : null),
@@ -56,4 +58,4 @@ const line = (id) => ['gateway', { device: names.deviceOf(id) }];
 const homeOf = (g) => [...new Set([...require('../../../netwatch').homeIds(g).map(Number), Number(g)])].sort((a, b) => a - b);
 const marks = (l) => l.map(() => '?').join(',');
 
-module.exports = { GW, no, gateway, features, is, supports, online, later, mayKnow, mayLook, knows, line, homeOf, marks };
+module.exports = { GW, no, gateway, features, is, supports, online, later, awayOnTrial, mayKnow, mayLook, knows, line, homeOf, marks };

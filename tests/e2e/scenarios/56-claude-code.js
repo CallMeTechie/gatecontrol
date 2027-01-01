@@ -327,8 +327,13 @@ module.exports = (ctx) => {
         await look('home.forget_device', { gateway: ids.gateway, device: more.console }, 'Die Konsole ist verkauft.', ['Gerät im Heimnetz vergessen', 'das Profil „Kinder“ nicht mehr', 'gerade pausiert'], '43-heimnetz-vergessen');
         await look('home.switch', { gateway: ids.gateway, feature: 'internet_quality', on: true }, 'Wieder messen.', ['Internetqualität einschalten', 'viermal täglich', 'höchstens 12 GB am Tag', 'gerade offline'], '44-heimnetz-einschalten');
         await look('home.dns_switch', { gateway: ids.gateway, on: false }, 'Eine Seite geht nicht auf.', ['Werbefilter ausschalten', 'Steht das Gateway noch als DNS-Server im Router', 'Kinder', 'Mia Beispiel'], '45-filter-aus');
+        await look('home.backup_line', { gateway: ids.gateway, on: true, router: '192.168.9.1' }, 'Damit die Alarme auch ohne Anschluss ankommen.', ['Notleitung einschalten', '3 Minuten auf Probe', '192.168.9.1/24', 'Die Probe beginnt dort erst'], '49-notleitung');
         await look('home.profile_change', { gateway: ids.gateway, profile: 'Kinder', times: 'mon-fri 21:00-07:00 all; sat,sun 22:00-08:00 games', allow_add: 'lernen.example.com' }, 'In den Ferien darf es später werden.', ['Mo–Fr 20:00–21:00: nicht mehr alles gesperrt', 'Sa, So 22:00–08:00: soziale Netzwerke', 'weniger gesperrt als bisher'], '46-filterprofil');
         await look('home.profile_delete', { gateway: ids.gateway, profile: 'Kinder' }, 'Wird nicht mehr gebraucht.', ['Mia Beispiel', 'Regeln des Standardprofils', 'Seiten für Erwachsene'], '47-filterprofil-weg');
+        await look('home.dhcp_settings', { gateway: ids.gateway, range_start: '192.168.1.60', range_end: '192.168.1.99', new_hours: 6, dns: 'router' }, 'So bleiben oben Adressen frei.', ['Adressvergabe einstellen', '192.168.1.60 – 192.168.1.99', '6 Stunden', 'Der Werbefilter wirkt für sie nicht mehr'], '52-adressbereich');
+        await look('home.dhcp_stop', { gateway: ids.gateway }, 'Der Router soll es wieder machen.', ['Adressvergabe ausschalten', 'Danach vergibt niemand mehr Adressen', 'lässt sich nicht zurücknehmen'], '53-adressvergabe-aus');
+        await look('home.house_settings', { gateway: ids.gateway, month_mb: 5000, guests: true }, 'Der Tarif hat jetzt mehr Volumen.', ['Haus-Failover einstellen', '5000 MB', 'für das ganze Heimnetz'], '54-haus');
+        await look('home.wlan_guard_switch', { gateway: ids.gateway, on: false }, 'Es kommen zu viele Meldungen.', ['WLAN-Wächter ausschalten', 'meldet das danach niemand mehr'], '55-wlan-waechter');
         await look('home.tv_to_household', { tv: more.tv }, 'Der Fernseher steht im Wohnzimmer.', ['tv-wohnzimmer', 'nicht mehr zu sehen', 'filme.example.com', 'fotos.example.com', 'Wer vor dem Fernseher sitzt', 'nur von Hand'], '48-fernseher');
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
@@ -355,6 +360,31 @@ module.exports = (ctx) => {
         await page.click('.clc-askbuttons a');
         step('claude: the log knows', await has('Zurückgenommen', '.clc-log') && await has('Rückgängig: Name eines Geräts geändert', '.clc-log'));
         await page.click('.clc-logtop .btn');
+
+        // a gateway on trial: it is away, comes back and has the change, and goes back
+        await world({ claude: { calm: true } });
+        const filter = await change('home.dns_switch', { gateway: ids.gateway, on: false }, 'Eine Seite geht nicht auf.');
+        await page.goto(`${B}/claude-code/${filter.request}`);
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: gateway on trial: away, so it has not begun', await has('Die Probe hat noch nicht begonnen', '.clc-clock h3') && await has('pi-keller ist offline') && await until(() => document.querySelector('.clc-askbuttons .btn-primary').disabled));
+        await pics('50-gateway-offline');
+        await world({ claude: { trial: 'gateway' } });
+        step('claude: gateway on trial: it has the change: „Passt so“', await has('Funktioniert alles?', '.clc-clock h3') && await has('im WLAN eine Seite') && await until(() => !document.querySelector('.clc-askbuttons .btn-primary').disabled));
+        await page.click('.clc-askbuttons button:has-text("Jetzt zurückstellen")');
+        step('claude: gateway on trial: put back, and says that the gateway has not confirmed it yet', await has('Der alte Stand gilt wieder') && await has('pi-keller hat den alten Stand noch nicht bestätigt'));
+        await pics('51-gateway-zurueck');
+        // the backup line jumps in while it is on trial: nothing goes back by itself
+        const emergency = await change('home.backup_line', { gateway: ids.gateway, on: true, router: '192.168.9.1' }, 'Damit die Alarme auch ohne Anschluss ankommen.');
+        await page.goto(`${B}/claude-code/${emergency.request}`);
+        await page.click('.clc-askbuttons .btn-primary');
+        await has('Funktioniert alles?', '.clc-clock h3') || await has('Das Gateway übernimmt die Änderung', '.clc-clock h3');
+        await world({ claude: { trial: 'line' } });
+        step('claude: gateway on trial: on the backup line it waits for the main line, and putting back by hand warns', await has('Zurückgestellt wird, sobald der Hauptanschluss wieder läuft', 'h3') && await has('ist es weg, bis der Hauptanschluss wieder läuft') && await visible(page, '.clc-askbuttons button:has-text("Trotzdem jetzt zurückstellen")'));
+        await pics('57-wartet-auf-hauptanschluss');
+        await world({ claude: { trial: 'line_over' } });
+        await world({ claude: { trial: 'over' } });
+        step('claude: gateway on trial: the main line is back, so is the old state', await has('Der alte Stand gilt wieder'));
+        await page.goto(`${B}/peers/${claude.id}/claude`);
 
         // ── Stopping ──
         await page.click('#clc-body .clc-red:has-text("Stoppen")');

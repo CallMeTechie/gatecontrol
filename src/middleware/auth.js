@@ -69,6 +69,16 @@ function rejectSession(req, res) {
   return respond();
 }
 
+/**
+ * The access a request comes with → { token, service } | null. Two kinds of keys lead to one: its own (`gc_`), and the narrow
+ * one of the VPN service on its PC (`gcs_`, services/serviceKeys.js; `service` then says which). Every check of the access is
+ * the same for both, in requireAuth; what the narrow one may less is asked there as well.
+ */
+function accessOf(req) {
+  const token = getTokens().authenticate(extractToken(req));
+  return token ? { token, service: null } : require('../services/serviceKeys').authenticate(req);
+}
+
 function requireAuth(req, res, next) {
   req.sessionUser = null;
   // Defensive resets to prevent prototype pollution CSRF bypass
@@ -76,6 +86,7 @@ function requireAuth(req, res, next) {
   req.tokenId = null;
   req.tokenScopes = null;
   req.tokenDeviceRole = null;
+  req.tokenService = false;
 
   // First check session auth. The session only stores the userId, so the
   // account is re-checked on every request: a deleted or disabled user must
@@ -92,50 +103,55 @@ function requireAuth(req, res, next) {
   // Then check API token auth (only for /api/ routes)
   const fullUrl = req.originalUrl || (req.baseUrl + req.path);
   if (fullUrl.startsWith('/api/')) {
-    const rawToken = extractToken(req);
-    if (rawToken) {
-      const tokenRecord = getTokens().authenticate(rawToken);
-      if (tokenRecord) {
-        // If token is assigned to a user, check user is enabled
-        if (tokenRecord.user_id) {
-          const users = require('../services/users');
-          if (!users.isEnabled(tokenRecord.user_id)) {
-            const device = require('../services/deviceAccess');
-            if (device.isApp(req.baseUrl + req.path)) return device.refuse(res, 'account_disabled');
-            return res.status(403).json({ ok: false, error: 'User account is disabled' });
-          }
+    const access = accessOf(req);
+    if (access) {
+      const tokenRecord = access.token;
+      // If token is assigned to a user, check user is enabled
+      if (tokenRecord.user_id) {
+        const users = require('../services/users');
+        if (!users.isEnabled(tokenRecord.user_id)) {
+          const device = require('../services/deviceAccess');
+          if (device.isApp(req.baseUrl + req.path)) return device.refuse(res, 'account_disabled');
+          return res.status(403).json({ ok: false, error: 'User account is disabled' });
         }
-
-        // Its device is switched off or ran out: the access rests (services/deviceAccess.js)
-        const device = require('../services/deviceAccess');
-        if (device.resting(tokenRecord) && !device.mayWhileResting(req.method, req.baseUrl + req.path)) return device.refuse(res);
-
-        // Filter scopes by user role (if assigned)
-        let effectiveScopes = tokenRecord.scopes;
-        if (tokenRecord.user_id) {
-          const users = require('../services/users');
-          const user = users.getById(tokenRecord.user_id);
-          if (user) {
-            effectiveScopes = users.filterScopesForRole(tokenRecord.scopes, user.role);
-          }
-        }
-
-        // Check scope for this request
-        const fullPath = req.baseUrl + req.path;
-        if (!getTokens().checkScope(effectiveScopes, fullPath, req.method)) {
-          return res.status(403).json({ ok: false, error: 'Token does not have permission for this resource' });
-        }
-
-        // Mark request as token-authenticated
-        req.tokenAuth = true;
-        req.tokenId = tokenRecord.id;
-        req.tokenScopes = effectiveScopes;
-        req.tokenPeerId = tokenRecord.peer_id || null;
-        req.tokenUserId = tokenRecord.user_id || null;
-        // 'household': the core only hands it what plugins declare for household devices (services/household.js)
-        req.tokenDeviceRole = tokenRecord.device_role === 'household' ? 'household' : 'personal';
-        return next();
       }
+
+      // Its device is switched off or ran out: the access rests (services/deviceAccess.js)
+      const device = require('../services/deviceAccess');
+      if (device.resting(tokenRecord) && !device.mayWhileResting(req.method, req.baseUrl + req.path)) return device.refuse(res);
+
+      // Filter scopes by user role (if assigned)
+      let effectiveScopes = tokenRecord.scopes;
+      if (tokenRecord.user_id) {
+        const users = require('../services/users');
+        const user = users.getById(tokenRecord.user_id);
+        if (user) {
+          effectiveScopes = users.filterScopesForRole(tokenRecord.scopes, user.role);
+        }
+      }
+
+      // Check scope for this request
+      const fullPath = req.baseUrl + req.path;
+      if (!getTokens().checkScope(effectiveScopes, fullPath, req.method)) {
+        return res.status(403).json({ ok: false, error: 'Token does not have permission for this resource' });
+      }
+
+      // The key of a VPN service: a few paths, only on the PC of the device
+      const serviceKeys = require('../services/serviceKeys');
+      const refused = serviceKeys.refusal(access, req);
+      if (refused) return res.status(403).json(refused);
+      serviceKeys.used(access.service, req.ip);
+
+      // Mark request as token-authenticated
+      req.tokenAuth = true;
+      req.tokenService = access.service !== null;
+      req.tokenId = tokenRecord.id;
+      req.tokenScopes = effectiveScopes;
+      req.tokenPeerId = tokenRecord.peer_id || null;
+      req.tokenUserId = tokenRecord.user_id || null;
+      // 'household': the core only hands it what plugins declare for household devices (services/household.js)
+      req.tokenDeviceRole = tokenRecord.device_role === 'household' ? 'household' : 'personal';
+      return next();
     }
     return res.status(401).json({ ok: false, error: 'Unauthorized' });
   }
@@ -285,4 +301,4 @@ function homeFor(user) {
   return user && user.role === 'admin' ? '/dashboard' : '/profile';
 }
 
-module.exports = { requireAuth, requireAdmin, requireAdminSession, requirePerson, guestOnly, safeReturnTo, safeGatewayLink, safePlanLink, safeWatchLink, safeApprovalsLink, SELF_SERVICE_PATHS, extractToken, isAdminSession, sessionAllowed, homeFor };
+module.exports = { requireAuth, requireAdmin, requireAdminSession, requirePerson, guestOnly, safeReturnTo, safeGatewayLink, safePlanLink, safeWatchLink, safeApprovalsLink, SELF_SERVICE_PATHS, extractToken, accessOf, isAdminSession, sessionAllowed, homeFor };

@@ -280,7 +280,7 @@ function adoptOnRequest(req, res, next) {
 // routes check the rest). Everything else answers 403 household_not_allowed.
 const CLIENT_ALLOWED = [
   /^\/ping$/, /^\/permissions$/, /^\/register$/, /^\/config(?:\/check)?$/, /^\/peer\/hostname$/, /^\/heartbeat$/,
-  /^\/status$/, /^\/peer-info$/, /^\/policy$/, /^\/split-tunnel$/, /^\/dns-check$/, /^\/home-network$/,
+  /^\/status$/, /^\/peer-info$/, /^\/policy$/, /^\/service-key$/, /^\/split-tunnel$/, /^\/dns-check$/, /^\/home-network$/,
   /^\/speedtest(?:\/(?:download|upload))?$/, /^\/support-bundle$/,
   /^\/push(?:\/(?:ack|inbox|prefs|test))?$/,
   /^\/actions(?:\/[^/]+\/[^/]+)?$/, /^\/tiles$/, /^\/layout$/,
