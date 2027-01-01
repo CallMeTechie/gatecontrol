@@ -176,6 +176,10 @@ describe('a backup chosen for a home', () => {
     const g = file.data.home.gateways.find((x) => x.gateway === 'pi-dachboden');
     g.filter.profiles.push({ ...g.filter.profiles[1], id: 'neu1', name: 'Nur damals', people: [], macs: [] });
     g.filter.upstream = { ...g.filter.upstream, provider: 'custom', url_enc: 'nicht:zu:lesen' };
+    // (only one of them has seen the device; it is said once)
+    require('../src/services/netwatch').update(a, rowOf(a, TABLET).id, { ownerUserId: userId('anna') });
+    db.prepare('DELETE FROM netwatch_devices WHERE peer_id = ?').run(b);
+    assert.deepEqual(said(file).filter((x) => /gehört/.test(x)), ['Tablet gehört nicht mehr anna, sondern mia']);
     const [h] = home().look(file.data).homes;
     assert.deepEqual([h.unclear, h.same, h.profiles, h.url_lost], [true, false, ['Nur damals'], true]);
     await restore(file);

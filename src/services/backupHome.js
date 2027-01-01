@@ -177,7 +177,7 @@ function look(data) {
     const from = (f, ids) => settingsFrom(f, { user: (n) => { const id = user(n); return id > 0 ? id : null; }, device: idOf(h.home), home: ids });
     const each = ways(h).map(([ids, f]) => [ids, f && from(f, ids)]);
     const decided = devices.map((d) => ({ mac: d.mac, name: d.name, guest: d.guest ? 1 : 0, owner_user_id: user(d.person) }));
-    const changes = [...new Map(each.flatMap(([ids, to]) => require('./homeChoice').compare(ids, { settings: to, devices: decided }, more)).map((x) => [JSON.stringify(x), x])).values()];
+    const changes = [...new Map(each.flatMap(([ids, to]) => require('./homeChoice').compare(ids, { settings: to, devices: decided }, more, h.home)).map((x) => [JSON.stringify(x), x])).values()];
     const rows = devices.map((d) => [d, rowOf(h.home, d.mac)]);
     const had = new Set(now.flatMap((s) => s.profiles.slice(1)).map((p) => p.name.toLowerCase()));
     const ofDevices = (x) => x.key.startsWith('dev_');

@@ -267,9 +267,9 @@ const rowsOf = (home, macs) => macs.map((m) => db().prepare(`SELECT * FROM netwa
  * What changes in a home when other settings take the place of its own, as in losses(). to: { settings | null, devices: [{ mac, owner_user_id,
  * guest, name? }] }; more: names of people by number, for those who are nobody today
  */
-function compare(home, to, more = new Map()) {
+function compare(home, to, more = new Map(), wide = home) {
   const macs = to.devices.map((d) => d.mac);
-  const all = rowsOf(home, macs);
+  const all = rowsOf(wide, macs); // wide: the whole home, when this is about some of its gateways
   const then = { ids: home, filter: to.settings && { settings: to.settings }, devices: to.devices };
   const out = new Map();
   for (const ids of sidesOf(home)) {
