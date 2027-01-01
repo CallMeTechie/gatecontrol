@@ -169,6 +169,8 @@ function coreContext(type, details) {
   else if (type === 'assistant_watch_digest') collapseKey = 'assistant-watch:digest';
   else if (type === 'assistant_order_fired' && ORDER_ID_RE.test(String(d.orderId || ''))) collapseKey = `assistant-order:${d.orderId}`;
   else if (type === 'assistant_week_report') collapseKey = 'assistant-report';
+  // two gateways of one home: one notice, also when the first of them is gone
+  else if (type.startsWith('dhcp_') && d.dhcpKey === 'twice' && num(d.twice)) collapseKey = `dhcp-twice:${num(d.twice)}`;
   else if (type.startsWith('dhcp_') && peerId) collapseKey = `dhcp-${/^[a-z]{1,10}$/.test(String(d.dhcpKey || '')) ? d.dhcpKey : 'state'}:${peerId}`;
   return { peerId, name: name ? sanitize.line(name, 80) : null, collapseKey };
 }

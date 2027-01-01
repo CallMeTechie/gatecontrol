@@ -217,7 +217,12 @@ describe('two gateways hand out addresses: what is said before one of them stops
     assert.deepEqual(keys(view({ twice: [{ id: 2, name: 'a', online: false }] })), ['gdh.twice.then', 'gdh.twice.offline']);
     assert.deepEqual(keys(view({ twice: [{ id: 2, name: 'a', online: false }, { id: 3, name: 'b', online: true }] })), ['gdh.twice.then_more']);
   });
+  it('the other one reports a fault, or this one is offline itself', () => {
+    const other = (x) => view({ twice: [{ id: 2, name: 'a', online: true, ...x }] });
+    assert.deepEqual(keys(other({ trouble: true })), ['gdh.twice.then', 'gdh.twice.trouble']);
+    assert.deepEqual(keys({ ...other({}), online: false }), ['gdh.twice.then', 'gdh.twice.me_offline']);
+  });
   it('every sentence is there in both languages', () => {
-    for (const k of ['title', 'title_more', 'text', 'text_more', 'here', 'to', 'ask', 'then', 'then_more', 'fixed', 'fixed_one', 'partners', 'offline', 'ok', 'sent']) assert.ok(de['gdh.twice.' + k] && en['gdh.twice.' + k], k);
+    for (const k of ['me_offline', 'trouble', 'disabled', 'sent_later', 'title', 'title_more', 'text', 'text_more', 'here', 'to', 'ask', 'then', 'then_more', 'fixed', 'fixed_one', 'partners', 'offline', 'ok', 'sent']) assert.ok(de['gdh.twice.' + k] && en['gdh.twice.' + k], k);
   });
 });
