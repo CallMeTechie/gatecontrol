@@ -86,7 +86,8 @@ function second() {
 const due = () => H.db().prepare("UPDATE plugin_media_gone SET next_at = '2000-01-01'").run();
 const waiting = () => H.db().prepare('SELECT COUNT(*) AS n FROM plugin_media_gone').get().n;
 const work = async (area) => { for (let i = 0; i < 5; i++) { await areas.tick(); due(); await areas.scanArea(PID, area); } };
-/** The cache on this server is full: what is at its target goes here. */
+/** Nothing of what is at its target is here any more, and the cache on this server has room for only `room` bytes. */
+const ROOM = 100;
 async function full(fn) {
   await gc('media.areas.ensure', 'fuell');
   const big = await file('fuell', `gross-${++n}.bin`, 'x');
@@ -96,10 +97,12 @@ async function full(fn) {
   try {
     H.db().prepare("UPDATE plugin_media SET accessed_at = '2000-01-01T00:00:00.000Z'").run();
     for (let i = 0; i < 3; i++) await areas.tick();
+    H.db().prepare('UPDATE plugin_media SET bytes = ? WHERE id = ?').run(areas.cacheLimit() - ROOM, big);
     return await fn();
   } finally { H.db().prepare('DELETE FROM plugin_media WHERE id = ?').run(big); }
 }
 const everywhere = (id) => { const r = row(id); return { here: fs.existsSync(require('../src/services/plugins/media').fileOf(PID, id)), there: !!r.remote_key && fs.existsSync(path.join(disk, r.remote_key)), target: r.target_id }; };
+const key = (id) => row(id).remote_key;
 beforeEach(() => { areas._setDriverForTest(null); areas._resetHealthForTest(); });
 
 describe('two targets that are one place', () => {
@@ -172,7 +175,6 @@ describe('two targets that are one place', () => {
 });
 
 describe('not sure is no', () => {
-  const key = (id) => row(id).remote_key;
   /** One file of an area in blocks, noted at `t`, its deletion at `tid` due. */
   async function left(a, t) {
     await fresh(a);
@@ -184,17 +186,64 @@ describe('not sure is no', () => {
     areas.gone(tid, key(id));
     return id;
   }
-  it('a target whose path was changed since the last look is looked at again, and so is every one before a deletion', async () => {
-    const other = path.join(tmp, 'dritte');
-    fs.mkdirSync(other);
-    const t = targets.create('local', { label: 'Dritte', path: other }).id;
-    assert.equal(await areas.samePlace(tid, t, { plugin: PID, area: 'umgestellt' }), false);
-    const id = await left('umgestellt', t);
-    fs.rmSync(other, { recursive: true });
-    fs.symlinkSync(disk, other); // mounted there by now
-    areas._resetHealthForTest({ places: false }); due();
+  it('a folder that was not mounted at first: nothing is taken for granted from one file to the next', async () => {
+    const way = path.join(tmp, 'spaeter');
+    fs.mkdirSync(way);
+    const t = targets.create('local', { label: 'Später', path: way }).id;
+    assert.equal(await areas.samePlace(tid, t, { plugin: PID, area: 'spaet' }), false);
+    const id = await left('spaet', tid);
+    H.db().prepare('UPDATE plugin_media_gone SET target_id = ?').run(t);
+    fs.rmSync(way, { recursive: true });
+    fs.symlinkSync(disk, way); // mounted by now, and the same one
+    due();
     await areas.tick();
     assert.deepEqual([everywhere(id).there, waiting()], [true, 0]);
+  });
+  it('a run that broke off between: the file gets its name back', async () => {
+    const t = second();
+    const id = await left('abbruch', t);
+    const real = { [tid]: await targets.driverOf(targets.rowOf(tid)), [t]: await targets.driverOf(targets.rowOf(t)) };
+    let moves = 0;
+    areas._setDriverForTest(async (x) => (x === tid ? { ...real[tid], move: async (a, b) => { if (++moves > 1) throw new targets.StorageError('unreachable', 'gone'); return real[tid].move(a, b); } } : real[x]));
+    await areas.tick();
+    assert.deepEqual([everywhere(id).there, waiting()], [false, 1], 'it has the other name');
+    areas._setDriverForTest(null); areas._resetHealthForTest(); due();
+    await areas.tick();
+    assert.deepEqual([everywhere(id).there, waiting()], [true, 0]);
+    assert.deepEqual(there().filter((x) => x.includes('gone-')), []);
+  });
+  it('cloud storage, where nothing can be renamed: the same settings, and what a look right before says', async () => {
+    const t = second();
+    const id = await left('wolke', t);
+    const real = { [tid]: await targets.driverOf(targets.rowOf(tid)), [t]: await targets.driverOf(targets.rowOf(t)) };
+    areas._setDriverForTest(async (x) => ({ ...real[x], move: undefined }));
+    await areas.tick();
+    assert.deepEqual([everywhere(id).there, waiting()], [true, 0]);
+    const a = targets.create('local', { label: 'Eins', path: disk }).id;
+    assert.deepEqual([targets.samePoint(a, tid), targets.samePoint(t, tid)], [true, false]);
+  });
+  it('a big move through a small cache: never more here at once than it has room for', async () => {
+    const other = path.join(tmp, 'grosser');
+    fs.mkdirSync(other);
+    const t = targets.create('local', { label: 'Große', path: other }).id;
+    const a = await fresh('viele');
+    const ids = [];
+    for (let i = 0; i < 60; i++) ids.push(await file(a, `f${i}.txt`));
+    await put(a, { targetId: tid, form: 'blocks' }).expect(200);
+    await work(a);
+    await full(async () => {
+      await put(a, { targetId: t, form: 'blocks' }).expect(200);
+      const real = await targets.driverOf(targets.rowOf(t));
+      let most = 0;
+      const here = () => ids.reduce((sum, i) => sum + (row(i).local ? row(i).bytes : 0), 0);
+      areas._setDriverForTest(async (x) => (x === t ? { ...real, put: async (...a) => { most = Math.max(most, here()); return real.put(...a); } } : targets.driverOf(targets.rowOf(x))));
+      for (let i = 0; i < 3; i++) await areas.tick();
+      assert.equal(ids.filter((i) => row(i).target_id === t).length, 60);
+      assert.ok(most <= ROOM && here() <= ROOM, `${most} bytes at once`);
+      areas._setDriverForTest(null);
+    });
+    for (let i = 0; i < 3; i++) { due(); await areas.tick(); }
+    assert.deepEqual([waiting(), ids.filter((i) => fs.existsSync(path.join(other, key(i)))).length, ids.filter((i) => fs.existsSync(path.join(disk, key(i)))).length], [0, 60, 0]);
   });
   it('a driver that cannot tell a size, or whether the file is there, deletes nothing', async () => {
     const t = second();
@@ -213,6 +262,72 @@ describe('not sure is no', () => {
     const d = await targets.driverOf(targets.rowOf(tid));
     c.mock.method(fs.promises, 'stat', async () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }); });
     await assert.rejects(d.head('x/y'));
+  });
+});
+
+describe('it breaks off somewhere between', () => {
+  // every call to a target is a place where the server may end, before it is done and after it
+  for (const one of [true, false]) {
+    it(`${one ? 'one place' : 'two places'}: after the next start the file is there, whole, and nothing has another name`, async () => {
+      const bytes = fs.readFileSync;
+      const other = path.join(tmp, `ende-${++n}`);
+      if (one) fs.symlinkSync(disk, other); else fs.mkdirSync(other);
+      const t = targets.create('local', { label: `Ende ${n}`, path: other }).id;
+      for (let stop = 1; stop < 60; stop++) {
+        for (const done of [false, true]) {
+          const a = await fresh(`ende-${one ? 'ein' : 'zwei'}-${stop}-${done ? 'nach' : 'vor'}`);
+          const id = await file(a, 'bild.txt');
+          await put(a, { targetId: tid, form: 'blocks' }).expect(200);
+          await areas.tick();
+          const was = bytes(at(...key(id).split('/').slice(1)));
+          // moved, the old copy still to go, and nothing here any more
+          if (!one) { const to = path.join(other, key(id)); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, was); }
+          H.db().prepare('UPDATE plugin_media SET target_id = ?, local = 0 WHERE id = ?').run(t, id);
+          H.db().prepare('UPDATE plugin_media_areas SET target_id = ? WHERE plugin = ? AND area = ?').run(t, PID, a);
+          fs.rmSync(require('../src/services/plugins/media').fileOf(PID, id));
+          areas._resetHealthForTest();
+          areas.gone(tid, key(id));
+          let calls = 0;
+          const dead = () => new targets.StorageError('failed', 'the server ended');
+          const ends = (d) => Object.fromEntries(Object.entries(d).map(([k, f]) => [k, typeof f !== 'function' ? f : async (...x) => {
+            if (++calls > stop || (calls === stop && !done)) throw dead();
+            const r = await f(...x);
+            if (calls === stop) throw dead();
+            return r;
+          }]));
+          areas._setDriverForTest(async (x) => ends(await targets.driverOf(targets.rowOf(x))));
+          await areas.tick();
+          const through = calls < stop;
+          areas._setDriverForTest(null); areas._resetHealthForTest();
+          for (let i = 0; i < 3; i++) { due(); await areas.tick(); }
+          const where = path.join(other, key(id));
+          assert.ok(fs.existsSync(where) && bytes(where).equals(was), `${a}: gone`);
+          assert.deepEqual([waiting(), there().filter((x) => x.startsWith(`${a}/`) && /gone-|check-/.test(x))], [0, []], a);
+          assert.equal(fs.existsSync(at(...key(id).split('/').slice(1))), one, `${a}: the old copy`);
+          if (through) return;
+        }
+      }
+      assert.fail('never came to its end');
+    });
+  }
+  it('another disk is mounted there during the run: it ends at once', async () => {
+    const way = path.join(tmp, 'mitten');
+    fs.mkdirSync(way);
+    const old = targets.create('local', { label: 'Mitten', path: way }).id;
+    const ids = [];
+    const a = await fresh('mitten');
+    for (let i = 0; i < 20; i++) ids.push(await file(a, `f${i}.txt`));
+    await put(a, { targetId: tid, form: 'blocks' }).expect(200);
+    await work(a);
+    for (const i of ids) areas.gone(old, key(i));
+    const real = await targets.driverOf(targets.rowOf(old));
+    let calls = 0;
+    areas._setDriverForTest(async (x) => (x === old ? { ...real, head: async (k) => { if (++calls === 7) { fs.rmSync(way, { recursive: true }); fs.symlinkSync(disk, way); } return real.head(k); } } : targets.driverOf(targets.rowOf(x))));
+    await areas.tick();
+    assert.ok(waiting() > 0, 'the rest waits for the next run');
+    areas._setDriverForTest(null);
+    await work(a);
+    assert.deepEqual([ids.filter((i) => everywhere(i).there).length, waiting()], [20, 0]);
   });
 });
 
