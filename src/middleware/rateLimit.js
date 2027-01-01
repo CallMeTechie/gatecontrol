@@ -1148,3 +1148,20 @@ const mcpTokenLimiter = rateLimit({
   },
 });
 module.exports.mcpTokenLimiter = mcpTokenLimiter;
+
+// Over the port of this server (utils/doors.js) a request says itself which address it has: whoever guesses there has as many budgets of the
+// limiters above as they like. So what fails on that way counts together as well, however many addresses are named. Behind a tunnel that
+// ends at the port it is the sum of all people; what works never counts.
+const portFailuresLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => Math.max(1, config.auth.rateLimitLogin) * 60,
+  standardHeaders: false,
+  legacyHeaders: false,
+  skip: (req) => !require('../utils/doors').atPort(req) || ['GET', 'HEAD', 'OPTIONS'].includes(req.method),
+  keyGenerator: () => 'port',
+  skipSuccessfulRequests: true,
+  // the forms answer a wrong password with the way back to them
+  requestWasSuccessful: (req, res) => res.statusCode < 400 && !(res.statusCode >= 300 && /^(?:\/route-auth)?\/login(?:\/2fa)?(?:\?|$)/.test(String(res.getHeader('location') || ''))),
+  handler: (req, res) => { res.status(429).json({ ok: false, error: 'Too many failed attempts. Please wait a few minutes.' }); },
+});
+module.exports.portFailuresLimiter = portFailuresLimiter;

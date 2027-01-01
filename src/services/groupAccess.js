@@ -304,6 +304,11 @@ function isManagement(route) {
   const name = (h) => String(h).toLowerCase().replace(/\.$/, '');
   try { if (name(new URL(config.app.baseUrl).hostname) !== name(route.domain)) return false; } catch { return false; }
   const r = route.target_ip === undefined || route.backends === undefined ? getDb().prepare('SELECT * FROM routes WHERE id = ?').get(toId(route.id) || 0) : route;
+  return leadsHere(r);
+}
+/** A route (the whole row) whose only target is GateControl itself, whatever its name. */
+function leadsHere(r) {
+  const config = require('../../config/default');
   if (!r || r.route_type === 'l4' || (r.target_kind || 'peer') !== 'peer' || r.peer_id || hasBackends(r.backends)) return false;
   return Number(r.target_port) === Number(config.app.port) && isOwnAddress(r.target_ip);
 }
@@ -537,7 +542,7 @@ module.exports = {
   NOBODY, RELOAD_INTERVAL_MS, DEVICE_EVENTS,
   parseIdList, isRestricted, allows, userGroupSet,
   routeGroupMap, routeGroupIds, setRouteGroups, canSeeRoute,
-  effectiveUsers, devicesOfUsers, aclPeopleOn, legacyAclPeople, aclPeers, aclRanges, isManagement,
+  effectiveUsers, devicesOfUsers, aclPeopleOn, legacyAclPeople, aclPeers, aclRanges, isManagement, leadsHere,
   validateGroupIds, validateUserIds,
   preview,
   aclDependsOnPeople, createReloader, startCaddySync, stopCaddySync,

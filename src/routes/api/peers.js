@@ -179,7 +179,7 @@ router.get('/', async (req, res) => {
     // key_kind: how this peer gets new keys ("Schlüssel erneuern"): 'app' | 'manual' | 'gateway'
     const kinds = require('../../services/presharedKeys').kindsOf(list);
     // the device this request comes from: asked before it is switched off
-    const here = isToken(req) ? null : require('../../services/deviceAccess').deviceAt(req.ip);
+    const here = isToken(req) ? null : require('../../services/deviceAccess').deviceAt(require('../../utils/doors').sender(req));
     const enriched = list.map(p => clientPolicy.decoratePeer(clientUpdates.decoratePeer({ ...p, ...(p.id === here ? { this_device: true } : {}), owner_name: p.user_id != null ? (uMap.get(p.user_id) || null) : null, key_kind: kinds.get(p.id) || null }, policy)));
     // Support bundles per device (admin session only — API tokens never see
     // anything about them): count and not yet opened ones for the list badge.
