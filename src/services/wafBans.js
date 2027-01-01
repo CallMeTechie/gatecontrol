@@ -27,6 +27,8 @@ const logger = require('../utils/logger');
 const settings = require('./settings');
 const eventBus = require('./eventBus');
 const { withCaddySync } = require('./routesSync');
+const rowsUndo = require('./rowsUndo');
+const { inTurn } = require('./inTurn');
 
 const KEY_TRUSTED = 'waf.trusted_ips';
 const KEY_BYPASS = 'waf.trusted_bypass';
@@ -204,8 +206,6 @@ async function updateSettings(input) {
   }
 
   const db = getDb();
-  const prevRaw = {};
-  for (const k of [KEY_TRUSTED, KEY_BYPASS, KEY_AB_ENABLED, KEY_AB_THRESHOLD, KEY_AB_WINDOW, KEY_AB_DURATION]) prevRaw[k] = settings.get(k, null);
   const writeAll = (s) => {
     settings.set(KEY_TRUSTED, JSON.stringify(s.trusted_ips));
     settings.set(KEY_BYPASS, s.trusted_bypass ? 'true' : 'false');
@@ -226,22 +226,16 @@ async function updateSettings(input) {
   const bypassAfter = next.trusted_bypass ? next.trusted_ips.join(',') : '';
   const needsSync = bypassBefore !== bypassAfter || unbanned.some((b) => isActive(b));
 
+  const undo = rowsUndo.begin(db, { rows: { settings: ['key', [KEY_TRUSTED, KEY_BYPASS, KEY_AB_ENABLED, KEY_AB_THRESHOLD, KEY_AB_WINDOW, KEY_AB_DURATION]], waf_bans: ['ip', unbanned.map((b) => b.ip)] } });
   db.transaction(() => {
     writeAll(next);
     const del = db.prepare('DELETE FROM waf_bans WHERE ip = ?');
     for (const b of unbanned) del.run(b.ip);
   })();
+  undo.written();
 
   if (needsSync) {
-    await withCaddySync(syncToCaddy, () => {
-      db.transaction(() => {
-        for (const [k, v] of Object.entries(prevRaw)) {
-          if (v === null) db.prepare('DELETE FROM settings WHERE key = ?').run(k);
-          else settings.set(k, v);
-        }
-        restoreBans(db, unbanned);
-      })();
-    }, 'waf settings');
+    await withCaddySync(syncToCaddy, () => undo.back(), 'waf settings');
     _banSync.lastAt = Date.now();
   }
   for (const b of unbanned) publishBan('unban', b.ip);
@@ -377,11 +371,10 @@ async function addBan(input) {
     expires_at: new Date(now.getTime() + hours * 3600000).toISOString(),
     manual: 1,
   };
+  const undo = rowsUndo.begin(db, { rows: { waf_bans: ['ip', [p.text]] } });
   restoreBans(db, [row]);
-  await withCaddySync(syncToCaddy, () => {
-    if (prev) restoreBans(db, [prev]);
-    else db.prepare('DELETE FROM waf_bans WHERE ip = ?').run(p.text);
-  }, 'waf ban');
+  undo.written();
+  await withCaddySync(syncToCaddy, () => undo.back(), 'waf ban');
   _banSync.lastAt = Date.now();
   publishBan('ban', p.text);
   try {
@@ -399,9 +392,11 @@ async function removeBan(ipIn) {
   const db = getDb();
   const prev = db.prepare('SELECT * FROM waf_bans WHERE ip = ?').get(p.text);
   if (!prev) throw wafError('WAF_BAN_NOT_FOUND', 'ban not found', 404);
+  const undo = rowsUndo.begin(db, { rows: { waf_bans: ['ip', [p.text]] } });
   db.prepare('DELETE FROM waf_bans WHERE ip = ?').run(p.text);
+  undo.written();
   if (isActive(prev)) {
-    await withCaddySync(syncToCaddy, () => restoreBans(db, [prev]), 'waf unban');
+    await withCaddySync(syncToCaddy, () => undo.back(), 'waf unban');
     _banSync.lastAt = Date.now();
   }
   publishBan('unban', p.text);
@@ -674,14 +669,14 @@ module.exports = {
   normalizeStoredBans,
   isPublicIp,
   getSettings,
-  updateSettings,
+  updateSettings: inTurn(() => ['waf'], updateSettings),
   trustedMatcher,
   isTrusted,
   bypassList,
   banReason,
   listBans,
-  addBan,
-  removeBan,
+  addBan: inTurn(() => ['waf'], addBan),
+  removeBan: inTurn(() => ['waf'], removeBan),
   activeBanIps,
   banRanges,
   banRoute,
