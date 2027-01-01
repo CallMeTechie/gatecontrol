@@ -1319,7 +1319,8 @@ function makeGc(info) {
     }),
     /**
      * permissions.ai (since 1.214.0, docs/plugins.md "AI requests"): the AI provider set up in GateControl.
-     * available({ capability }) → boolean (asks no provider); status() → { available, mediaAllowed, capabilities, budgetLeftCents };
+     * available({ capability }) → boolean (asks no provider); status() → { available, mediaAllowed, capabilities, budgetLeftCents,
+     * recipients: [{ name, local }] };
      * extract({ task, user, instructions, input: [{ type: 'text', label, text } | { type: 'media', mediaId }], schema,
      * maxOutputTokens, timeoutMs }) → { ok, data, provider, model, usage: { inputTokens, outputTokens, costCents }, fallback };
      * generate({ task, user, instructions, input, maxOutputTokens, timeoutMs }) → { ok, text, provider, model, usage, fallback }

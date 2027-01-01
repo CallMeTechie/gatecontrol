@@ -255,7 +255,7 @@ describe('install dialog and policy', () => {
     r = await extract(PLAIN);
     assert.equal(r.code, 'ERR_AI_DENIED');
     assert.equal((await gc(PLAIN, 'ai.available')).result, false);
-    assert.deepEqual((await gc(PLAIN, 'ai.status')).result, { available: false, mediaAllowed: false, capabilities: [], budgetLeftCents: null });
+    assert.deepEqual((await gc(PLAIN, 'ai.status')).result, { available: false, mediaAllowed: false, capabilities: [], budgetLeftCents: null, recipients: [] });
     await put(`${AI}/plugins/${PLAIN}`, { allowed: true }).expect(404);
     await put(`${AI}/plugins/${PID}`, { provider: 'grok' }).expect(400);
   });
@@ -357,6 +357,7 @@ describe('gc.ai: requests', () => {
     assert.equal(s.mediaAllowed, false);
     assert.deepEqual(s.capabilities, ['text']);
     assert.ok(s.budgetLeftCents > 0 && s.budgetLeftCents <= 2000);
+    assert.deepEqual(s.recipients, [{ name: 'OpenAI', local: false }], 'who may get the text, by name');
     assert.equal((await gc(PID, 'ai.available', { capability: 'smell' })).code, 'ERR_INVALID');
     assert.equal(stub.calls.length, 0, 'asks no provider');
   });

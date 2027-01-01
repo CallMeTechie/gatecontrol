@@ -117,7 +117,7 @@ describe('is everything at the target', () => {
     await areas.tick();
     for (const i of [back, cut]) { assert.equal(row(i).target_id, tid); assert.equal(fs.statSync(remote(i)).size, fs.statSync(here(i)).size); }
     assert.deepEqual(paths('teils'), entries);
-    assert.deepEqual(await missing('teils'), { ok: true, files: [], count: 1, others: 1, nobody: 0, sealed: false }, 'somebody else\'s: no name');
+    assert.deepEqual(await missing('teils'), { ok: true, files: [], count: 1, more: 0, others: 1, nobody: 0, sealed: false }, 'somebody else\'s: no name');
     assert.equal(logged(), 1);
     await check('teils').expect(200);
     assert.equal(logged(), 1, 'told once');
@@ -179,7 +179,7 @@ describe('is everything at the target', () => {
       }
     } finally { hub.emitFilesMissing = real; }
     assert.deepEqual([(await missing('namen')).files.map((f) => f.path), (await missing('namen')).others, (await missing('namen')).nobody], [['bild 0.txt'], 1, 1]);
-    assert.deepEqual(await missing('versiegelt'), { ok: true, files: [], count: 3, others: 3, nobody: 0, sealed: true });
+    assert.deepEqual(await missing('versiegelt'), { ok: true, files: [], count: 3, more: 0, others: 3, nobody: 0, sealed: true });
     // (of earlier tests as well; of the sealed area nothing)
     assert.equal(C.ownLost(anna).files.filter((f) => f.path === 'bild 1.txt').length, 1);
     assert.ok(!JSON.stringify(C.ownLost(anna)).includes('bild 0'));
@@ -226,6 +226,99 @@ describe('is everything at the target', () => {
     assert.ok(C.keeps().has(`${PID}/halten`));
     assert.ok(!C.keeps().has(`${PID}/gut`));
     await check('gut', { known: true }).expect(409);
+  });
+  it('one file that may not be read counts as not known and its copy stays; a folder that cannot be listed: each file is asked; nothing readable: later, and the page says why', async () => {
+    const C = require('../src/services/plugins/mediaCheck');
+    const ids = await area('rechte');
+    const bad = key(ids[1]);
+    const denied = () => { throw new targets.StorageError('denied', 'no'); };
+    let lists = 0;
+    await withDriver((real) => ({ list: async () => { lists++; return denied(); }, head: async (k) => (k === bad ? denied() : real.head(k)) }), async () => {
+      const r = (await check('rechte').expect(200)).body.result;
+      assert.deepEqual([r.files, r.missing, r.unclear], [4, 0, 1]);
+      assert.ok(!C.keeps().has(`${PID}/rechte`));
+      assert.equal(areas.info(PID, 'rechte', { admin: true }).check.unclear, 1);
+    });
+    H.db().prepare("UPDATE plugin_media_areas SET checked_at = '2000-01-01T00:00:00.000Z' WHERE area = 'rechte'").run();
+    lists = 0;
+    await withDriver(() => ({ list: async () => { lists++; return denied(); }, head: async () => denied() }), async () => {
+      for (let i = 0; i < 5; i++) await C.run();
+      assert.ok(lists >= 1);
+      const before = lists;
+      await C.run();
+      assert.equal(lists, before, 'not again at once');
+      assert.equal(areas.info(PID, 'rechte', { admin: true }).check.error, 'unreadable');
+      const again = () => JSON.parse(areas.rowOf(PID, 'rechte').check_retry);
+      const wait = Date.parse(again().next) - Date.now();
+      await check('rechte').expect(409);
+      assert.ok(Date.parse(again().next) - Date.now() > wait * 1.5, 'longer each time');
+    });
+    await C.run(Date.now() + 3 * 3600000);
+    assert.deepEqual([areas.rowOf(PID, 'rechte').check_retry, areas.info(PID, 'rechte', { admin: true }).check.error], [null, null]);
+  });
+  it('a disk that is not mounted, with a new file in its empty folder, or that comes back during the look: nobody is told, nothing goes there', async () => {
+    const C = require('../src/services/plugins/mediaCheck');
+    const hub = require('../src/services/notify/hub');
+    const real0 = hub.emitFilesMissing;
+    let told = 0;
+    hub.emitFilesMissing = () => { told++; };
+    const second = path.join(tmp, 'weg');
+    fs.mkdirSync(second);
+    const own = targets.create('local', { label: 'Weg', path: second }).id;
+    const ids = [];
+    await fresh('weg');
+    for (let i = 0; i < 6; i++) ids.push(await file('weg', `bild ${i}.txt`));
+    await put('weg', { targetId: own, form: 'blocks' }).expect(200);
+    await areas.tick();
+    await new Promise((r) => { setTimeout(r, 20); });
+    assert.equal((await C.check(PID, 'weg')).missing, 0);
+    nowhere(ids[0]); nowhere(ids[1]);
+    fs.renameSync(second, `${second}.echt`);
+    fs.mkdirSync(second);
+    await new Promise((r) => { setTimeout(r, 20); });
+    const added = await file('weg', 'neu.txt');
+    await areas.tick();
+    assert.equal(row(added).target_id, own);
+    const r = await C.check(PID, 'weg');
+    assert.deepEqual([r.none, r.missing, r.files, r.sent], [true, 6, 7, 0]);
+    assert.ok(ids.every((i) => row(i).target_id === own && !row(i).lost_at));
+    // it is mounted while the second look is under way
+    let heads = 0;
+    const real = await targets.driverOf(targets.rowOf(own));
+    areas._setDriverForTest(async () => ({ ...real, head: async (k) => { if (++heads === 4) { fs.rmSync(second, { recursive: true }); fs.renameSync(`${second}.echt`, second); } return real.head(k); } }));
+    assert.equal(await C.check(PID, 'weg'), null);
+    areas._setDriverForTest(null);
+    assert.equal(JSON.parse(areas.rowOf(PID, 'weg').check_retry).error, 'moved_mount');
+    const last = await C.check(PID, 'weg');
+    hub.emitFilesMissing = real0;
+    assert.equal(told, 0, 'nobody heard of it');
+    assert.deepEqual([last.none, last.missing, last.sent], [false, 1, 1], 'only the file that went into the empty folder goes again');
+  });
+  it('„Ist mir bekannt“ is about these files: others that are missing later are news; a file with its second name is not missing', async () => {
+    const C = require('../src/services/plugins/mediaCheck');
+    const ids = await area('andere', 6);
+    await check('andere').expect(200);
+    for (const i of ids.slice(0, 2)) { fs.renameSync(remote(i), `${remote(i)}.x`); nowhere(i); }
+    await check('andere').expect(200);
+    assert.equal((await check('andere', { known: true }).expect(200)).body.area.check.known, true);
+    assert.ok(!C.keeps().has(`${PID}/andere`));
+    for (const i of ids.slice(0, 2)) fs.renameSync(`${remote(i)}.x`, remote(i));
+    for (const i of ids.slice(2, 4)) { fs.rmSync(remote(i)); nowhere(i); }
+    const before = logged();
+    assert.equal((await C.check(PID, 'andere')).lost, 2);
+    assert.deepEqual([logged() - before, C.keeps().has(`${PID}/andere`), areas.info(PID, 'andere', { admin: true }).check.known], [1, true, false]);
+    // noted for another target at the same place
+    const t2 = targets.create('local', { label: 'Zweiter Name', path: disk }).id;
+    const p = `${PID}/andere/.gcdrive/gone-${'b'.repeat(24)}`;
+    const k = key(ids[4]);
+    nowhere(ids[4]);
+    fs.mkdirSync(path.dirname(path.join(disk, p)), { recursive: true });
+    fs.renameSync(path.join(disk, k), path.join(disk, p));
+    H.db().prepare("INSERT INTO plugin_media_gone (target_id, remote_key, parked, next_at) VALUES (?, ?, ?, '2099-01-01')").run(t2, k, p);
+    await C.check(PID, 'andere');
+    assert.equal(row(ids[4]).lost_at, null);
+    fs.renameSync(path.join(disk, p), path.join(disk, k));
+    H.db().prepare('DELETE FROM plugin_media_gone WHERE target_id = ?').run(t2);
   });
   it('by itself: each area once after the update, then once a week; readable areas have their own scan', async () => {
     const C = require('../src/services/plugins/mediaCheck');

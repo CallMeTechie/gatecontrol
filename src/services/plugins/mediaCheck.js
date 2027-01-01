@@ -4,8 +4,8 @@
 // have their scan (mediaAreas.js doScan). Nothing is ever deleted here, no file and no entry:
 //   * missing there, still on this server: it goes there again;
 //   * missing there and here: the administrator gets its name, the entry stays — a backup may have the file.
-// When not one file of the target is found it may be the wrong disk, or one that is not mounted: then nothing goes there before the
-// administrator has said so.
+// When (nearly) all of it is missing it may be the wrong disk, or one that is not mounted: then nothing goes there before the administrator has
+// said so. What is missing is looked at twice, and a disk that changed in between ends the look.
 
 const logger = require('../../utils/logger');
 const { slicer, walkRowids } = require('../../utils/slice');
@@ -25,9 +25,10 @@ const placesOf = (a) => db().prepare("SELECT DISTINCT target_id AS id FROM plugi
 const ready = (a) => !!a && placesOf(a).every((id) => A().usable(id));
 const running = new Set();
 
+const RETRY_MS = { first: 15 * 60000, most: DAY };
 /**
- * Look at one area. send: also when nothing at all is found there. → { at, files, missing, sent, lost, none } | null when it cannot be said now
- * (nothing is changed then).
+ * Look at one area. send: also when (nearly) nothing is found there. → { at, files, missing, unclear, sent, here, lost, none } | null when it
+ * cannot be said now: nothing is changed then but check_retry (why, and when the worker tries again).
  */
 async function check(pluginId, area, { send = false } = {}) {
   const k = `${pluginId}/${area}`;
@@ -35,89 +36,128 @@ async function check(pluginId, area, { send = false } = {}) {
   if (!ready(a) || running.has(k)) return null;
   running.add(k);
   try { return await look(a, send); } catch (e) {
-    logger.warn({ plugin: pluginId, area, err: e.message }, 'plugin media areas: the storage target could not be checked');
+    const n = ((parse(a.check_retry) || {}).n || 0) + 1;
+    const next = new Date(Date.now() + Math.min(RETRY_MS.most, RETRY_MS.first * 2 ** Math.min(n - 1, 10))).toISOString();
+    db().prepare('UPDATE plugin_media_areas SET check_retry = ? WHERE plugin = ? AND area = ?').run(JSON.stringify({ n, next, error: typeof e.code === 'string' && /^[a-z_]+$/.test(e.code) ? e.code : 'failed' }), pluginId, area);
+    logger.warn({ plugin: pluginId, area, tries: n, next, err: e.message }, 'plugin media areas: the storage target could not be checked');
     return null;
   } finally { running.delete(k); }
 }
 
-/** What an area has at one target, and what of it is not there. */
-async function atTarget(a, tid, sl) {
+/** One file, asked itself: is it there? null: the target does not say (this one file may not be read). Throws when it is the target. */
+async function isThere(d, r) {
+  let h;
+  try { h = await d.head(r.remote_key); } catch (e) { if (OF_TARGET.includes(e.code)) throw e; return null; }
+  if (h && h.size == null) return null;
+  return h && h.size === A().sizeThere(r) ? { mtime: h.mtime } : false;
+}
+const OF_TARGET = ['unreachable', 'auth', 'tls', 'tls_changed', 'blocked_address', 'retired'];
+const placeOf = (d) => (typeof d.where === 'function' ? d.where() : null);
+const failure = (code, msg) => new (require('../storageTargets').StorageError)(code, msg);
+
+/**
+ * What an area has at one target, and what of it is not there. since: the last good look. wrong: it may be the wrong disk — more than half of
+ * what was there then is missing; what came after that says nothing about it, it may lie in the empty folder of a disk that is not mounted.
+ */
+async function atTarget(a, tid, sl, since) {
   const d = await A().driverFor(tid);
-  let sizes = null;
+  const place = await placeOf(d);
+  let list = null;
   if (typeof d.list === 'function') {
-    sizes = new Map();
-    for (const e of await d.list(A().rootOf(a.plugin, a.area))) { sizes.set(e.key, e.size); await sl.pause(); }
+    try {
+      const all = await d.list(A().rootOf(a.plugin, a.area));
+      list = new Map();
+      for (const e of all) { list.set(e.key, e); await sl.pause(); }
+    } catch (e) { if (OF_TARGET.includes(e.code)) throw e; list = null; } // one folder in it may not be read: each file is asked itself
   }
-  const missing = [];
-  const again = [];
-  let files = 0;
-  const top = end();
+  const before = (r, mtime) => !since || (Date.parse(r.created_at) <= since && !(Number(mtime) > since));
+  const out = { files: 0, missing: [], unclear: 0, again: [], listed: !!list };
+  let old = 0;
   const q = db().prepare(ROWS);
-  const due = db().prepare('SELECT 1 FROM plugin_media_gone WHERE remote_key = ? AND target_id = ? LIMIT 1');
-  await walkRowids(top, 500, (lo, hi) => q.all(lo, hi, a.plugin, a.area, tid), async (list) => {
-    for (const r of list) {
+  // named for deletion, or it has its second name just now, noted for whatever target (mediaAreas.js removeOld)
+  const due = db().prepare('SELECT 1 FROM plugin_media_gone WHERE remote_key = ? AND (target_id = ? OR parked IS NOT NULL) LIMIT 1');
+  const sort = (r, is, missing) => {
+    if (is === null) out.unclear++;
+    else if (is) { if (r.lost_at) out.again.push(r.id); if (before(r, is.mtime)) old++; } else if (!due.get(r.remote_key, tid)) missing.push(r);
+  };
+  await walkRowids(end(), 500, (lo, hi) => q.all(lo, hi, a.plugin, a.area, tid), async (rows) => {
+    for (const r of rows) {
       await sl.pause();
-      files++;
-      let there = sizes ? sizes.get(r.remote_key) === A().sizeThere(r) : false;
+      out.files++;
+      const e = list && list.get(r.remote_key);
       // asked itself: a list may be older than the file
-      if (!there) { const h = await d.head(r.remote_key); there = !!h && h.size === A().sizeThere(r); }
-      if (there) { if (r.lost_at) again.push(r.id); } else if (!due.get(r.remote_key, tid)) missing.push(r);
+      sort(r, e && e.size === A().sizeThere(r) ? e : await isThere(d, r), out.missing);
     }
   });
-  return { files, missing, again };
+  // once more at the end: a disk may have been mounted meanwhile
+  out.sure = async () => {
+    const still = [];
+    for (const r of out.missing) { await sl.pause(); sort(r, await isThere(d, r), still); }
+    out.missing = still;
+    if (out.files && out.unclear === out.files) throw failure('unreadable', 'not one file can be looked at');
+  };
+  out.wrong = async () => {
+    const gone = out.missing.filter((r) => !r.lost_at && before(r)).length; // what is known to be missing says nothing new
+    return gone > old && !(await othersThere(a, tid, d, before));
+  };
+  out.same = async () => { if ((await placeOf(d)) !== place) throw failure('moved_mount', 'another folder is mounted there now'); };
+  return out;
 }
 
 async function look(a, send) {
   const sl = slicer();
-  const missing = [];
-  let files = 0;
-  const again = [];
+  const was = parse(a.check_result);
+  const since = was && was.good ? Date.parse(was.good) : null;
+  const started = new Date().toISOString();
+  const places = [];
+  for (const tid of placesOf(a)) places.push(await atTarget(a, tid, sl, since));
+  const here = new Map();
+  for (const x of places) for (const r of x.missing) { await sl.pause(); here.set(r.id, await A().wholeHere(r)); }
   let none = false;
-  for (const tid of placesOf(a)) {
-    const x = await atTarget(a, tid, sl);
-    files += x.files; missing.push(...x.missing); again.push(...x.again);
-    // the target answers, and has something of ours: it is the right one
-    if (x.missing.length && x.missing.length === x.files && !(await othersThere(a, tid))) none = true;
-  }
+  for (const x of places) { await x.sure(); if (await x.wrong()) none = true; }
+  for (const x of places) await x.same();
+  // ── from here on nothing waits: what was just seen is what is written ──
   const now = new Date().toISOString();
+  const missing = places.flatMap((x) => x.missing);
+  const sum = (k) => places.reduce((n, x) => n + x[k], 0);
+  none = none && !send;
+  const out = { at: now, files: sum('files'), missing: missing.length, unclear: sum('unclear'), sent: 0, here: 0, lost: 0, none, each: places.some((x) => !x.listed), good: none ? (was && was.good) || null : started };
+  if (was && was.known) out.known = was.known;
   const found = db().prepare('UPDATE plugin_media SET lost_at = NULL WHERE id = ?');
   const lose = db().prepare('UPDATE plugin_media SET lost_at = ? WHERE id = ? AND target_id = ? AND remote_key = ? AND lost_at IS NULL');
   // not at any target any more: the worker takes it there like a new one
   const free = db().prepare(`UPDATE plugin_media SET target_id = NULL, remote_key = NULL, stored_form = NULL, nonce_prefix = NULL, remote_size = NULL, remote_mtime = NULL,
     missing_since = NULL, push_error = NULL, lost_at = NULL, local = 1 WHERE id = ? AND target_id = ? AND remote_key = ?`);
-  for (const id of again) found.run(id);
-  const out = { at: now, files, missing: missing.length, sent: 0, here: 0, lost: 0, none };
-  for (const r of missing) {
-    await sl.pause();
-    if (await A().wholeHere(r)) {
-      out.here++;
-      if (!none || send) out.sent += free.run(r.id, r.target_id, r.remote_key).changes;
-    } else { out.lost++; if (!none || send) lose.run(now, r.id, r.target_id, r.remote_key); }
-  }
-  if (none && send) out.none = false;
-  const was = parse(a.check_result);
-  if (was && was.known && out.lost <= was.known) out.known = was.known;
-  db().prepare('UPDATE plugin_media_areas SET checked_at = ?, check_result = ? WHERE plugin = ? AND area = ?').run(now, JSON.stringify(out), a.plugin, a.area);
+  let news = 0;
+  db().transaction(() => {
+    for (const x of places) for (const id of x.again) found.run(id);
+    for (const r of missing) {
+      if (here.get(r.id)) { out.here++; if (!none) out.sent += free.run(r.id, r.target_id, r.remote_key).changes; } else { out.lost++; if (!none) news += lose.run(now, r.id, r.target_id, r.remote_key).changes; }
+    }
+    db().prepare('UPDATE plugin_media_areas SET checked_at = ?, check_result = ?, check_retry = NULL WHERE plugin = ? AND area = ?').run(now, JSON.stringify(out), a.plugin, a.area);
+  })();
   if (out.sent) A().kick();
   // once: the same as the last time is no news
-  if (!send && (out.sent || out.lost > ((was && was.lost) || 0) || (out.none && !(was && was.none)))) tell(a, out);
-  if (!none || send) tellOwners(a, now);
+  if (!send && (out.sent || news || (none && !(was && was.none)))) tell(a, out);
+  if (news) tellOwners(a, now);
   return out;
 }
 
-/** Is a file of another area at this target? */
-async function othersThere(a, tid) {
-  const d = await A().driverFor(tid);
-  for (const r of db().prepare('SELECT * FROM plugin_media WHERE target_id = ? AND NOT (plugin = ? AND area IS ?) AND remote_key IS NOT NULL ORDER BY RANDOM() LIMIT 20').all(tid, a.plugin, a.area)) {
-    const h = await d.head(r.remote_key);
-    if (h && h.size === A().sizeThere(r)) return true;
+/** Are files of other areas at this target, at least half of some? */
+async function othersThere(a, tid, d, before) {
+  let yes = 0;
+  let no = 0;
+  for (const r of db().prepare('SELECT * FROM plugin_media WHERE target_id = ? AND NOT (plugin = ? AND area IS ?) AND remote_key IS NOT NULL AND lost_at IS NULL ORDER BY RANDOM() LIMIT 20').all(tid, a.plugin, a.area)) {
+    if (!before(r)) continue;
+    const is = await isThere(d, r);
+    if (is && before(r, is.mtime)) yes++; else if (is === false) no++;
   }
-  return false;
+  return yes > 0 && yes >= no;
 }
 
 function tell(a, out) {
   const label = A().targetLabel(a.target_id);
-  const text = out.none ? `none of the ${out.missing} files of area "${a.label}" is on storage target "${label}" — is the right disk there?`
+  const text = out.none ? `${out.missing} of ${out.files} files of area "${a.label}" are not on storage target "${label}" — is the right disk there?`
     : `${out.missing} files of area "${a.label}" were not on storage target "${label}": ${out.sent} go there again${out.lost ? `, ${out.lost} are not on this server either` : ''}`;
   try {
     require('../activity').log('storage_files_missing', `Plugin "${a.plugin}": ${text}`, {
@@ -132,8 +172,14 @@ async function run(now = Date.now()) {
   for (const a of db().prepare('SELECT * FROM plugin_media_areas').all()) {
     const at = placesOf(a);
     if (!at.length || !ready(a)) continue;
-    const every = at.every((id) => A().filesCapable(id)) ? EVERY_MS.list : EVERY_MS.head;
-    if (a.checked_at && now - Date.parse(a.checked_at) < every) continue;
+    const again = parse(a.check_retry);
+    if (again && now < Date.parse(again.next)) continue;
+    const was = parse(a.check_result);
+    const listed = at.every((id) => A().filesCapable(id)) && !(was && was.each);
+    // an open finding sooner: a disk may be back, a backup too
+    const open = !!was && (was.none || was.lost > 0);
+    const every = listed ? (open ? DAY : EVERY_MS.list) : (open ? EVERY_MS.list : EVERY_MS.head);
+    if (!again && a.checked_at && now - Date.parse(a.checked_at) < every) continue;
     await require('../../utils/loopStall').withTask('plugins.mediaAreas.check', () => check(a.plugin, a.area));
   }
 }
@@ -143,22 +189,26 @@ const LOST = 'FROM plugin_media WHERE plugin = ? AND area = ? AND lost_at IS NOT
 function view(a) {
   if (a.form !== 'blocks' || a.target_id == null) return null;
   const c = parse(a.check_result);
-  if (!c) return { at: null, sent: 0, lost: 0, none: false, here: 0, missing: 0 };
+  const again = parse(a.check_retry);
+  const error = again ? again.error : null;
+  if (!c) return { at: null, sent: 0, lost: 0, none: false, here: 0, missing: 0, files: 0, unclear: 0, error };
+  const now = db().prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(lost_at > ?), 0) AS fresh ${LOST}`).get(c.known || '', a.plugin, a.area);
   // entries may have been deleted since
-  return { at: c.at, sent: c.sent, lost: c.none ? c.lost : db().prepare(`SELECT COUNT(*) AS n ${LOST}`).get(a.plugin, a.area).n, none: !!c.none, here: c.here, missing: c.missing, known: !c.none && c.lost > 0 && (c.known || 0) >= c.lost };
+  return { at: c.at, sent: c.sent, lost: c.none ? c.lost : now.n, none: !!c.none, here: c.here, missing: c.missing, files: c.files, unclear: c.unclear || 0, error, known: !c.none && now.n > 0 && !now.fresh };
 }
 const NAMED = 'SELECT COALESCE(pm.path, pm.version_of, pm.name) AS path, pm.version_at AS version, pm.bytes';
 /**
  * What is neither there nor here, for the administrator `viewer`: names only of their own files. Of everybody else's it is how many; of a
- * sealed area always. nobody: belongs to no account. Who it belongs to sees it in the portal (ownLost).
+ * sealed area always. more: own ones beyond the list. nobody: belongs to no account. Who it belongs to sees it in the portal (ownLost).
  */
 function lost(pluginId, area, viewer) {
   const a = A().rowOf(pluginId, area);
   const all = db().prepare(`SELECT COUNT(*) AS n ${LOST}`).get(pluginId, area).n;
   const files = !a || a.sealed || !Number.isSafeInteger(viewer) ? [] : db().prepare(`${NAMED} FROM plugin_media pm WHERE pm.plugin = ? AND pm.area = ? AND pm.lost_at IS NOT NULL AND pm.owner_user_id = ?
     ORDER BY path LIMIT ?`).all(pluginId, area, viewer, SHOWN);
+  const own = !a || a.sealed || !Number.isSafeInteger(viewer) ? 0 : db().prepare(`SELECT COUNT(*) AS n ${LOST} AND owner_user_id = ?`).get(pluginId, area, viewer).n;
   const nobody = a && a.sealed ? 0 : db().prepare(`SELECT COUNT(*) AS n ${LOST} AND owner_user_id IS NULL`).get(pluginId, area).n;
-  return { files, count: all, others: all - files.length - nobody, nobody, sealed: !!(a && a.sealed) };
+  return { files, count: all, more: own - files.length, others: all - own - nobody, nobody, sealed: !!(a && a.sealed) };
 }
 const KEEP_NAMES_MS = 365 * DAY;
 /** A file goes from the library for good, with the storage target it was on (mediaAreas.js removeStep): its name stays for its owner. */
@@ -205,19 +255,21 @@ function tellOwners(a, since) {
 function known(pluginId, area) {
   const a = A().rowOf(pluginId, area);
   const c = a && parse(a.check_result);
-  if (!c || c.none || !c.lost) return 0;
-  db().prepare('UPDATE plugin_media_areas SET check_result = ? WHERE plugin = ? AND area = ?').run(JSON.stringify({ ...c, known: c.lost }), pluginId, area);
-  return c.lost;
+  const n = db().prepare(`SELECT COUNT(*) AS n ${LOST}`).get(pluginId, area).n;
+  if (!c || c.none || !n) return 0;
+  db().prepare('UPDATE plugin_media_areas SET check_result = ? WHERE plugin = ? AND area = ?').run(JSON.stringify({ ...c, known: new Date().toISOString() }), pluginId, area);
+  return n;
 }
 /**
  * For evict(): of these areas ("plugin/area") no copy leaves this server, however full it is: never looked at yet, maybe the wrong disk, or
- * files are missing and the administrator has not said that they know.
+ * files are missing and the administrator has not said that they know. (A file the target does not let us look at stays anyway: confirmed().)
  */
 function keeps() {
   const out = new Set();
+  const fresh = db().prepare(`SELECT 1 ${LOST} AND lost_at > ? LIMIT 1`); // missing since the administrator last said that they know
   for (const a of db().prepare("SELECT * FROM plugin_media_areas WHERE EXISTS (SELECT 1 FROM plugin_media pm WHERE pm.plugin = plugin_media_areas.plugin AND pm.area = plugin_media_areas.area AND pm.stored_form = 'blocks')").all()) {
     const c = parse(a.check_result);
-    if (!a.checked_at || !c || c.none || c.lost > (c.known || 0)) out.add(`${a.plugin}/${a.area}`);
+    if (!a.checked_at || !c || c.none || fresh.get(a.plugin, a.area, c.known || '')) out.add(`${a.plugin}/${a.area}`);
   }
   return out;
 }
