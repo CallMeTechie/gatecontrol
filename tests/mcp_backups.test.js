@@ -19,6 +19,7 @@ let files; // at the storage target
 let check; // what the check of a storage target says
 let triggered;
 let status;
+const real = {};
 const sharp = (p) => JSON.stringify(p);
 
 const gc = async (name, args = {}) => {
@@ -72,6 +73,7 @@ before(async () => {
   offsite.uploadAfterBackup = async () => ({});
   offsite.getOffsiteSettings = () => ({ passphrase_set: true, include_key: true });
   updates.getStatus = () => ({ status: 'active', mode: 'manual', window: { enabled: false }, running_version: version, ...status });
+  real.requestUpdate = updates.requestUpdate;
   updates.requestUpdate = () => { triggered += 1; return { queued: true }; };
   kim = await w.person('kim');
   const pc = w.peer('werkstatt', HOME);
@@ -135,6 +137,27 @@ describe('a backup', () => {
     require('../src/services/settings').set('autobackup_retention', '1');
     assert.deepEqual((await texts(await change('backups.run'))).warnings, ['backup_only_newest', 'backup_time']);
     assert.ok(sharp(await gc('gc_undo', { request: r.request })).includes('not_undoable'));
+  });
+
+  it('says what goes at a storage target, or how many stay when it does not answer', async () => {
+    const warn = async () => { w.db.prepare('DELETE FROM mcp_requests').run(); return (await seen((await change('backups.run')).request)).steps[0].texts.warnings.map((x) => [x.key.slice(9), x.params]); };
+    const id = target({ keep: 3 });
+    const names = [1, 2, 3, 4].map((d) => ({ name: `gatecontrol-2026010${d}-063000.gcbk`, size: 1 }));
+    const time = ['backup_time', {}];
+    const name = 'NAS im Keller';
+    const keep = (k) => w.db.prepare('UPDATE backup_targets SET keep = ? WHERE id = ?').run(k, id);
+    files = names.slice(0, 2);
+    assert.deepEqual(await warn(), [time]);
+    files = names.slice(0, 3);
+    assert.deepEqual(await warn(), [['backup_there_oldest', { name, n: '1', keep: '3' }], time]);
+    files = names;
+    assert.deepEqual(await warn(), [['backup_there_oldest_n', { name, n: '2', keep: '3' }], time]);
+    keep(1);
+    assert.deepEqual(await warn(), [['backup_there_only_newest', { name }], time]);
+    files = null;
+    assert.deepEqual(await warn(), [['backup_there_maybe_1', { name, keep: '1' }], time]);
+    keep(7);
+    assert.deepEqual(await warn(), [['backup_there_maybe', { name, keep: '7' }], time]);
   });
 
   it('something else came or went meanwhile: nothing is made', async () => {
@@ -213,6 +236,18 @@ describe('the check', () => {
     assert.ok(f.includes('backup_state backup_partly !') && f.includes('backup_missing Mail !'));
   });
 
+  it('only what looks like a version goes on from the archive', async () => {
+    const id = target();
+    files = [{ name: 'gatecontrol-20270101-063000.gcbk', size: 500 }];
+    for (const [v, is] of [['1.408.0', true], ['1.408.0-beta.2', true], ['x'.repeat(3000), false], ['1.2.3 and more', false], [5, false]]) {
+      check = good(files[0].name, { gc_version: v });
+      w.db.prepare('DELETE FROM mcp_requests').run();
+      const r = await change('backups.verify', { target: id });
+      assert.equal(sharp(await yes(r)).includes(String(v)), is || v === 5, String(v).slice(0, 20));
+      assert.equal((await facts(r)).some((x) => x.startsWith('backup_version')), is);
+    }
+  });
+
   it('the place is away or empty: refused before somebody is asked; away later: failed, with its reason', async () => {
     const id = target();
     for (const [x, reason] of [[null, 'unreachable'], [[], 'no_backup']]) { files = x; assert.ok(sharp(await change('backups.verify', { target: id })).includes(`"${reason}"`), reason); }
@@ -230,7 +265,7 @@ describe('the update of GateControl', () => {
     const name = old(HOUR);
     target({ last_status: 'ok', last_run_at: new Date().toISOString(), last_verify_status: 'ok', last_verify_detail: sharp({ file: archive(name), plugins_incomplete: [] }) });
     const r = await change('server.update');
-    assert.deepEqual(await texts(r), { lines: [`version_was ${version}`, 'version_is 99.1.0', 'backup_last at', 'backup_state backup_is_complete'], warnings: ['server_away', 'server_sessions', 'server_minutes'] });
+    assert.deepEqual(await texts(r), { lines: [`version_was ${version}`, 'version_is 99.1.0', 'backup_last at', 'backup_state backup_is_complete'], warnings: ['server_away', 'server_sessions', 'server_minutes', 'server_newest'] });
     const d = await yes(r);
     assert.deepEqual([d.state, triggered], ['done', 1], sharp(d));
   });
@@ -243,8 +278,20 @@ describe('the update of GateControl', () => {
     const id = target({ last_status: 'ok', last_run_at: new Date().toISOString(), last_verify_status: 'ok', last_verify_detail: sharp({ file: archive(before_) }) });
     assert.equal(await line(), 'backup_state backup_is_unchecked !', 'another one was checked');
     const set = (s, x) => w.db.prepare('UPDATE backup_targets SET last_verify_status = ?, last_verify_detail = ? WHERE id = ?').run(s, sharp(x), id);
-    set('failed', { file: archive(name) });
-    assert.equal(await line(), 'backup_state backup_is_unchecked !', 'it could not be read');
+    set('failed', { code: 'TRANSPORT_FAILED', file: archive(name) });
+    assert.equal(await line(), 'backup_state backup_is_unchecked !', 'nobody could look');
+    for (const [code, word] of [['CORRUPT', 'damaged'], ['DECRYPT_FAILED', 'passphrase']]) {
+      set('failed', { code, file: archive(name) });
+      assert.equal(await line(), `backup_state backup_is_${word} !`);
+      set('failed', { code, file: archive(before_) });
+      assert.equal(await line(), 'backup_state backup_is_unchecked !', 'it was another one');
+      // a result from before the archive was named: looked at after this one got there, or before
+      w.db.prepare('UPDATE backup_targets SET last_verify_at = ? WHERE id = ?').run(new Date(Date.now() + 1000).toISOString(), id);
+      set('failed', { code });
+      assert.equal(await line(), `backup_state backup_is_${word} !`);
+      w.db.prepare('UPDATE backup_targets SET last_verify_at = ? WHERE id = ?').run(new Date(Date.now() - 2 * HOUR).toISOString(), id);
+      assert.equal(await line(), 'backup_state backup_is_unchecked !');
+    }
     set('warning', { file: archive(name), plugins_incomplete: [{ id: 'mail' }] });
     assert.equal(await line(), 'backup_state backup_is_partly !');
     set('warning', { file: archive(name), plugins_incomplete: [] });
@@ -269,6 +316,38 @@ describe('the update of GateControl', () => {
     const young = await again();
     assert.equal((await texts(young)).warnings[0], 'server_away');
     assert.equal((await yes(young)).state, 'done');
+  });
+
+  it('not while a backup is made or uploaded, whoever started it', async () => {
+    old(HOUR);
+    const mine = updates.requestUpdate;
+    updates.requestUpdate = real.requestUpdate;
+    const upload = offsite.uploadAfterBackup;
+    let go;
+    assert.notEqual(updates.DATA_DIR, '/data');
+    fs.writeFileSync(updates.STATE_FILE, sharp({ checked_at: new Date().toISOString(), mode: 'manual' }));
+    require('../src/services/settings').set('auto_update.mode', 'manual');
+    offsite.uploadAfterBackup = () => new Promise((done) => { go = done; });
+    try {
+      const waiting = await change('server.update');
+      const shown = await seen(waiting.request);
+      assert.equal(auto.busy(), false);
+      const made = auto.runBackup();
+      assert.equal(auto.busy(), true, 'made');
+      await made;
+      assert.equal(auto.busy(), true, 'uploaded');
+      assert.deepEqual(updates.requestUpdate(), { queued: false, reason: 'backup_running' });
+      assert.ok(sharp(await change('server.update', {})).includes('backup_running'));
+      await w.approve(kim, shown).catch(() => {});
+      await w.requests._idle();
+      assert.notEqual((await gc('gc_wait', { request: waiting.request })).state, 'done');
+      while (!go) await new Promise((r) => setTimeout(r, 5));
+      go({});
+      await new Promise((r) => setTimeout(r, 5));
+      assert.equal(auto.busy(), false);
+      await assert.rejects(auto.during(async () => { throw new Error('x'); }));
+      assert.equal(auto.busy(), false, 'a failed one too');
+    } finally { fs.rmSync(updates.STATE_FILE, { force: true }); updates.requestUpdate = mine; offsite.uploadAfterBackup = upload; }
   });
 
   it('refused before somebody is asked when it cannot begin or nothing is new', async () => {

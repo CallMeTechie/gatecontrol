@@ -23,9 +23,24 @@ const soon = (p) => { let t; return Promise.race([p, new Promise((r, no_) => { t
 async function newest(id) {
   try { const [f] = await soon(offsite().listRemoteFiles(id)); return f ? { name: f.name, size: Number(f.size) || 0 } : null; } catch { return false; }
 }
+/** What a storage target lets go of once the next one is there. → how many | null it does not answer */
+async function goesThere(id) {
+  try { return (await soon(offsite().goesWithNext(id, NEXT))).length; } catch { return null; }
+}
+/** Newer than every one there is: the date of an archive is its name. */
+const NEXT = 'gatecontrol-99991231-235959.gcbk';
+const atTarget = ({ name, keep, goes }) => {
+  if (goes === null) return [[keep === 1 ? 'backup_there_maybe_1' : 'backup_there_maybe', { name, keep }]];
+  if (!goes) return [];
+  return [keep === 1 ? ['backup_there_only_newest', { name }] : [goes === 1 ? 'backup_there_oldest' : 'backup_there_oldest_n', { name, n: goes, keep }]];
+};
 const target = (id) => { const t = offsite().listTargets().find((x) => x.id === id); if (!t) throw new McpError('not_found', { field: 'target' }); return t; };
 /** An archive is named after the clock of the server (autobackup.js formatTimestamp). */
 const timeOf = (name) => { const [y, m, d, h, i, s] = name.match(/\d\d/g).reduce((l, x, n) => (n === 1 ? [l[0] + x] : [...l, x]), []).map(Number); return new Date(y, m - 1, d, h, i, s); };
+
+/** Written in the archive: only what looks like a version. */
+const versionOf = (v) => (typeof v === 'string' && /^\d{1,5}(?:\.\d{1,5}){1,3}(?:-[a-z0-9.]{1,20})?$/i.test(v) ? v : null);
+const RUNNING = () => { if (auto().busy()) throw new McpError('backup_running'); };
 
 module.exports = {
   'backups.run': {
@@ -35,14 +50,15 @@ module.exports = {
       const b = await auto().latestBackupInfo();
       const { retention } = auto().getSettings();
       const ready = offsite().getOffsiteSettings().passphrase_set;
-      return { last: b ? { file: b.filename, created: b.created } : null, keep: retention, goes: auto().goesWithNext().map((f) => f.filename), also: ready ? offsite().listTargets().filter((t) => t.enabled).map((t) => t.name) : [] };
+      const there = ready ? offsite().listTargets().filter((t) => t.enabled) : [];
+      return { last: b ? { file: b.filename, created: b.created } : null, keep: retention, goes: auto().goesWithNext().map((f) => f.filename), also: await Promise.all(there.map(async (t) => ({ name: t.name, keep: t.keep, goes: await goesThere(t.id) }))) };
     },
     plan(p, now) {
       licensed();
       return {
         target: 'backup:run', did: ['backup_run', {}],
-        lines: [['backup_last', now.last ? at(now.last.created) : { word: 'backup_none' }], ['backup_where', { word: 'backup_here' }], ...now.also.map((x) => ['backup_also', x]), ['backup_keeps', { word: now.keep === 1 ? 'backups_1' : 'backups_n', n: now.keep }]],
-        warnings: [...(now.goes.length ? [now.keep === 1 ? 'backup_only_newest' : [now.goes.length === 1 ? 'backup_oldest' : 'backup_oldest_n', { n: now.goes.length, keep: now.keep }]] : []), 'backup_time'],
+        lines: [['backup_last', now.last ? at(now.last.created) : { word: 'backup_none' }], ['backup_where', { word: 'backup_here' }], ...now.also.map((x) => ['backup_also', x.name]), ['backup_keeps', { word: now.keep === 1 ? 'backups_1' : 'backups_n', n: now.keep }]],
+        warnings: [...(now.goes.length ? [now.keep === 1 ? 'backup_only_newest' : [now.goes.length === 1 ? 'backup_oldest' : 'backup_oldest_n', { n: now.goes.length, keep: now.keep }]] : []), ...now.also.flatMap(atTarget), 'backup_time'],
       };
     },
     async run(p, now, ctx) {
@@ -70,7 +86,7 @@ module.exports = {
     async run(p, now, ctx) {
       try {
         const b = await plainly(() => ctx.call('POST /settings/backup/targets/:id/verify', { params: { id: p.target } }));
-        return { readable: true, place: now.name, file: b.file, version: b.gc_version || null, devices: b.counts.peers, addresses: b.counts.routes, people: b.counts.users, missing: (b.plugins_incomplete || []).map((x) => String(x.name || x.id).slice(0, 100)), key: !!b.include_key };
+        return { readable: true, place: now.name, file: b.file, version: versionOf(b.gc_version), devices: b.counts.peers, addresses: b.counts.routes, people: b.counts.users, missing: (b.plugins_incomplete || []).map((x) => String(x.name || x.id).slice(0, 100)), key: !!b.include_key };
       } catch (e) {
         // that it cannot be read is what the check found out
         if (e instanceof McpError && ['CORRUPT', 'DECRYPT_FAILED'].includes(e.extra.reason)) return { readable: false, place: now.name, file: now.newest.name, why: e.extra.reason === 'CORRUPT' ? 'damaged' : 'passphrase' };
@@ -98,6 +114,7 @@ module.exports = {
       if (now.updater !== 'active') throw new McpError('no_updater');
       if (now.by_itself) throw new McpError('updates_itself');
       if (!now.to) throw new McpError('version_unknown');
+      RUNNING();
       if (require('../../../../utils/version').compareSemver(now.version, now.to) >= 0) throw new McpError('no_change');
       const b = now.backup;
       const { ageOf, OLD_MS } = require('../../../lastBackup');
@@ -105,13 +122,13 @@ module.exports = {
       const old = !b || ageOf(b) >= OLD_MS;
       return {
         target: 'server:update', single: true, did: ['server_update', { to: now.to }],
-        lines: [['version_was', now.version], ['version_is', now.to], ['backup_last', b ? at(b.created) : { word: 'backup_none' }, ...(old ? ['warn'] : [])], ...(b ? [['backup_state', { word: `backup_is_${b.state}` }, ...(['unchecked', 'partly'].includes(b.state) ? ['warn'] : [])]] : [])],
-        warnings: [...(!b ? ['server_no_backup'] : old ? [days === 1 ? 'server_old_backup_1' : ['server_old_backup', { n: days }]] : []), ...(b && b.missing.length ? [['server_backup_partly', { names: b.missing.join(', ') }]] : []), ...(now.went_wrong === now.to ? ['server_went_wrong'] : []), 'server_away', 'server_sessions', now.window ? 'server_minutes_window' : 'server_minutes'],
+        lines: [['version_was', now.version], ['version_is', now.to], ['backup_last', b ? at(b.created) : { word: 'backup_none' }, ...(old ? ['warn'] : [])], ...(b ? [['backup_state', { word: `backup_is_${b.state}` }, ...(['unchecked', 'partly', 'damaged', 'passphrase'].includes(b.state) ? ['warn'] : [])]] : [])],
+        warnings: [...(!b ? ['server_no_backup'] : old ? [days === 1 ? 'server_old_backup_1' : ['server_old_backup', { n: days }]] : []), ...(b && b.missing.length ? [['server_backup_partly', { names: b.missing.join(', ') }]] : []), ...(now.went_wrong === now.to ? ['server_went_wrong'] : []), 'server_away', 'server_sessions', now.window ? 'server_minutes_window' : 'server_minutes', 'server_newest'],
       };
     },
     async run(p, now, ctx) {
       const b = await ctx.call('POST /system/auto-update/trigger', {});
-      if (b.queued !== true) throw new McpError(b.reason === 'cooldown' ? 'update_cooldown' : 'no_updater');
+      if (b.queued !== true) throw new McpError({ cooldown: 'update_cooldown', backup_running: 'backup_running' }[b.reason] || 'no_updater');
       return { started: true, to: now.to, next: 'It begins within about 5 minutes. GateControl and these tools are away for some minutes then. Afterwards look at system.auto_update.' };
     },
   },

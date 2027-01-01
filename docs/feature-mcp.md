@@ -392,11 +392,13 @@ Alles fragt immer, auch im Vollzugriff und bei Zugriff auf Zeit. Eigener Bereich
 
 | Funktion | Was die Rückfrage zeigt |
 |---|---|
-| `backups.run` | letzte Sicherung, wohin die neue geht (Server und eingeschaltete Speicherziele), wie viele aufgehoben werden, und wenn dafür ältere gelöscht werden |
+| `backups.run` | letzte Sicherung, wohin die neue geht (Server und eingeschaltete Speicherziele), wie viele aufgehoben werden, und wenn dafür ältere gelöscht werden, auf dem Server und auf jedem Speicherziel. Antwortet ein Speicherziel nicht, steht da, wie viele dort bleiben |
 | `backups.verify` (ein Speicherziel) | Speicherziel, neueste Sicherung dort mit Größe. Gelesen wird nur zur Probe |
 | `server.update`, steht allein in seiner Anfrage | Version vorher und nachher, letzte Sicherung und was über sie bekannt ist, was solange weg ist |
 
 - **Ergebnis:** `facts(result)` eines Eintrags sind Zeilen wie die der Rückfrage. Die Seite der Anfrage zeigt sie, sobald sie erledigt ist. Dass eine Sicherung nicht lesbar oder unvollständig ist, ist ein Ergebnis und kein Fehler.
+- **Läuft eine Sicherung** oder ihr Hochladen, wer immer sie gestartet hat, wird kein Update angefordert (`autobackup.busy`, `backup_running`), auch nicht über die Oberfläche. Im Modus „Automatisch“ beginnt das Update-Skript auf dem Server von selbst, darauf wirkt das nicht.
+- **Hat die Prüfung genau dieser Sicherung** ergeben, dass sie nicht lesbar ist, steht das in Rot statt „Nie geprüft“.
 - **„Geprüft“** steht nur da, wenn genau die letzte Sicherung von einem Speicherziel zurückgelesen wurde (`services/lastBackup.js`, `backup_targets.last_verify_detail.file`). Liegt sie nur auf dem Server, steht das als Auskunft da: Prüfen geht nur auf einem Speicherziel.
 - **Alt** ist eine Sicherung ab 24 Stunden. Dann warnt die Rückfrage vor dem Update, verbietet es aber nicht; ebenso ohne Sicherung, und wenn darin etwas fehlt.
 - **Update:** Es beginnt das Skript auf dem Server (`update.sh`), nicht GateControl selbst. Läuft es nicht, kommen Updates ohnehin von selbst oder gibt es nichts Neues, wird vor der Rückfrage abgelehnt (`no_updater`, `updates_itself`, `no_change`).
