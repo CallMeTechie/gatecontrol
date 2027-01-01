@@ -616,7 +616,8 @@ describe('when it does not go smoothly', () => {
       let reached;
       const there = new Promise((r) => { reached = r; });
       let free;
-      w.hold = () => { reached(); return new Promise((r) => { free = r; }); };
+      // another sync (what was refused before is tried on) is not the one that is meant
+      w.hold = () => { if (!hostRow()) return null; reached(); return new Promise((r) => { free = r; }); };
       await w.me.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'approve' }).expect(200);
       await w.approve(p, 1, w.me, { confirmation: { password: PASSWORD } }).expect(202);
       await there;
