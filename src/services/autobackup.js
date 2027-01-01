@@ -226,7 +226,10 @@ function surplus(files, keep) {
  */
 function enforceRetention() {
   const cfg = getSettings();
-  const toDelete = surplus(filesWithInfo(), cfg.retention);
+  // one made before Claude Code got access for a while stays a week longer than that
+  let kept = new Set();
+  try { kept = require('./mcp/grants').backups(); } catch (err) { logger.warn({ error: err.message }, 'Backups of an access for a while not known, nothing deleted'); return; }
+  const toDelete = surplus(filesWithInfo().filter((f) => !kept.has(f.filename)), cfg.retention);
   if (toDelete.length) {
     for (const f of toDelete) {
       try {

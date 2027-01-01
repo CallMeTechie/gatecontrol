@@ -11,7 +11,8 @@ let db, undo, routes, caddy, sync, peer, peer2;
 let refuses = false;
 const real = {};
 const q = (n) => `"${n}"`;
-const tables = () => db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((t) => t.name);
+const tables = () => db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((t) => t.name)
+  .filter((t) => t !== 'mcp_freed_names'); // a memory of names that were free again, also for a moment: Claude Code asks then
 const LOGS = ['activity_log', 'settings', 'tls_status']; // notes about what happened
 const all = () => Object.fromEntries(tables().filter((t) => !LOGS.includes(t)).map((t) => [t, db.prepare(`SELECT * FROM ${q(t)}`).all().map((r) => JSON.stringify(r)).sort()]).filter(([, r]) => r.length));
 const row = (id) => db.prepare('SELECT * FROM routes WHERE id = ?').get(id);

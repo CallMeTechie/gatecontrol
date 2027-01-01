@@ -34,6 +34,8 @@ function activities(type) {
 function telemetry(g, tel) {
   db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: tel }), g.peer.id);
 }
+/** They were in one home and made alike before: no question which of them holds (tests/home_choice.test.js). */
+const alikeBefore = () => require('../src/services/settings').set('home_choice', JSON.stringify({ agreed: [{ ids: [a.peer.id, b.peer.id], at: Date.now() }] }));
 function clearDevices() {
   db.prepare('DELETE FROM netwatch_devices').run();
   db.prepare("DELETE FROM activity_log WHERE event_type LIKE 'netwatch%'").run();
@@ -255,6 +257,7 @@ describe('rows already doubled: merge at the start (reconcileHomes)', () => {
   }
 
   it('the row decided last wins; an empty name comes from the other; open "new" notices are done', () => {
+    alikeBefore();
     const t0 = Date.now() - 10 * MIN;
     insert(a, PHONE, { name: 'iPhone (alt)', owner_user_id: 1, status: 'known', presence: 1, decided_at: t0 });
     insert(b, PHONE, { owner_user_id: annaId, status: 'watch', decided_at: t0 + MIN });
@@ -386,7 +389,8 @@ describe('presence, "Internet zu Hause", DNS filter, home cache in the home netw
     assert.throws(() => dns.updateProfile(b.peer.id, esp.id, { devices: [foreign] }), (e) => e.code === 'invalid_member');
   });
 
-  it('DNS settings that differ (pool created later): the ones changed last are taken over', () => {
+  it('DNS settings that differ (apart for a while): the ones changed last are taken over', () => {
+    alikeBefore();
     const s = dns.get(a.peer.id);
     db.prepare('UPDATE gateway_dns SET settings = ?, updated_at = ? WHERE peer_id = ?').run(JSON.stringify({ ...s, enabled: false, profiles: [s.profiles[0]] }), Date.now() - 60 * MIN, b.peer.id);
     db.prepare('UPDATE gateway_dns SET updated_at = ? WHERE peer_id = ?').run(Date.now() - MIN, a.peer.id);

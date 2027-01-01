@@ -41,7 +41,7 @@ module.exports = {
     call: (p) => ({ params: { id: p.gateway }, body: { ...(p.on === undefined ? {} : { enabled: p.on }), ...(p.alarm_from === undefined ? {} : { minDown: p.alarm_from }) } }), out: () => ({ changed: true }),
   }),
   'home.wlan_guard_device': later({
-    route: 'PUT /gateways/:id/wlan', partial: true, area: 'home', effect: 'change', right: 'personal',
+    route: 'PUT /gateways/:id/wlan', partial: true, area: 'home', effect: 'change', right: 'home',
     de: 'WLAN-Wächter: Gerät beobachten', en: 'Wi-Fi guard: watch a device', params: { gateway: GW, device: { type: 'id', say: 'Number of the device from home.devices' }, on: { type: 'boolean', say: 'true: it is watched' } }, clean: mayKnow,
     state({ gateway: g, device }) {
       const home = homeOf(g);

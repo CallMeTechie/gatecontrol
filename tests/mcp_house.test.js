@@ -87,6 +87,8 @@ beforeEach(async () => {
   gw = gws[0];
   gws.forEach((id, i) => says(id, telemetry(IP[i])));
   areas({ home: 'alone', personal: 'ask' });
+  require('../src/services/mcp/grants').endAll('person');
+  require('../src/services/mcp/grants').start(w.store.access(access.id), 'home', 60);
 });
 
 describe('address assignment', () => {
@@ -308,6 +310,8 @@ describe('backup line and Wi-Fi guard', () => {
     assert.ok((await warnings(g1)).includes('house_guest_inside'));
     assert.equal((await yes(g1)).state, 'failed');
     areas({ home: 'alone', personal: 'ask' });
+    require('../src/services/mcp/grants').endAll('person');
+    require('../src/services/mcp/grants').start(w.store.access(access.id), 'home', 60);
     assert.equal((await change('home.house_settings', { guests: false })).reason, 'guest_device');
   });
 });

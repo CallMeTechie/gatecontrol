@@ -33,8 +33,11 @@
 //   unseen(error)            it did not work, and state() cannot show what it left behind (error null: nobody knows why):
 //                            true → „bitte nachsehen“ instead of „as before“
 //   outcome(result)          → { did?, sum? } other words for the log, when less came of it than `did` says
-//   right                    an area that has to be on as well („personal“: it would say who is at home). Until then it is
-//                            listed as not available yet, and every call answers the same (clean)
+//   right                    a kind of what is personal (../../personal.js) the person has to have allowed when it is laid out
+//                            („home“: it would say who is at home). Until then every call answers the same (clean)
+//   closed                   described, but not to be had: what it answers would say who is at home, allowed or not
+//   timed                    why it may run without a question during access for a while (../../grants.js), in the cases in which
+//                            plan() says `timed: true`
 //   aloneWith                the same only for running alone: without it, it asks
 //   deletes, rev             ../../brake.js; ../../functions.js loosened()
 //   out(body)                → what the model gets, named by hand
@@ -123,7 +126,7 @@ function functionOf(id, e) {
       const now = await e.state(params, ctx);
       const r = await e.plan(params, now, ctx);
       return {
-        params, before: now, target: r.target, effect: r.effect, always: r.always, single: r.single === true, claims: r.claims || [], undo: r.undo || null,
+        params, before: now, target: r.target, effect: r.effect, always: r.always, timed: r.timed === true, single: r.single === true, claims: r.claims || [], undo: r.undo || null,
         texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: valueOf(value), ...(kind ? { kind } : {}) })), warnings: [...(e.trial ? ['trial_first', ofGateway(e.trial) ? 'trial_gateway' : 'trial_device'] : []), ...(r.warnings || [])].map((w) => (Array.isArray(w) ? { key: `mcp.warn.${w[0]}`, params: Object.fromEntries(Object.entries(w[1]).map(([k, v]) => [k, shown(v)])) } : { key: `mcp.warn.${w}`, params: {} })),
           did: { key: `mcp.did.${r.did[0]}`, params: {} }, sum: { key: `mcp.did.${r.did[0]}.sum`, params: Object.fromEntries(Object.entries(r.did[1]).map(([k, v]) => [k, shown(v)])) } },
       };
@@ -156,6 +159,13 @@ function functionOf(id, e) {
   });
 }
 
+/** Throws for an entry with a right nobody can give (a name from before, a slip): it would be closed for good, or open. */
+function rights(id, e) {
+  const { KINDS } = require('../../personal');
+  for (const k of ['right', 'aloneWith']) if (Object.hasOwn(e, k) && !KINDS.includes(e[k])) throw new Error(`mcp catalogue: ${id} needs a right that is not there: ${e[k]}`);
+  if (e.area === 'personal' || e.effect === 'personal') throw new Error(`mcp catalogue: ${id} changes something, so it is not personal`);
+}
+
 let built = null;
 function all() {
   if (built) return built;
@@ -164,6 +174,7 @@ function all() {
     for (const [id, e] of Object.entries(require(`./${f}`))) {
       if (out.has(id)) throw new Error(`mcp catalogue: ${id} is there twice`);
       if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(id) || !/^(?:POST|PUT|PATCH|DELETE) \/[\w./:-]+$/.test(e.route) || !e.de || !e.en || !e.area || !e.effect || (e.always === false && !e.why)) throw new Error(`mcp catalogue: ${id} is incomplete`);
+      rights(id, e);
       out.set(id, functionOf(id, e));
     }
   }
@@ -172,4 +183,4 @@ function all() {
 }
 const get = (id) => (typeof id === 'string' ? all().get(id) || null : null);
 
-module.exports = { kept, free, all, get, functionOf, parse, schemaOf, shown };
+module.exports = { rights, kept, free, all, get, functionOf, parse, schemaOf, shown };

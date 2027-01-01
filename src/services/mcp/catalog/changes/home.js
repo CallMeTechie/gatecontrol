@@ -8,7 +8,7 @@ const { McpError } = require('../../errors');
 const names = require('../../names');
 const plain = require('../../plain');
 const place = require('./place');
-const { GW, no, gateway, features, is, supports, later, mayKnow, line, homeOf, marks } = require('./homekit');
+const { GW, no, gateway, features, is, supports, later, mayKnow, atHome, line, homeOf, marks } = require('./homekit');
 
 const IEEE = /^(?:0x)?[0-9a-f]{16}$|^[0-9a-f]{2}(?::[0-9a-f]{2}){7}$/;
 const MAC = /^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$/;
@@ -214,7 +214,7 @@ module.exports = {
   },
   'home.rename_device': {
     route: 'PUT /gateways/:id/netwatch/devices/:deviceId', partial: true, area: 'home', effect: 'change', always: false, why: 'The name is shown and put back at once. It is more than that where a device in the VPN has the same name (the remote access takes both for one), where another one at home has it, and at a device that is new, watched, belongs to somebody or stands differently at another gateway: there it asks.',
-    de: 'Gerät im Heimnetz umbenennen', en: 'Rename a device in the home network', params: { gateway: GW, device: DEVICE, name: { ...NAME, max: 80 } }, right: 'personal', clean: mayKnow,
+    de: 'Gerät im Heimnetz umbenennen', en: 'Rename a device in the home network', params: { gateway: GW, device: DEVICE, name: { ...NAME, max: 80 } }, right: 'home', clean: mayKnow,
     state: device,
     plan(p, now, ctx) {
       const { next, back: could } = named(p, now, 80, ctx);
@@ -236,14 +236,14 @@ module.exports = {
   },
   'home.rename_sensor': {
     route: 'PUT /gateways/:id/radio/sensors/:mac', partial: true, area: 'home', effect: 'change', always: false, why: 'The name of a sensor is only shown and is put back at once; it asks when something else at home has it.',
-    de: 'Bluetooth-Sensor umbenennen', en: 'Rename a Bluetooth sensor', params: { gateway: GW, sensor: SENSOR, name: { ...NAME, max: 60 } }, aloneWith: 'personal', clean: cleanSensor,
+    de: 'Bluetooth-Sensor umbenennen', en: 'Rename a Bluetooth sensor', params: { gateway: GW, sensor: SENSOR, name: { ...NAME, max: 60 } }, aloneWith: 'home', clean: cleanSensor,
     state: sensor,
     plan(p, now, ctx) {
       if (!now.taken) throw no('sensor', 'not_taken_over');
       const { next, back } = named(p, now, 60, ctx);
       const two = twice(p.gateway, next || now.own || p.sensor, p.sensor);
       // asked or not would say whether a device at home is called like that
-      const closed = !ctx.undo && require('../../accesses').areasOf(ctx.access).personal === 'off';
+      const closed = !ctx.undo && !atHome(ctx);
       return {
         target: `ble:${p.gateway}:${p.sensor}`, did: ['home_sensor_named', { from: called(now, p.sensor), to: next || now.own || p.sensor }],
         lines: [line(p.gateway), ['sensor', sensorNamed(p, now)], ['mac', p.sensor], ['old_name', now.label || '–'], ['new_name', next || '–']],
@@ -256,7 +256,7 @@ module.exports = {
   },
   'home.forget_device': {
     route: 'DELETE /gateways/:id/netwatch/devices/:deviceId', area: 'home', effect: 'hard', deletes: true,
-    de: 'Gerät im Heimnetz vergessen', en: 'Forget a device in the home network', params: { gateway: GW, device: DEVICE }, right: 'personal', clean: mayKnow,
+    de: 'Gerät im Heimnetz vergessen', en: 'Forget a device in the home network', params: { gateway: GW, device: DEVICE }, right: 'home', clean: mayKnow,
     state: (p) => ({ ...device(p), loses: require('../../../netwatch').losesWith(p.gateway, p.device) }),
     plan: (p, now) => ({
       target: `lan:${now.mac}`, did: ['home_device_forgotten', { name: called(now, now.mac) }], lines: [line(p.gateway), ['home_device', deviceNamed(now)], ['mac', now.mac], ...entryLines(now)],
@@ -339,7 +339,7 @@ module.exports = {
   },
   'home.alarm_seen': {
     route: 'POST /gateways/:id/wlan/ack', area: 'home', effect: 'hard',
-    de: 'WLAN-Alarm als gesehen markieren', en: 'Mark a Wi-Fi alarm as seen', params: { gateway: GW, kind: { type: 'choice', of: ['attack', 'sensor'], say: 'attack: devices were cut off; sensor: the radio sensor is down' } }, right: 'personal', clean: mayKnow,
+    de: 'WLAN-Alarm als gesehen markieren', en: 'Mark a Wi-Fi alarm as seen', params: { gateway: GW, kind: { type: 'choice', of: ['attack', 'sensor'], say: 'attack: devices were cut off; sensor: the radio sensor is down' } }, right: 'home', clean: mayKnow,
     state(p) {
       const at = p.kind === 'sensor' ? p.gateway : require('../../../wlanGuard').watcherOf(p.gateway);
       return { ...gateway(p.gateway), alarm: getDb().prepare('SELECT id, started_at AS since FROM wlan_incidents WHERE peer_id = ? AND kind = ? AND ended_at IS NULL AND acked_at IS NULL ORDER BY id DESC').get(at, p.kind) || null };

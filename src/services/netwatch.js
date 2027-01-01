@@ -378,6 +378,16 @@ function list(peerId, { q = '', filter = 'all' } = {}) {
   };
 }
 
+/** A row with only what the patch names; what follows from it for this row. Valid already: the patch was checked. */
+function onlyNamed(r, p) {
+  const guest = r.guest === 1 && p.status !== 'watch';
+  const next = { name: p.name === undefined ? r.name : (p.name === null ? null : text(p.name, NAME_MAX)), owner: r.owner_user_id, status: p.status === undefined ? r.status : p.status,
+    presence: p.presence === undefined ? r.presence === 1 : p.presence, guest };
+  if (guest) next.status = 'known';
+  if (guest || next.owner == null) next.presence = false;
+  return next;
+}
+
 /**
  * Change name, owner, status, presence, guest of one device. `guest: true`
  * (only with no owner, not "Im Blick", not counting for presence) makes it
@@ -440,10 +450,15 @@ function update(peerId, deviceId, patch, { ip, user } = {}) {
   const set = db().prepare(`UPDATE netwatch_devices SET name = ?, owner_user_id = ?, status = ?, presence = ?, guest = ?,
       presence_online = CASE WHEN ? THEN NULL ELSE presence_online END, presence_at = CASE WHEN ? THEN NULL ELSE presence_at END,
       notified_at = COALESCE(notified_at, CASE WHEN ? <> 'new' THEN ? ELSE NULL END), decided_at = ?, updated_at = ? WHERE id = ?`);
+  const all = next;
   db().transaction(() => {
     const rows = rowsOfMac(ids, cur.mac);
     if (!rows.some((r) => r.id === cur.id)) rows.push(cur);
+    // whose device it is, is still asked (homeChoice.js): only who says that answers it. Anything else, as its name, goes to the
+    // other gateways alone, and they keep the rest
+    const answers = p.ownerUserId !== undefined || p.guest !== undefined || !require('./homeChoice').resting(ids).has(cur.mac);
     for (const r of rows) {
+      const next = answers || r.id === cur.id ? all : onlyNamed(r, p);
       const pc = next.presence !== (r.presence === 1) || next.owner !== r.owner_user_id;
       set.run(next.name, next.owner, next.status, next.presence ? 1 : 0, next.guest ? 1 : 0, pc ? 1 : 0, pc ? 1 : 0, next.status, now, now, now, r.id);
       if (pc) touched.push(r);
@@ -547,8 +562,10 @@ function reconcileHomes() {
     db().transaction(() => {
       const rows = db().prepare(`SELECT * FROM netwatch_devices WHERE peer_id IN (${marks(ids)}) AND mac IN (
           SELECT mac FROM netwatch_devices WHERE peer_id IN (${marks(ids)}) GROUP BY mac HAVING COUNT(*) > 1) ORDER BY mac, id`).all(...ids, ...ids);
+      // another person or „Gast“ on one of them: somebody says first which holds (homeChoice.js)
+      const resting = require('./homeChoice').resting(ids);
       const byMac = new Map();
-      for (const r of rows) { if (!byMac.has(r.mac)) byMac.set(r.mac, []); byMac.get(r.mac).push(r); }
+      for (const r of rows) { if (resting.has(r.mac)) continue; if (!byMac.has(r.mac)) byMac.set(r.mac, []); byMac.get(r.mac).push(r); }
       for (const group of byMac.values()) {
         const m = mergedState(group);
         const notified = group.map((r) => r.notified_at).filter((x) => x != null);

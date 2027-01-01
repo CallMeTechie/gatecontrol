@@ -71,7 +71,7 @@ module.exports = {
     call: (p, now) => ({ params: { id: p.gateway }, body: patchOf(p, now.is) }), out: () => ({ changed: true }),
   }),
   'home.house_devices': later({
-    route: 'PUT /gateways/:id/house', partial: true, area: 'home', effect: 'change', right: 'personal',
+    route: 'PUT /gateways/:id/house', partial: true, area: 'home', effect: 'change', right: 'home',
     de: 'Haus-Failover: Gerät aufnehmen oder herausnehmen', en: 'House failover: put a device in or take it out',
     params: { gateway: GW, device: { type: 'id', say: 'Number of the device from home.devices' }, on: { type: 'boolean', say: 'true: it goes through the gateways' } }, clean: mayKnow,
     state({ gateway: g, device }) {
