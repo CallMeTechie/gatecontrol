@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.391.0] — 2027-01-01
+
+### Features
+- Ergebnis einer Schnellaktion später nachreichen (gc.actions.report) (#764)
+
+---
+
 ## [1.390.1] — 2027-01-01
 
 ### Fixes
