@@ -766,6 +766,46 @@ function touch(r, now = Date.now()) {
   db().prepare('UPDATE plugin_media SET accessed_at = ? WHERE id = ?').run(new Date(now).toISOString(), r.id);
 }
 
+/** How large the file is there. */
+function sizeThere(r) { return r.remote_size != null ? r.remote_size : (r.stored_form === 'files' ? r.bytes : media().sealedSize(r.bytes)); }
+
+// "a-b plugin/area" → { at, same | error, of }: asked again after a while, and when one of the targets was changed
+const places = new Map();
+let blind = false; // tests: the look says „two places“ whatever there is
+const PLACE_KEEP_MS = 60 * 1000;
+/**
+ * Is the folder of an area the same one at two targets, whatever they are called and however they are reached? A small file put there by one of
+ * them is seen by the other, tried both ways (one of them may answer from a list of its own). Throws when it cannot be found out.
+ * since: an answer from before that does not count.
+ */
+async function samePlace(a, b, { plugin, area }, since = Date.now() - PLACE_KEEP_MS, beside = `${rootOf(plugin, area)}/${HIDDEN}`) {
+  if (a === b) return true;
+  if (blind) return false;
+  const k = `${Math.min(a, b)}-${Math.max(a, b)} ${rootOf(plugin, area)}`;
+  const was = places.get(k);
+  const of = JSON.stringify([a, b].sort((x, y) => x - y).map((id) => { const t = targets().rowOf(id); return t && [t.kind, t.config_json, t.secret_enc, t.updated_at]; }));
+  if (was && was.at >= since && was.of === of) { if (was.error) throw was.error; return was.same; }
+  const same = targets().samePoint(a, b) || await seenByBoth(await driverFor(a), await driverFor(b), beside).catch((error) => { places.set(k, { at: Date.now(), of, error }); throw error; });
+  if (places.size > 1000) places.clear();
+  places.set(k, { at: Date.now(), of, same });
+  return same;
+}
+async function seenByBoth(x, y, folder) {
+  for (const [d, other] of [[x, y], [y, x]]) {
+    const key = `${folder}/check-${crypto.randomBytes(8).toString('hex')}`;
+    const data = crypto.randomBytes(32);
+    try {
+      await d.put(key, { length: data.length, open: () => Readable.from([data]) });
+      // one that does not show at once what was written there cannot say what is not there
+      if (!(await d.head(key))) throw storageError('failed', 'what was just written is not there');
+      const h = await other.head(key);
+      if (h && h.size !== data.length) throw storageError('failed', 'the size of a file is not clear');
+      if (h) return true;
+    } finally { await d.remove(key).catch(() => { /* a few bytes stay */ }); }
+  }
+  return false;
+}
+
 /**
  * Plaintext bytes start…end of a file without a local copy: a readable file
  * straight from the target; a sealed one by its chunks (a target that reads
@@ -849,8 +889,130 @@ function kick() {
   setImmediate(() => { tick().catch((e) => logger.warn({ err: e.message }, 'plugin media areas: worker failed')); });
 }
 
+/** Is the file of `r` at its target, in its full size and readable? Asked there now. */
+async function surelyThere(r) {
+  const d = await driverFor(r.target_id);
+  const h = await d.head(r.remote_key);
+  if (!h || h.size !== sizeThere(r)) return false;
+  if (!d.ranges || !h.size) return true;
+  let got = 0;
+  for await (const x of await d.get(r.remote_key, { start: 0, end: 0 })) got += x.length;
+  return got > 0;
+}
+
+/** The files that have the key of `g` at other targets: it was moved there. */
+function movedTo(g) {
+  const at = db().prepare('SELECT * FROM plugin_media WHERE target_id = ? AND remote_key = ? LIMIT 1');
+  return db().prepare('SELECT id FROM storage_targets WHERE id <> ?').all(g.target_id).map((t) => at.get(t.id, g.remote_key)).filter(Boolean);
+}
+const usable = (id) => !!targets().rowOf(id) && healthy(id) && !retiredAt(id);
+
+/** A folder of this server must stay the same one during a run: another disk mounted there meanwhile → `moved_mount`, the run ends. */
+async function sameMount(id, d, seen) {
+  if (typeof d.where !== 'function') return;
+  const is = await d.where();
+  if (seen.has(id) && seen.get(id) !== is) { places.clear(); throw storageError('moved_mount', 'another folder is mounted there now'); }
+  seen.set(id, is);
+}
+
+/** Folders of areas that were proven to be one at two targets: what has the same key there is the file, never an old copy. */
+const proven = new Set();
+const provenKey = (g, r) => `${Math.min(g.target_id, r.target_id)}-${Math.max(g.target_id, r.target_id)} ${rootOf(r.plugin, r.area)}`;
+
+/**
+ * Delete what `g` names at its target. When the same key is a file at another target it was moved there, and the two may be one place: the old
+ * one gets another name first (noted before, unpark() finds it after a crash). Only when the file is still at the other target then, it goes;
+ * else it gets its name back. → true: done (or there was nothing to do) · false: not clear now, later again
+ */
+async function removeOld(g, seen) {
+  const d = await driverFor(g.target_id);
+  const moved = movedTo(g);
+  await sameMount(g.target_id, d, seen);
+  if (!moved.length) { await d.remove(g.remote_key); return true; }
+  if (moved.some((r) => proven.has(provenKey(g, r)))) return true;
+  if (moved.some((r) => !usable(r.target_id))) return false;
+  const all = async () => {
+    for (const r of moved) { await sameMount(r.target_id, await driverFor(r.target_id), seen); if (!(await surelyThere(r))) return false; }
+    return true;
+  };
+  if (typeof d.move !== 'function') {
+    // no other name there (cloud storage): a mark beside the file, right before each deletion
+    if (!(await all())) return false;
+    for (const r of moved) if (await samePlace(g.target_id, r.target_id, r, Infinity, g.remote_key.slice(0, g.remote_key.lastIndexOf('/')))) { proven.add(provenKey(g, r)); return true; }
+    await d.remove(g.remote_key);
+    return true;
+  }
+  // a first look once in each run; what it says is never enough to delete something
+  for (const r of moved) if (await samePlace(g.target_id, r.target_id, r, seen.since)) { proven.add(provenKey(g, r)); return true; }
+  if (!(await all())) return false;
+  if (!(await d.head(g.remote_key))) return true; // it is not there any more
+  const [plugin, area] = g.remote_key.split('/');
+  const parked = `${plugin}/${area}/${HIDDEN}/gone-${crypto.randomBytes(12).toString('hex')}`;
+  const note = db().prepare('UPDATE plugin_media_gone SET parked = ? WHERE id = ?');
+  note.run(parked, g.id);
+  await d.move(g.remote_key, parked);
+  let there = false;
+  let clear = true;
+  try { there = await all(); } catch (e) {
+    if (e && e.code === 'moved_mount') throw e; // the name is noted
+    clear = false;
+    logger.debug({ err: e.message, target: g.target_id }, 'plugin media areas: a deletion waits');
+  }
+  await sameMount(g.target_id, d, seen);
+  if (there) { await d.remove(parked); return true; }
+  await d.move(parked, g.remote_key);
+  note.run(null, g.id);
+  if (!clear || !(await all())) return false;
+  // gone with its other name and there again with its own: one place, what was to be deleted is the file
+  for (const r of moved) proven.add(provenKey(g, r));
+  return true;
+}
+
+/** Its target goes for good: looked for at the one the file was moved to, they may be one place. */
+function keepParked(id) {
+  const to = db().prepare('UPDATE plugin_media_gone SET target_id = ? WHERE id = ?');
+  for (const g of db().prepare('SELECT * FROM plugin_media_gone WHERE target_id = ? AND parked IS NOT NULL').all(id)) { const r = movedTo(g)[0]; if (r) to.run(r.target_id, g.id); }
+}
+
+const UNPARK_WAIT_MS = 5 * 60 * 1000;
+const UNPARK_KEEP_MS = 30 * 86400000;
+/**
+ * A run ended between: what was renamed gets its name back first, by its target or by one it was moved to (they may be one place). Found
+ * nowhere, it is only forgotten when the file is surely at its new place: the disk may not be mounted yet. → is it settled?
+ */
+async function unpark(g) {
+  const forget = () => { db().prepare('UPDATE plugin_media_gone SET parked = NULL WHERE id = ?').run(g.id); return true; };
+  const moved = movedTo(g);
+  for (const id of [g.target_id, ...moved.map((r) => r.target_id)]) {
+    if (!usable(id)) continue;
+    const d = await driverFor(id);
+    if (typeof d.move !== 'function' || !(await d.head(g.parked))) continue;
+    const h = await d.head(g.remote_key);
+    if (!h) await d.move(g.parked, g.remote_key);
+    // both are there: an old copy, unless somebody has put something else under the name meanwhile
+    else if (moved.every((r) => h.size === sizeThere(r))) await d.remove(g.parked);
+    else return false;
+    return forget();
+  }
+  if (moved.length) {
+    for (const r of moved) if (!usable(r.target_id) || !(await surelyThere(r))) return false;
+    return forget(); // deleted already
+  }
+  // somebody has deleted the file: its old copy must not stay there under the other name
+  return g.attempts >= 20 && Date.now() - Date.parse(`${g.created_at.replace(' ', 'T')}Z`) > UNPARK_KEEP_MS ? forget() : false;
+}
+const retryMs = (attempts) => Math.min(6 * 3600, 60 * 2 ** Math.min(attempts, 9)) * 1000;
+
 async function processGone(deadline) {
-  const due = db().prepare(`SELECT * FROM plugin_media_gone WHERE next_at <= ? AND target_id NOT IN ${RETIRED_SQL} ORDER BY id LIMIT 50`).all(nowIso());
+  const later = db().prepare('UPDATE plugin_media_gone SET attempts = ?, next_at = ? WHERE id = ?');
+  for (const g of db().prepare('SELECT * FROM plugin_media_gone WHERE parked IS NOT NULL AND next_at <= ? LIMIT 1000').all(nowIso())) {
+    let ok = false;
+    try { ok = await unpark(g); } catch (e) { logger.warn({ err: e.message, target: g.target_id }, 'plugin media areas: a renamed file has not got its name back yet'); }
+    if (!ok) later.run(g.attempts + 1, new Date(Date.now() + Math.min(UNPARK_WAIT_MS, retryMs(g.attempts + 1))).toISOString(), g.id);
+  }
+  const seen = new Map();
+  seen.since = Date.now();
+  const due = db().prepare(`SELECT * FROM plugin_media_gone WHERE parked IS NULL AND next_at <= ? AND target_id NOT IN ${RETIRED_SQL} ORDER BY id LIMIT 50`).all(nowIso());
   for (const g of due) {
     if (Date.now() > deadline) return;
     if (!targets().rowOf(g.target_id)) { db().prepare('DELETE FROM plugin_media_gone WHERE id = ?').run(g.id); continue; }
@@ -861,14 +1023,12 @@ async function processGone(deadline) {
     }
     if (!healthy(g.target_id)) continue;
     try {
-      const d = await driverFor(g.target_id);
-      await d.remove(g.remote_key);
+      if (!(await removeOld(g, seen))) { later.run(g.attempts + 1, new Date(Date.now() + retryMs(g.attempts + 1)).toISOString(), g.id); continue; }
       db().prepare('DELETE FROM plugin_media_gone WHERE id = ?').run(g.id);
       noteSuccess(g.target_id);
     } catch (e) {
-      const attempts = g.attempts + 1;
-      const wait = Math.min(6 * 3600, 60 * 2 ** Math.min(attempts, 9)) * 1000;
-      db().prepare('UPDATE plugin_media_gone SET attempts = ?, next_at = ? WHERE id = ?').run(attempts, new Date(Date.now() + wait).toISOString(), g.id);
+      if (e && e.code === 'moved_mount') return;
+      later.run(g.attempts + 1, new Date(Date.now() + retryMs(g.attempts + 1)).toISOString(), g.id);
       if (isTargetError(e)) noteFailure(g.target_id, e);
     }
   }
@@ -920,6 +1080,21 @@ async function transfer(r, want, form) {
     if (!ok.changes) gone(want, wantKey); // deleted meanwhile
     noteSuccess(want);
     return;
+  }
+  // the other target is the same place: it lies there already. Not known (one of them does not answer): copied as usual
+  if (from != null && from !== want && r.stored_form === form && healthy(from) && !retiredAt(from) && await samePlace(from, want, r).catch(() => false) && await settled()) {
+    const ok = db().prepare(`UPDATE plugin_media SET target_id = ?, remote_key = ?, missing_since = NULL, push_error = NULL
+      WHERE id = ? AND target_id IS ? AND remote_key IS ?`).run(want, wantKey, r.id, from, fromKey);
+    if (!ok.changes) gone(want, wantKey); // deleted meanwhile
+    noteSuccess(want);
+    return;
+  }
+  // → is it at its key there now?
+  async function settled() {
+    const h = await d.head(fromKey);
+    if (!h || h.size !== sizeThere(r)) return false;
+    if (fromKey !== wantKey) { if (typeof d.move !== 'function') return false; await d.move(fromKey, wantKey); }
+    return true;
   }
   let cur = r;
   if (cur.local === 0) {
@@ -994,7 +1169,7 @@ function maxRowid() { return db().prepare('SELECT COALESCE(MAX(rowid), 0) AS m F
  * move now (their place fails or is retired, or the only copy lies there) are
  * left out: they would fill the list and hold up the ones that can.
  */
-async function pendingTransfers(max = TRANSFERS_MAX) {
+async function pendingTransfers(max = TRANSFERS_MAX, here = false) {
   const q = db().prepare(`SELECT pm.*, ${WANT_SQL} AS want, a.form AS want_form FROM ${JOIN_SQL}
     WHERE pm.rowid > ? AND pm.rowid <= ? AND pm.ref_count > 0 AND NOT ${IN_PLACE_SQL} ORDER BY pm.rowid`);
   // per candidate only (SQLite would look these up for every file of the range)
@@ -1006,6 +1181,7 @@ async function pendingTransfers(max = TRANSFERS_MAX) {
   await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => q.all(lo, hi), (list) => {
     for (const r of list) {
       if (r.want != null && !ok(r.want)) continue;
+      if (here && r.local === 0 && r.want != null) continue; // no room to fetch it
       if (r.local === 0 && r.target_id != null && !ok(r.target_id)) continue;
       if (r.want_key != null && (taken.get(r.want, r.want_key, r.id) || dying.get(r.want, r.want_key))) continue;
       out.push(r);
@@ -1016,17 +1192,39 @@ async function pendingTransfers(max = TRANSFERS_MAX) {
   return out;
 }
 
-async function processTransfers(deadline) {
-  const todo = await pendingTransfers();
+const GROUP = 25;
+/**
+ * May a file that lies only at its target come here on its way to another one? Never over the limit of the cache or into the room this server
+ * needs: else it waits. One that is larger than the whole cache comes alone.
+ */
+async function roomFor(r) {
+  const limit = cacheLimit();
+  const over = () => { const c = cachedBytes().cached; return c > 0 && c + r.bytes > limit; };
+  if (over()) { await evict(Math.max(0, limit - r.bytes)); if (over() && !(r.bytes > limit)) return false; }
+  try { const st = await fs.promises.statfs(media().mediaRoot().replace(/\/plugin-media$/, '') || '/'); return st.bavail * st.bsize >= r.bytes + FREE_MARGIN; } catch { return true; }
+}
+
+async function processTransfers(deadline, here = false) {
+  const todo = await pendingTransfers(TRANSFERS_MAX, here);
+  let wait = false;
   const s = slicer();
+  let n = 0;
   for (const r of todo) {
     if (Date.now() > deadline) return;
+    // group by group: what has gone to its place leaves this server and the old one before the next
+    if (n && n % GROUP === 0) { await processGone(deadline); await evict(); }
+    n++;
     await s.pause();
     const want = r.want == null ? null : r.want;
     if (want != null && !healthy(want)) continue;
     // a readable copy on a target (form 'files') only of a file the virus scan let through
     if (want != null && r.want_form === 'files' && (r.scan_blocked || r.scan_state === 'pending')) continue;
     if (r.local === 0 && r.target_id != null && !healthy(r.target_id)) continue;
+    if (r.local === 0 && want != null && !(await roomFor(r))) {
+      wait = true;
+      if (r.push_error !== 'no_room') db().prepare("UPDATE plugin_media SET push_error = 'no_room' WHERE id = ?").run(r.id);
+      continue;
+    }
     try {
       await transfer(r, want, want == null ? 'blocks' : r.want_form);
     } catch (e) {
@@ -1038,6 +1236,8 @@ async function processTransfers(deadline) {
       if (e && e.code === 'exists') requestScan(r.plugin, r.area);
     }
   }
+  // those that wait for room do not hold up what is here
+  if (wait && !here) await processTransfers(deadline, true);
 }
 
 function finishMoves() {
@@ -1100,8 +1300,8 @@ function cacheStats() {
  * one of a target that fails or is retired, and each only after the target has
  * just confirmed its own copy: the one here may be the last. → files dropped.
  */
-async function evict() {
-  const limit = cacheLimit();
+/** down to `limit` bytes */
+async function evict(limit = cacheLimit()) {
   let used = cachedBytes().cached;
   if (used <= limit) return 0;
   const cands = db().prepare(`SELECT pm.id, pm.plugin, pm.area, pm.bytes, pm.target_id, pm.remote_key, pm.stored_form, pm.remote_size FROM ${JOIN_SQL}
@@ -1137,11 +1337,11 @@ async function confirmed(c, scan, now = Date.now()) {
   if (now - (unconfirmed.get(c.id) || 0) < UNCONFIRMED_MS) return false;
   let h;
   try { h = await (await driverFor(c.target_id)).head(c.remote_key); } catch (e) {
-    if (isTargetError(e)) { noteFailure(c.target_id, e); return false; }
+    // „denied“ may be this one file
+    if (isTargetError(e) && e.code !== 'denied') { noteFailure(c.target_id, e); return false; }
     h = null;
   }
-  const size = c.remote_size != null ? c.remote_size : (c.stored_form === 'files' ? c.bytes : media().sealedSize(c.bytes));
-  if (h && h.size === size) { unconfirmed.delete(c.id); return true; }
+  if (h && h.size === sizeThere(c)) { unconfirmed.delete(c.id); return true; }
   if (unconfirmed.size > 10000) unconfirmed.clear();
   unconfirmed.set(c.id, now);
   logger.warn({ plugin: c.plugin, media: c.id }, 'plugin media areas: the storage target does not have this file — its copy here stays');
@@ -1734,6 +1934,7 @@ async function removeForGood(id, { name, to = null, filesGone = false, copiesGon
         confirm_removals = 0, updated_at = datetime('now') WHERE plugin = ? AND area = ?`).run(next, form, a.plugin, a.area);
       syncWantKeys(a.plugin, a.area);
     }
+    keepParked(row.id);
     db().prepare('DELETE FROM plugin_media_gone WHERE target_id = ?').run(row.id);
     db().prepare('UPDATE storage_targets SET removing_at = ?, removing_total = ?, removing_kept = 0, removing_lost = 0, removing_error = NULL WHERE id = ?').run(nowIso(), total, row.id);
   })();
@@ -1856,6 +2057,7 @@ async function removeStep(id) {
   // the pass went through: an earlier stop is over
   if (row.removing_error && row.removing_error !== 'copies_accepted') db().prepare('UPDATE storage_targets SET removing_error = NULL WHERE id = ?').run(id);
   db().transaction(() => {
+    keepParked(id);
     db().prepare('DELETE FROM plugin_media_gone WHERE target_id = ?').run(id);
     if (!usageProvider(id).length) db().prepare('DELETE FROM storage_targets WHERE id = ?').run(id);
   })();
@@ -2015,7 +2217,8 @@ module.exports = {
   removeAllOf, usageProvider, exportAreas, importAreas, healthy, noteFailure, noteSuccess,
   _setDriverForTest: (fn) => { driverOverride = fn; drivers.clear(); },
   retire, reactivate, removeForGood, runRemovals, lostFiles, retiredAt, atRisk, targetUsage, unavailable, restore,
-  _resetHealthForTest: () => {
+  samePlace, _blindForTest: (v) => { blind = v; }, _resetHealthForTest: () => {
+    places.clear(); proven.clear();
     health.clear();
     healthLoaded = true;
     db().prepare('UPDATE storage_targets SET failing_since = NULL, failing_error = NULL, failing_alerted = 0').run();

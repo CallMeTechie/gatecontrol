@@ -120,7 +120,7 @@ function given(accessId) {
 /** Everything stageFor() goes by, at this moment. */
 const now = (access) => ({ areas: accesses.areasOf(access), full: grants.full(access.id), kinds: new Set(grants.view(access.id).personal.map((g) => g.kind)), sees: accesses.isCloud(access) ? accesses.seesOf(access) : null });
 /** Is there such a function at all without a computer? */
-const exists = (e) => (changes.get(e.id) ? Object.hasOwn(stage.CLOUD, e.area) && !e.right && !e.closed : cloud.sectionOf(e.id) !== null);
+const exists = (e) => (changes.get(e.id) ? cloud.mayChange(e.id) : cloud.sectionOf(e.id) !== null);
 /** With what else it needs: without that it is listed, but not callable yet. */
 function stageFor(e, { areas, full, kinds, sees }) {
   if (sees && !changes.get(e.id)) return sees.includes(cloud.sectionOf(e.id)) ? 'alone' : 'refuse';

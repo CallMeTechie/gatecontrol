@@ -352,6 +352,12 @@ function placeOf(kind, cfg) {
   return [cfg.endpoint, cfg.bucket, cfg.prefix, cfg.pathStyle];
 }
 
+/** Do two targets lead to one place by their settings alone? false: they may all the same, by another way. */
+function samePoint(a, b) {
+  const [x, y] = [rowOf(a), rowOf(b)];
+  return !!x && !!y && x.kind === y.kind && JSON.stringify(placeOf(x.kind, configOf(x))) === JSON.stringify(placeOf(y.kind, configOf(y)));
+}
+
 /**
  * The server a WebDAV / S3 target talks TLS with (host and port of the URL,
  * how it is reached): while it stays, so does `tlsSeen` (trust.js).
@@ -658,5 +664,5 @@ async function trustCert(id, fingerprint) {
 
 module.exports = {
   KINDS, SECRET_FIELDS, BLOCKS_ONLY, CLOUD, StorageError, normalise, list, get, create, update, remove, check, checkInput, trustCert, open, driverOf,
-  registerUsage, usedBy, display, bufferSource, rowOf, configOf, secretOf, brief, tlsCa, caInfo,
+  registerUsage, usedBy, samePoint, display, bufferSource, rowOf, configOf, secretOf, brief, tlsCa, caInfo,
 };

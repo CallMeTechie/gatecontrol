@@ -22,6 +22,7 @@ before(async () => {
   pk = w.db.prepare('SELECT id FROM admin_passkeys WHERE user_id = ?').get(kim.id).id;
 });
 after(() => w.teardown());
+before(() => require('../src/services/mcp/cloud')._changesForTest(['set', 'vpn', 'open', 'people', 'mail', 'own_limits', 'fixed']));
 beforeEach(() => { w.reset(); w.db.prepare('DELETE FROM mcp_grants').run(); w.db.prepare("DELETE FROM mcp_accesses WHERE kind = 'cloud'").run(); if (accesses.stopped()) accesses.setStopped(null); require('../src/services/reauth')._resetForTest(); });
 
 describe('what it may be set to', () => {

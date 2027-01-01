@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.410.1] — 2027-01-01
+
+### Änderungen
+- Verwaltung des Webservers nur noch intern erreichbar (#813)
+
+---
+
 ## [1.410.0] — 2027-01-01
 
 ### Features

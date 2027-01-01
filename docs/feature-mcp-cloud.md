@@ -21,6 +21,7 @@ Claude in der Claude-App und in Cloud-Sitzungen benutzt den MCP-Zugang über das
 Ein Zugang gehört zu einer Person, nicht zu einem Rechner: `peer_id` ist leer, `kind` ist `cloud`. Je Person gibt es einen; ein neuer ersetzt den alten. Anlegen: `accesses.addCloud`, erst nachdem die Person mit genau diesem Passkey bestätigt hat.
 
 - **Bereiche** (`stage.CLOUD`): `outward`, `devices` und `home` stehen auf „Fragen“ oder „Aus“. Alle anderen sind aus. `accesses.areasOf` geht dafür immer durch `stage.cloudAreas`, auch wenn in der Tabelle etwas anderes steht. Wer einen anderen Wert schickt, bekommt `invalid`.
+- **Nur, was eingetragen ist:** Nachsehen steht in `cloud.SECTIONS`, Ändern in `cloud.CHANGES`, Funktion für Funktion. Alles andere ist zu, auch jede neue. Geprüft wird beim Auflisten, beim Vorschlagen, bevor die Funktion etwas nachsieht, und vor jedem Schritt. Was bewusst draußen bleibt, steht in `cloud.CLOSED`. Ein Test schlägt fehl, solange eine Funktion in keiner der Listen steht.
 - **„Allein“ gibt es nicht**, auch nicht für gelockerte Funktionen.
 - **Kein Zugriff auf Zeit und nichts Persönliches**: `grants.start` lehnt ab, `grants.live` ist immer leer.
 - Was zu ist, wird abgelehnt, **bevor** die Funktion etwas nachsieht (`requests.prepared`).

@@ -9004,6 +9004,7 @@
   "plugins.areas.retired_hint": "Das Speicherziel ist seit {{at}} stillgelegt. Neue Dateien bleiben auf diesem Server.",
   "plugins.areas.retired_only": "{{count}} Dateien ({{size}}) lagen nur dort und lassen sich gerade nicht öffnen.",
   "plugins.areas.err_retired": "Dieses Speicherziel ist stillgelegt.",
+  "plugins.areas.no_room": "Der Umzug wartet auf Platz. Auf diesem Server oder im Zwischenspeicher ist gerade zu wenig frei. Es geht nichts verloren.",
   "plugins.areas.err_no_areas": "Das Plugin hat keine Speicherorte.",
   "plugins.page.settings_link": "Plugin-Einstellungen",
   "plugins.page.pages": "Seiten des Plugins",

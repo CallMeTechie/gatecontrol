@@ -166,6 +166,35 @@ required and server doesn't support SMB3 encryption") fails with
 Bei Synology: Systemsteuerung › Dateidienste › SMB › Erweitert →
 SMB3-Verschlüsselung.“ and that the switch can be turned off.
 
+## Two targets, one place
+
+The same folder can be set up twice: by SMB and by WebDAV, or under two paths.
+The key of a file is the same at both then. `mediaAreas.samePlace(a, b, { plugin,
+area })` finds out by a small file in the area's `.gcdrive`, put there by one
+target and seen by the other, both ways round.
+
+- **Moving an area between them:** the file lies there already, only the target
+  is noted (and the name changed, if it is another one).
+- **Deleting an old copy** (`plugin_media_gone`) while the same key is a file at
+  another target never relies on that. The old one is renamed below `.gcdrive`
+  first (`gone-…`, noted in `plugin_media_gone.parked` before). Is the file
+  still at the other target then, in its full size and readable, it goes; else
+  it gets its name back. Not clear, or a target does not answer: later again.
+  After a crash the noted names are given back first. Found nowhere, a name is
+  only forgotten when the file is surely at its new place: the disk may not be
+  mounted yet.
+- Is it gone with the other name and there again with its own, the two are one
+  place: nothing with the same key is deleted between them any more.
+- Cloud storage cannot rename: a mark beside the file is looked for at the other
+  target right before each deletion. The same account and folder are one place
+  at once.
+- Another disk mounted at a folder of this server during a run ends the run.
+
+**Room on this server:** files that lie only at the old target come through the
+cache, 25 at a time, never over its limit and never into the last 512 MB of the
+disk; what has arrived leaves before the next ones. Is there no room, the move
+waits, and the page says so (`no_room`). One file larger than the whole cache comes alone.
+
 ## Driver interface
 
 Every driver (`drivers/<kind>.js`, `create(config, secret)`) offers the same
