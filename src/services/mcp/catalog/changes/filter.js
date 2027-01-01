@@ -9,26 +9,39 @@ const { McpError } = require('../../errors');
 const names = require('../../names');
 const plain = require('../../plain');
 const times = require('./times');
-const { GW, no, gateway, is, supports, later, awayOnTrial, mayKnow, line, homeOf, marks } = require('./homekit');
+const { GW, no, gateway, is, supports, later: laterAt, awayOnTrial, mayKnow, knows, line, homeOf, marks } = require('./homekit');
+const { MAX, looser, switched, wide, listsOf, timesOf } = require('./looser');
 
 const dns = () => require('../../../homeDns');
 const catalog = () => require('../../../homeDnsCatalog');
 const LISTS = ['ads', 'malware', 'adult', 'gambling', 'ads_stevenblack'];
 const PROVIDERS = ['quad9', 'cloudflare'];
-const MAX = 20; // domains in one step: the page shows every one of them
+/** One filter for a home: it has arrived when every gateway of it is there. */
+const later = (e) => laterAt(e, { home: true });
 const DOMAINS = (say) => ({ type: 'text', max: 2000, optional: true, say: `${say}: up to ${MAX} domains, separated by commas; *.example.com for everything below` });
 
-/** One filter for a home, whatever gateway is named. Does every gateway of it have the same? They are made alike by themselves. */
+/**
+ * One filter for a home, whatever gateway is named. Whoever saves something writes the whole of it on every gateway
+ * (homeDns.js changed()): while they differ in anything, that would undo what only the others have.
+ */
 function filterOf(g, piece) {
   const ids = homeOf(g);
-  const all = ids.map((id) => JSON.stringify(piece(dns().get(id))));
-  return { at: gateway(g), home: ids, differs: new Set(all).size > 1, s: dns().get(g), others: all };
+  return { at: gateway(g), home: ids, differs: new Set(ids.map((id) => JSON.stringify(dns().get(id)))).size > 1, s: dns().get(g) };
 }
+const alike = (now) => { if (now.differs) throw new McpError('home_differs'); };
 const target = (now, piece) => `dns:${now.home[0]}:${piece}`;
 /** What is true for every change of it: takes effect only when it is on, and goes for the whole home. */
-const general = (g, now) => [...(dns().get(g).enabled ? [] : ['dns_is_off']), ...(now.home.length > 1 ? ['dns_whole_home'] : []), ...(now.differs ? ['dns_differs'] : [])];
-const begin = (p, now, ctx) => { is({ on: now.on }); if (!ctx.undo && !supports(p.gateway, 'dns')) throw no('gateway', 'gateway_too_old'); };
-const state = (g, piece, more = {}) => { const f = filterOf(g, piece); return { on: f.at.on, name: f.at.name, home: f.home, differs: f.differs, others: f.others, is: piece(f.s), ...more }; };
+const general = (g, now) => [...(dns().get(g).enabled ? [] : ['dns_is_off']), ...(now.home.length > 1 ? ['dns_whole_home'] : [])];
+const begin = (p, now, ctx) => { is({ on: now.on }); alike(now); if (!ctx.undo && !supports(p.gateway, 'dns')) throw no('gateway', 'gateway_too_old'); };
+const state = (g, piece, more = {}) => { const f = filterOf(g, piece); return { on: f.at.on, name: f.at.name, home: f.home, differs: f.differs, is: piece(f.s), ...more }; };
+/**
+ * Nothing would change. Said at once only to who may look at the filter (home.dns is personal); anybody else gets the answer
+ * they always get: the person is asked, and sees that it is like that already.
+ */
+function nothing(f, p, now, ctx, piece, did) {
+  if (knows(ctx)) throw new McpError('no_change');
+  return { target: target(now, piece), did: [did, { device: now.name }], lines: [line(p.gateway), ['stays', { word: 'like_that_already' }]], warnings: [], undo: { function: f, params: p } };
+}
 
 /** 'a.example.com, *.b.example' → in the spelling of the filter. Throws McpError params. */
 function domains(field, v) {
@@ -47,25 +60,6 @@ function edited(list, add, remove, field) {
   if (after.length > 200) throw no(field, 'too_many');
   return { added, removed, after };
 }
-/** „*.de“ or a whole top level: more than one page. */
-const wide = (list) => list.some((x) => x.startsWith('*.') && x.slice(2).split('.').length < 2);
-const listsOf = (ids) => (ids.length ? { word: 'dns_what', what: ids } : { word: 'dns_nothing' });
-const timeOf = (x) => ({ word: x.block === 'all' || x.what === 'all' ? 'time_all' : 'time_some', days: x.days, to: `${x.from}–${x.to}`, what: x.what && x.what !== 'all' ? [x.what] : x.categories || [] });
-const timesOf = (word, list) => (list.length ? list.map((x) => [word, timeOf(x)]) : [[word, { word: 'time_none' }]]);
-
-/** Is `after` looser than `before` anywhere? Two sets of rules (a profile) → { lines, warnings } for the page */
-function looser(before, after) {
-  const lists = before.lists.filter((l) => !after.lists.includes(l));
-  const free = times.freed(before.schedules, after.schedules);
-  const deny = before.deny.filter((d) => !after.deny.includes(d));
-  const allow = after.allow.filter((d) => !before.allow.includes(d));
-  const lines = [...(lists.length ? [['no_longer_blocked', listsOf(lists), 'warn']] : []), ...(before.safeSearch && !after.safeSearch ? [['no_longer_blocked', { word: 'safe_search' }, 'warn']] : []),
-    ...free.map((x) => ['free_then', { ...timeOf(x), word: x.what === 'all' ? 'time_free' : 'time_free_some' }, 'warn']),
-    ...deny.slice(0, MAX).map((d) => ['no_longer_blocked', d, 'warn']), ...(deny.length > MAX ? [['no_longer_blocked', { word: 'more', n: deny.length - MAX }, 'warn']] : []),
-    ...allow.slice(0, MAX).map((d) => ['always_open', d, 'warn']), ...(allow.length > MAX ? [['always_open', { word: 'more', n: allow.length - MAX }, 'warn']] : [])];
-  return { lines, warnings: [...(lines.length ? ['dns_looser'] : []), ...(allow.length ? ['dns_open_in_pause'] : []), ...(wide(allow) ? ['dns_wide'] : [])] };
-}
-
 // ─── Rules: of the standard profile, and of the others ──────────────────
 
 const RULES = {
@@ -131,13 +125,14 @@ function lan(id) {
 const members = (x, word = 'profile_member') => [...x.users.map((u) => [word, person(u)]), ...x.devices.map((d) => [word, lan(d)])];
 /** With the name it had before Claude renamed it. */
 const profileNamed = (now) => ({ device: names.inHome(`dns:${now.home[0]}:${now.id}`, 'home.profile_change', { label: now.is.name, own: now.is.name }) });
+/** Do VPN devices on the road follow this profile as well? */
+const sharedWithVpn = (g, id) => require('../../../vpnDns').homes().some((h) => h.gateways.some((y) => y.peerId === g) && h.profiles.some((y) => y.id === id && y.linkedTo));
 /** A profile by its name; renamed, it is found by the new one: the way back is compared with that. */
 function profile(g, name, next = null) {
   const s = dns().get(g);
   const x = named(s, name) || (next ? named(s, next) : null);
   if (!x) return { ...state(g, () => null), id: null };
-  const shared = require('../../../vpnDns').homes().some((h) => h.gateways.some((y) => y.peerId === g) && h.profiles.some((y) => y.id === x.id && y.linkedTo));
-  return { ...state(g, (y) => { const z = y.profiles.find((w) => w.id === x.id); return z ? pick(z) : null; }), id: x.id, label: x.name, shared, standard: standard(s),
+  return { ...state(g, (y) => { const z = y.profiles.find((w) => w.id === x.id); return z ? pick(z) : null; }), id: x.id, label: x.name, shared: sharedWithVpn(g, x.id), standard: standard(s),
     // who is in another one: the first one counts
     elsewhere: s.profiles.slice(1).filter((y) => y.id !== x.id).map(({ name: n, users, devices }) => ({ name: n, users, devices })) };
 }
@@ -146,11 +141,12 @@ const alsoVpn = (now) => (now.shared ? ['dns_shared_vpn'] : []);
 
 module.exports = {
   'home.dns_switch': {
-    route: 'PUT /gateways/:id/dns', partial: true, area: 'home', effect: 'change', trial: 'gateway_dns', notes: awayOnTrial,
+    route: 'PUT /gateways/:id/dns', partial: true, area: 'home', effect: 'change', trial: 'gateway_dns', notes: (p) => awayOnTrial(p, true),
     de: 'Werbefilter im Heimnetz ein- oder ausschalten', en: 'Switch the DNS filter of a home on or off', params: { gateway: GW, on: { type: 'boolean', say: 'true: on' } },
     state: ({ gateway: g }) => state(g, (s) => ({ on: s.enabled, lists: s.profiles[0].lists, profiles: s.profiles.slice(1).map((x) => ({ name: x.name, users: x.users, devices: x.devices, times: x.schedules.length })) }), { pauses: require('../../../homeInternet').runningOn(g).filter((x) => x.kind === 'pause').map((x) => x.name) }),
     plan(p, now, ctx) {
       is({ on: now.on });
+      alike(now);
       if (now.is.on === p.on) throw new McpError('no_change');
       if (p.on) begin(p, now, ctx);
       const off = ['dns_off_names', ...(now.is.lists.length ? ['dns_off_lists'] : []), ...(now.is.profiles.length ? ['dns_off_profiles'] : []), ...(now.pauses.length ? ['dns_off_pauses'] : [])];
@@ -158,7 +154,7 @@ module.exports = {
         // on trial, and so alone in its request: without names the phone at home may not get here any more
         target: target(now, 'on'), did: [p.on ? 'dns_on' : 'dns_off', { device: now.name }],
         lines: [line(p.gateway), ...(p.on ? [] : [...(now.is.lists.length ? [['no_longer_blocked', listsOf(now.is.lists), 'warn']] : []), ...now.is.profiles.map((x) => ['profile_ends', x.name, 'warn']), ...now.pauses.map((x) => ['pause_ends', x, 'warn'])])],
-        warnings: [...(p.on ? ['dns_on_router'] : off), ...(now.home.length > 1 ? ['dns_whole_home'] : []), ...(now.differs ? ['dns_differs'] : [])],
+        warnings: [...(p.on ? ['dns_on_router'] : off), ...(now.home.length > 1 ? ['dns_whole_home'] : [])],
         undo: { function: 'home.dns_switch', params: { gateway: p.gateway, on: now.is.on } },
       };
     },
@@ -176,7 +172,7 @@ module.exports = {
       begin(p, now, ctx);
       const w = now.is;
       const set = { provider: p.provider !== undefined && p.provider !== w.provider, fallback_router: p.fallback_router !== undefined && p.fallback_router !== w.fallback, record: p.record !== undefined && p.record !== w.record, vpn_names: p.vpn_names !== undefined && p.vpn_names !== w.vpn };
-      if (!Object.values(set).some(Boolean)) throw new McpError('no_change');
+      if (!Object.values(set).some(Boolean)) return nothing('home.dns_settings', p, now, ctx, 'settings', 'dns_settings');
       const onOff = (v) => ({ word: v ? 'switched_on' : 'switched_off' });
       // back to a server of their own only the person gets
       const back = !(set.provider && w.provider === 'custom');
@@ -185,7 +181,7 @@ module.exports = {
         target: target(now, 'settings'), did: ['dns_settings', { device: now.name }],
         lines: [line(p.gateway), ...(set.provider ? [['dns_provider_was', w.provider === 'custom' ? w.url : { word: `dns_${w.provider}` }], ['dns_provider_is', { word: `dns_${p.provider}` }]] : []),
           ...(set.fallback_router ? [['dns_fallback', onOff(p.fallback_router)]] : []), ...(set.record ? [['dns_record', onOff(p.record)]] : []), ...(set.vpn_names ? [['dns_vpn_names', onOff(p.vpn_names)]] : [])],
-        warnings: [...(set.provider ? ['dns_provider_sees'] : []), ...(set.record && p.record ? ['dns_records'] : []), ...(set.fallback_router ? [p.fallback_router ? 'dns_fallback_on' : 'dns_fallback_off'] : []), ...(set.vpn_names && !p.vpn_names ? ['dns_vpn_names_off'] : []), ...general(p.gateway, now), ...(back ? [] : ['no_way_back'])],
+        warnings: [...(set.provider ? ['dns_provider_sees'] : []), ...(set.provider && w.provider === 'quad9' ? ['dns_quad9_blocks'] : []), ...(set.provider && w.provider === 'custom' ? ['dns_own_blocks'] : []), ...(set.record && p.record ? ['dns_records'] : []), ...(set.fallback_router ? [p.fallback_router ? 'dns_fallback_on' : 'dns_fallback_off'] : []), ...(set.vpn_names && !p.vpn_names ? ['dns_vpn_names_off'] : []), ...general(p.gateway, now), ...(back ? [] : ['no_way_back'])],
         undo: back ? { function: 'home.dns_settings', params: { gateway: p.gateway, ...Object.fromEntries(Object.keys(set).filter((k) => set[k]).map((k) => [k, was[k]])) } } : null,
       };
     },
@@ -202,7 +198,7 @@ module.exports = {
     plan(p, now, ctx) {
       begin(p, now, ctx);
       const e = edited(now.is, domains('add', p.add), domains('remove', p.remove), 'add');
-      if (!e.added.length && !e.removed.length) throw new McpError('no_change');
+      if (!e.added.length && !e.removed.length) return nothing('home.dns_exceptions', p, now, ctx, 'exceptions', 'dns_exceptions');
       return {
         target: target(now, 'exceptions'), did: ['dns_exceptions', { device: now.name }], lines: [line(p.gateway), ...e.added.map((d) => ['always_open', d, 'warn']), ...e.removed.map((d) => ['no_longer_open', d])],
         warnings: [...(e.added.length ? ['dns_open_for_all'] : []), ...(wide(e.added) ? ['dns_wide'] : []), ...general(p.gateway, now)],
@@ -216,15 +212,15 @@ module.exports = {
     route: 'PUT /gateways/:id/dns/profiles/:pid', partial: true, area: 'home', effect: 'change',
     de: 'Werbefilter: Regeln des Standardprofils', en: 'DNS filter: rules of the standard profile', params: { gateway: GW, ...RULES },
     clean: (p) => { if (ANY.every((k) => p[k] === undefined)) throw no('block', 'missing'); return p; },
-    state: ({ gateway: g }) => state(g, standard),
+    state: ({ gateway: g }) => state(g, standard, { shared: sharedWithVpn(g, dns().DEFAULT_ID) }),
     plan(p, now, ctx) {
       begin(p, now, ctx);
       const r = rules(p, now.is);
-      if (same(now.is, r.after)) throw new McpError('no_change');
+      if (same(now.is, r.after)) return nothing('home.dns_standard', p, now, ctx, 'default', 'dns_standard');
       const open = looser(now.is, r.after);
       return {
         target: target(now, 'default'), did: ['dns_standard', { device: now.name }], lines: [line(p.gateway), ...r.lines, ...open.lines],
-        warnings: ['dns_standard_for', ...open.warnings, ...general(p.gateway, now), ...(r.can ? [] : ['no_way_back'])],
+        warnings: ['dns_standard_for', ...open.warnings, ...alsoVpn(now), ...general(p.gateway, now), ...(r.can ? [] : ['no_way_back'])],
         undo: r.can ? { function: 'home.dns_standard', params: { gateway: p.gateway, ...r.back } } : null,
       };
     },
@@ -264,14 +260,14 @@ module.exports = {
       const m = moved(p, now, r.after);
       if (same(now.is, m.after)) throw new McpError('no_change');
       const open = looser(now.is, m.after);
-      // who comes in or goes out may get looser rules, whatever happens to the profile itself
-      const joins = m.added ? looser(now.standard, m.after) : { lines: [], warnings: [] };
-      const leaves = m.removed ? looser(now.is, now.standard) : { lines: [], warnings: [] };
+      // whose profile changes may get looser rules, whatever happens to the profile itself
+      const s = dns().get(p.gateway);
+      const turns = turned(now, s, { ...s, profiles: s.profiles.map((x) => (x.id === now.id ? { ...x, ...m.after } : x)) }, { in: m.people.in, out: m.people.out, rules: m.after });
       const name = p.name !== undefined && p.name !== now.is.name;
       return {
         target: target(now, now.id), claims: name ? [`profile:${now.home[0]}:${names.fold(p.name)}`] : [], did: ['profile_changed', { name: now.is.name }],
-        lines: uniq([line(p.gateway), ['profile', profileNamed(now)], ...(name ? [['new_name', p.name]] : []), ...m.lines, ...r.lines, ...open.lines, ...joins.lines, ...leaves.lines]),
-        warnings: [...new Set([...(m.removed ? ['profile_member_standard'] : []), ...open.warnings, ...joins.warnings, ...leaves.warnings, ...(same(now.is, { ...m.after, name: now.is.name, users: now.is.users, devices: now.is.devices }) ? [] : ['profile_for_members']), ...alsoVpn(now), ...general(p.gateway, now), ...(r.can ? [] : ['no_way_back'])])],
+        lines: uniq([line(p.gateway), ['profile', profileNamed(now)], ...(name ? [['new_name', p.name]] : []), ...m.lines, ...r.lines, ...open.lines, ...turns.lines]),
+        warnings: [...new Set([...open.warnings, ...turns.warnings, ...(same(now.is, { ...m.after, name: now.is.name, users: now.is.users, devices: now.is.devices }) ? [] : ['profile_for_members']), ...alsoVpn(now), ...general(p.gateway, now), ...(r.can ? [] : ['no_way_back'])])],
         undo: r.can ? { function: 'home.profile_change', params: { gateway: p.gateway, profile: name ? p.name : now.is.name, ...(name ? { name: now.is.name } : {}), ...r.back, ...m.back } } : null,
       };
     },
@@ -283,11 +279,14 @@ module.exports = {
     de: 'Werbefilter: Profil löschen', en: 'DNS filter: delete a profile', params: { gateway: GW, profile: PROFILE }, clean: mayKnow, state: (p) => profile(p.gateway, p.profile),
     plan(p, now) {
       is({ on: now.on });
+      alike(now);
       there(now);
       const open = looser(now.is, now.standard);
+      const s = dns().get(p.gateway);
+      const turns = turned(now, s, { ...s, profiles: s.profiles.filter((x) => x.id !== now.id) }, { in: [], out: now.is.users, rules: now.is });
       return {
-        target: target(now, now.id), did: ['profile_deleted', { name: now.is.name }], lines: [line(p.gateway), ['profile', profileNamed(now)], ...members(now.is), ...open.lines],
-        warnings: [...(now.is.users.length || now.is.devices.length ? ['profile_member_standard'] : []), ...open.warnings, ...(now.shared ? ['dns_shared_ends'] : []), ...general(p.gateway, now), 'no_way_back'],
+        target: target(now, now.id), did: ['profile_deleted', { name: now.is.name }], lines: uniq([line(p.gateway), ['profile', profileNamed(now)], ...members(now.is), ...open.lines, ...turns.lines]),
+        warnings: [...new Set([...turns.warnings, ...open.warnings])].concat([ ...(now.shared ? ['dns_shared_ends'] : []), ...general(p.gateway, now), 'no_way_back']),
       };
     },
     call: (p, now) => ({ params: { id: p.gateway, pid: now.id } }), out: () => ({ deleted: true }),
@@ -296,6 +295,27 @@ module.exports = {
 
 function EMPTY(name) { return { name, lists: [], safeSearch: false, allow: [], deny: [], schedules: [], users: [], devices: [] }; }
 function uniq(lines) { const seen = new Set(); return lines.filter((l) => { const k = JSON.stringify(l); if (seen.has(k)) return false; seen.add(k); return true; }); }
+/**
+ * Who follows other rules afterwards: every device at home, compared profile with profile as the gateways do it. Somebody
+ * whose devices are not known yet is compared with the standard profile. → { lines, warnings }
+ */
+function turned(now, before, after, { in: inn, out, rules: own }) {
+  const lines = [];
+  const warnings = new Set();
+  const compare = (a, b) => { const o = looser(a, b); lines.push(...o.lines); o.warnings.forEach((x) => warnings.add(x)); };
+  for (const d of switched(now.home, before, after)) {
+    // into another profile than the one it is about, or out of one: said with the name of the device
+    if (d.from.id !== now.id && d.from.id !== dns().DEFAULT_ID) lines.push(['profile_so_far', { device: nameOf(d), rest: d.from.name }]);
+    if (d.to.id !== now.id && d.to.id !== dns().DEFAULT_ID) lines.push(['profile_then', { device: nameOf(d), rest: d.to.name }]);
+    if (d.to.id === dns().DEFAULT_ID) warnings.add('profile_member_standard');
+    compare(d.from, d.to);
+  }
+  for (const u of inn) if (!hasDevices(u, now.home)) compare(now.standard, own);
+  for (const u of out) { warnings.add('profile_member_standard'); if (!hasDevices(u, now.home)) compare(now.is, now.standard); }
+  return { lines: lines.slice(0, 100).concat(lines.length > 100 ? [['profile_then', { word: 'more', n: lines.length - 100 }, 'warn']] : []), warnings: [...warnings] };
+}
+const nameOf = (d) => (d.id ? lan(d.id).device : { name: d.mac });
+const hasDevices = (user, home) => !!getDb().prepare(`SELECT 1 FROM netwatch_devices WHERE owner_user_id = ? AND peer_id IN (${marks(home)})`).get(user, ...home);
 /** Name and members after it. */
 function moved(p, now, rest) {
   const after = { ...rest, users: now.is.users, devices: now.is.devices };
@@ -306,8 +326,7 @@ function moved(p, now, rest) {
     if (now.elsewhere.some((x) => x.name.toLowerCase() === p.name.toLowerCase()) || (now.standard && now.standard.name.toLowerCase() === p.name.toLowerCase())) throw no('name', 'taken');
     after.name = p.name;
   }
-  let added = false;
-  let removed = false;
+  const people = { in: [], out: [] };
   for (const [what, list, show] of [['person', 'users', person], ['device', 'devices', lan]]) {
     const [inn, out] = [p[`add_${what}`], p[`remove_${what}`]];
     if (inn !== undefined && inn === out) throw no(`add_${what}`, 'twice');
@@ -318,16 +337,16 @@ function moved(p, now, rest) {
       after[list] = [...after[list], inn].sort((a, b) => a - b);
       lines.push(['profile_joins', show(inn)]);
       back[`remove_${what}`] = inn;
-      added = true;
+      if (what === 'person') people.in.push(inn);
     }
     if (out !== undefined && after[list].includes(out)) {
       after[list] = after[list].filter((x) => x !== out);
       lines.push(['profile_leaves', show(out), 'warn']);
       back[`add_${what}`] = out;
-      removed = true;
+      if (what === 'person') people.out.push(out);
     }
   }
-  return { after, lines, back, added, removed };
+  return { after, lines, back, people };
 }
 function exists(what, id, home) {
   return what === 'person' ? !!getDb().prepare('SELECT 1 FROM users WHERE id = ? AND enabled = 1 AND system_account IS NULL').get(id) : !!getDb().prepare(`SELECT 1 FROM netwatch_devices WHERE id = ? AND peer_id IN (${marks(home)})`).get(id, ...home);

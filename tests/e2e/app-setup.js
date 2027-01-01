@@ -165,6 +165,10 @@ async function control(b) {
     dns.createProfile(house, { name: 'Kinder', users: [Number(kid)], devices: [], lists: ['ads', 'adult'], schedules: [{ days: [1, 2, 3, 4, 5], from: '20:00', to: '07:00', block: 'all' }, { days: [6, 7], from: '22:00', to: '08:00', block: 'categories', categories: ['social', 'games'] }] });
     const box = Number(db().prepare("INSERT INTO peers (name, public_key, allowed_ips, enabled, peer_type, client_platform, user_id) VALUES ('tv-wohnzimmer', 'k-tv', '10.8.0.47/32', 1, 'regular', 'android-tv', ?)").run(kid).lastInsertRowid);
     const tv = db().prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id) VALUES ('tv-wohnzimmer', 'h-tv', '[\"client\"]', ?, ?)").run(kid, box).lastInsertRowid;
+    // one address released for the TV itself, one for its person
+    const route = (domain, users) => db().prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, https_enabled, acl_enabled, acl_people, user_ids) VALUES (?, '10.8.0.60', 80, 1, 0, 'http', 1, 1, 1, ?)").run(domain, users).lastInsertRowid;
+    db().prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(route('filme.example.com', null), box);
+    route('fotos.example.com', JSON.stringify([Number(kid)]));
     require('../../src/services/settings').set('household.tv', '0');
     require('../../src/services/homeInternet').pause(Number(kid), new Date(Date.now() + 3600000).toISOString());
     require('../../src/services/gatewayFeatures').set(house, { inetq: { enabled: false } });

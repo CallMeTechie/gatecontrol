@@ -306,19 +306,7 @@ module.exports = (ctx) => {
         await look('home.backup_line', { gateway: ids.gateway, on: true, router: '192.168.9.1' }, 'Damit die Alarme auch ohne Anschluss ankommen.', ['Notleitung einschalten', '3 Minuten auf Probe', '192.168.9.1/24', 'Die Probe beginnt dort erst'], '49-notleitung');
         await look('home.profile_change', { gateway: ids.gateway, profile: 'Kinder', times: 'mon-fri 21:00-07:00 all; sat,sun 22:00-08:00 games', allow_add: 'lernen.example.com' }, 'In den Ferien darf es später werden.', ['Mo–Fr 20:00–21:00: nicht mehr alles gesperrt', 'Sa, So 22:00–08:00: soziale Netzwerke', 'weniger gesperrt als bisher'], '46-filterprofil');
         await look('home.profile_delete', { gateway: ids.gateway, profile: 'Kinder' }, 'Wird nicht mehr gebraucht.', ['Mia Beispiel', 'Regeln des Standardprofils', 'Seiten für Erwachsene'], '47-filterprofil-weg');
-        await look('home.tv_to_household', { tv: more.tv }, 'Der Fernseher steht im Wohnzimmer.', ['tv-wohnzimmer', 'nicht mehr zu sehen', 'nur von Hand'], '48-fernseher');
-        // a gateway on trial: it is away, comes back and has the change, and goes back
-        await world({ claude: { calm: true } });
-        const filter = await change('home.dns_switch', { gateway: ids.gateway, on: false }, 'Eine Seite geht nicht auf.');
-        await page.goto(`${B}/claude-code/${filter.request}`);
-        await page.click('.clc-askbuttons .btn-primary');
-        step('claude: gateway on trial: away, so it has not begun', await has('Die Probe hat noch nicht begonnen', '.clc-clock h3') && await has('pi-keller ist offline') && await until(() => document.querySelector('.clc-askbuttons .btn-primary').disabled));
-        await pics('50-gateway-offline');
-        await world({ claude: { trial: 'gateway' } });
-        step('claude: gateway on trial: it has the change: „Passt so“', await has('Funktioniert alles?', '.clc-clock h3') && await has('im WLAN eine Seite') && await until(() => !document.querySelector('.clc-askbuttons .btn-primary').disabled));
-        await page.click('.clc-askbuttons button:has-text("Jetzt zurückstellen")');
-        step('claude: gateway on trial: put back, and says that the gateway has not confirmed it yet', await has('Der alte Stand gilt wieder') && await has('pi-keller hat den alten Stand noch nicht bestätigt'));
-        await pics('51-gateway-zurueck');
+        await look('home.tv_to_household', { tv: more.tv }, 'Der Fernseher steht im Wohnzimmer.', ['tv-wohnzimmer', 'nicht mehr zu sehen', 'filme.example.com', 'fotos.example.com', 'Wer vor dem Fernseher sitzt', 'nur von Hand'], '48-fernseher');
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));
@@ -344,6 +332,20 @@ module.exports = (ctx) => {
         await page.click('.clc-askbuttons a');
         step('claude: the log knows', await has('Zurückgenommen', '.clc-log') && await has('Rückgängig: Name eines Geräts geändert', '.clc-log'));
         await page.click('.clc-logtop .btn');
+
+        // a gateway on trial: it is away, comes back and has the change, and goes back
+        await world({ claude: { calm: true } });
+        const filter = await change('home.dns_switch', { gateway: ids.gateway, on: false }, 'Eine Seite geht nicht auf.');
+        await page.goto(`${B}/claude-code/${filter.request}`);
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: gateway on trial: away, so it has not begun', await has('Die Probe hat noch nicht begonnen', '.clc-clock h3') && await has('pi-keller ist offline') && await until(() => document.querySelector('.clc-askbuttons .btn-primary').disabled));
+        await pics('50-gateway-offline');
+        await world({ claude: { trial: 'gateway' } });
+        step('claude: gateway on trial: it has the change: „Passt so“', await has('Funktioniert alles?', '.clc-clock h3') && await has('im WLAN eine Seite') && await until(() => !document.querySelector('.clc-askbuttons .btn-primary').disabled));
+        await page.click('.clc-askbuttons button:has-text("Jetzt zurückstellen")');
+        step('claude: gateway on trial: put back, and says that the gateway has not confirmed it yet', await has('Der alte Stand gilt wieder') && await has('pi-keller hat den alten Stand noch nicht bestätigt'));
+        await pics('51-gateway-zurueck');
+        await page.goto(`${B}/peers/${claude.id}/claude`);
 
         // ── Stopping ──
         await page.click('#clc-body .clc-red:has-text("Stoppen")');

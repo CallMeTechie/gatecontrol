@@ -28,7 +28,7 @@ const at = (s) => (s.router ? `${s.router}/${s.prefix}` : '–');
 
 module.exports = {
   'home.backup_line': {
-    route: 'PUT /gateways/:id/uplink', partial: true, area: 'home', effect: 'change', trial: 'gateway_uplink', notes: awayOnTrial,
+    route: 'PUT /gateways/:id/uplink', partial: true, area: 'home', effect: 'change', trial: 'gateway_uplink', notes: (p) => awayOnTrial(p),
     de: 'Notleitung eines Gateways einstellen', en: 'Set up the backup line of a gateway',
     params: { gateway: GW, on: { type: 'boolean', optional: true, say: 'true: on' }, router: { type: 'text', max: 15, optional: true, say: 'IPv4 address of the backup router (LTE, 5G); needed to switch it on' }, prefix: { type: 'int', min: 16, max: 30, optional: true, say: 'Size of its network, mostly 24' },
       address: { type: 'text', max: 15, optional: true, say: 'Address of the gateway in that network; empty: chosen by itself' } },

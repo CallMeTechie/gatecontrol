@@ -931,5 +931,5 @@ module.exports = {
   normSchedule, patterns, patternsSoft, cleanText: text,
   normPattern, normalize, get, setGeneral, createProfile, updateProfile, deleteProfile,
   configPayload, profileOfUser, nextSchedule, allDay, ALL_DAY, dayKey, zoned, ingest, retention, telemetryDns, view, test, checkDown, outageOf,
-  assignment, gatewayName, validDohUrl, reconcileHomes, putBack,
+  assignment, devicesOf, gatewayName, validDohUrl, reconcileHomes, putBack,
 };

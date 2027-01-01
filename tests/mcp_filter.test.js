@@ -139,13 +139,13 @@ describe('the filter', () => {
     for (const provider of ['custom', 'https://dns.example.com/q']) assert.equal((await change('home.dns_settings', { provider })).field, 'provider');
     for (const more of [{ url: 'https://x.example.com' }, { upstream: {} }]) assert.equal((await change('home.dns_settings', { provider: 'cloudflare', ...more })).reason, 'unknown');
     const r = await change('home.dns_settings', { provider: 'cloudflare', record: true, fallback_router: false, vpn_names: true });
-    assert.deepEqual(await warnings(r), ['dns_provider_sees', 'dns_records', 'dns_fallback_off']);
+    assert.deepEqual(await warnings(r), ['dns_provider_sees', 'dns_quad9_blocks', 'dns_records', 'dns_fallback_off']);
     drop();
     await thereAndBack('home.dns_settings', { provider: 'cloudflare', record: true, fallback_router: false, vpn_names: true }, (s) => assert.deepEqual([s.upstream.provider, s.logQueries, s.upstream.fallbackRouter, s.vpnNames], ['cloudflare', true, false, true]));
     dns.setGeneral(gw, { upstream: { provider: 'custom', url: 'https://dns.example.com/q' } });
     const own = await change('home.dns_settings', { provider: 'quad9' });
     assert.ok((await lines(own)).includes('dns_provider_was https://dns.example.com/q'));
-    assert.ok((await warnings(own)).includes('no_way_back'));
+    for (const x of ['dns_own_blocks', 'no_way_back']) assert.ok((await warnings(own)).includes(x), x);
     assert.equal((await yes(own)).can_be_taken_back, false);
   });
 
@@ -247,14 +247,63 @@ describe('profiles', () => {
     t.mock.method(require('../src/services/vpnDns'), 'homes', () => [{ gateways: [{ peerId: first }, { peerId: other }], profiles: [{ id: x.id, linkedTo: 'p1' }] }]);
     for (const [f, p, word] of [['home.profile_change', { block: 'none' }, 'dns_shared_vpn'], ['home.profile_delete', {}, 'dns_shared_ends']]) {
       const all = await warnings(await change(f, { profile: 'Kinder', ...p }));
-      assert.ok(all.includes(word) && all.includes('dns_whole_home') && !all.includes('dns_differs'), `${f}: ${all}`);
+      assert.ok(all.includes(word) && all.includes('dns_whole_home'), `${f}: ${all}`);
       drop();
     }
-    w.db.prepare('UPDATE gateway_dns SET settings = ? WHERE peer_id = ?').run(JSON.stringify({ ...dns.get(other), allowAll: ['x.example.com'] }), other);
+    t.mock.method(require('../src/services/vpnDns'), 'homes', () => [{ gateways: [{ peerId: first }], profiles: [{ id: 'default', linkedTo: 'default' }] }]);
+    assert.ok((await warnings(await change('home.dns_standard', { block: 'none' }))).includes('dns_shared_vpn'));
+  });
+
+  it('gateways of a home that differ in anything are not touched, also when it begins while the person is asked', async (t) => {
+    can();
+    const [first, other] = [gw, (await gateways.createGateway({ name: `pi-${++g}` })).peer.id];
+    t.mock.method(require('../src/services/homeNetwork'), 'homeOf', () => [first, other]);
+    dns.createProfile(gw, KIDS);
+    dns.setGeneral(gw, { enabled: true });
+    const waiting = await change('home.dns_exceptions', { add: 'a.example.com' });
+    const was = { ...dns.get(other), profiles: [dns.get(other).profiles[0]] };
+    w.db.prepare('UPDATE gateway_dns SET settings = ? WHERE peer_id = ?').run(JSON.stringify(was), other);
+    const before = [dns.get(first), dns.get(other)];
+    assert.equal((await yes(waiting)).state, 'changed');
+    for (const [f, p] of [['home.dns_switch', { on: false }], ['home.dns_settings', { provider: 'cloudflare' }], ['home.dns_exceptions', { add: 'b.example.com' }], ['home.dns_standard', { block: 'none' }],
+      ['home.profile_add', { profile: 'Neu' }], ['home.profile_change', { profile: 'Kinder', block: 'none' }], ['home.profile_delete', { profile: 'Kinder' }]]) assert.equal((await change(f, p)).error, 'home_differs', f);
+    assert.deepEqual([dns.get(first), dns.get(other)], before);
+  });
+
+  it('a gateway of the home that is away: said, although the named one is there', async (t) => {
+    can();
+    const [first, other] = [gw, (await gateways.createGateway({ name: `pi-${++g}` })).peer.id];
+    t.mock.method(require('../src/services/homeNetwork'), 'homeOf', () => [first, other]);
+    const on = (id, yesNo) => w.db.prepare('UPDATE gateway_meta SET alive = ?, last_seen_at = 1 WHERE peer_id = ?').run(yesNo, id);
+    on(first, 1);
+    on(other, 0);
     const r = await change('home.dns_exceptions', { add: 'a.example.com' });
-    assert.ok((await warnings(r)).includes('dns_differs'));
-    assert.equal((await yes(r)).state, 'done');
-    assert.deepEqual([dns.get(first).allowAll, dns.get(other).allowAll], [['a.example.com'], ['a.example.com']]);
+    const notes = (await kim.get(`/api/v1/mcp/requests/${r.request}`).expect(200)).body.request.notes;
+    assert.ok(JSON.stringify(notes).includes('gateway_offline_other'), JSON.stringify(notes));
+    assert.equal((await yes(r)).steps[0].result.arrived, false);
+    on(other, 1);
+    assert.equal((await yes(await change('home.dns_exceptions', { add: 'b.example.com' }))).steps[0].result.arrived, undefined);
+  });
+
+  it('a device is compared with the rules it really had, and with those it really gets', async () => {
+    can();
+    const lea = human('Lea');
+    const tab = device({ owner: lea, name: 'Tablet' });
+    dns.updateProfile(gw, 'default', { lists: [] });
+    dns.createProfile(gw, { ...KIDS, users: [lea] });
+    dns.createProfile(gw, { name: 'Gäste', lists: ['ads'] });
+    const r = await change('home.profile_change', { profile: 'Gäste', add_device: tab });
+    const l = await lines(r);
+    for (const x of ['profile_so_far Tablet Kinder', 'no_longer_blocked mcp.word.dns_what adult', 'free_then mcp.word.time_free 20:00–07:00 1,2,3,4,5 ']) assert.ok(l.includes(x), `${x}: ${JSON.stringify(l)}`);
+    assert.ok((await warnings(r)).includes('dns_looser'));
+    await yes(r);
+    const back = await change('home.profile_change', { profile: 'Gäste', remove_device: tab });
+    assert.ok((await lines(back)).includes('profile_then Tablet Kinder'));
+    assert.deepEqual(await warnings(back), ['dns_is_off'], 'stricter, and not the standard profile');
+    await yes(back);
+    // deleted: whoever is in it directly follows the profile of their person
+    dns.updateProfile(gw, dns.get(gw).profiles[2].id, { devices: [tab] });
+    assert.ok((await lines(await change('home.profile_delete', { profile: 'Gäste' }))).includes('profile_then Tablet Kinder'));
   });
 
   it('a profile Claude renamed is shown with the name it had', async () => {
@@ -276,7 +325,19 @@ describe('profiles', () => {
     for (const tv of [1, 999999]) out.push(await gc('gc_change', { steps: [{ function: 'home.tv_sign_out', params: { tv } }], request_key: `key-${String(++n).padStart(8, '0')}` }));
     assert.equal(new Set(out.map((x) => JSON.stringify(x))).size, 1, JSON.stringify(out));
     assert.equal(out[0].error, 'not_available_yet');
-    assert.equal((await change('home.dns_exceptions', { add: 'a.example.com' })).state, 'waiting', 'the rest asks, never alone');
+    // the rest asks, never alone, and does not tell beforehand that it is like that already
+    for (const [f, yesNo] of [['home.dns_exceptions', [{ add: 'a.example.com' }, { remove: 'b.example.com' }]], ['home.dns_standard', [{ block: 'none' }, { block: dns.get(gw).profiles[0].lists.join(',') }]], ['home.dns_settings', [{ provider: 'cloudflare' }, { provider: 'quad9' }]]]) {
+      const got = [];
+      for (const p of yesNo) {
+        drop();
+        const r = await change(f, p);
+        const d = await yes(r);
+        got.push(JSON.stringify([r, d]).replaceAll(r.request, '').replace(/"expires_at":"[^"]*"/, ''));
+      }
+      assert.equal(got[0], got[1], f);
+    }
+    drop();
+    assert.ok((await lines(await change('home.dns_exceptions', { remove: 'b.example.com' }))).includes('stays mcp.word.like_that_already'));
   });
 });
 
@@ -318,6 +379,45 @@ describe('TVs', () => {
     assert.equal((await plain('home.tv_to_household', { tv: his })).error, 'no_change');
   });
 
+  it('says what stays reachable from the TV, what goes with the person, and which filter of the VPN holds then', async (t) => {
+    household().setTvEnabled(false);
+    w.db.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(kim.id);
+    const lea = human('Lea');
+    const box = tv(lea, 'tv-lea2');
+    const peer = w.db.prepare('SELECT peer_id FROM api_tokens WHERE id = ?').get(box).peer_id;
+    const route = (domain, users) => Number(w.db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, https_enabled, acl_enabled, acl_people, user_ids) VALUES (?, '10.8.0.60', 80, 1, 0, 'http', 1, 1, 1, ?)").run(domain, users).lastInsertRowid);
+    w.db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(route('geraet.example.com', null), peer);
+    route('person.example.com', JSON.stringify([lea]));
+    const vpn = require('../src/services/vpnDns');
+    const s = vpn.get();
+    t.mock.method(vpn, 'get', () => ({ ...s, enabled: true, profiles: [{ ...s.profiles[0], lists: ['ads'] }, { ...s.profiles[0], id: 'kinder', name: 'Kinder', lists: ['ads', 'adult'], users: [lea] }] }));
+    for (const [f, p] of [['home.tv_to_household', { tv: box }], ['home.tv_rule', { on: true }]]) {
+      const r = await plain(f, p);
+      const l = await lines(r);
+      for (const x of ['tv_keeps geraet.example.com', 'tv_loses person.example.com', 'vpn_filter_was Kinder', 'no_longer_blocked mcp.word.dns_what adult']) assert.ok(l.includes(x), `${x}: ${JSON.stringify(l)}`);
+      for (const x of ['tv_keeps_open', 'dns_looser']) assert.ok((await warnings(r)).includes(x), x);
+      drop();
+    }
+    const d = await yes(await plain('home.tv_to_household', { tv: box }));
+    assert.equal(d.state, 'done');
+    // what was said is what holds
+    const access = require('../src/services/groupAccess');
+    const inside = (domain) => access.aclPeers(w.db.prepare('SELECT * FROM routes WHERE domain = ?').get(domain)).some((x) => x.peerId === peer);
+    assert.deepEqual([inside('geraet.example.com'), inside('person.example.com')], [true, false]);
+    assert.equal(vpn.resolve(vpn.get()).find((x) => x.peerId === peer).profileId, 'default');
+  });
+
+  it('without „Nachsehen“ nobody learns whose a TV is', async () => {
+    household().setTvEnabled(false);
+    const ids = [tv(kim.id, 'tv-kim3'), tv(human('Ute'), 'tv-ute'), 999999];
+    areas({ home: 'alone', read: 'off' });
+    const out = [];
+    for (const id of ids) out.push(await plain('home.tv_to_household', { tv: id }));
+    for (const on of [true, false]) out.push(await plain('home.tv_rule', { on }));
+    assert.deepEqual([...new Set(out.map((x) => x.error))], ['refused']);
+    assert.equal(new Set(out.map((x) => JSON.stringify(x))).size, 1, JSON.stringify(out));
+  });
+
   it('a sign-in on a TV ends; one of the person themselves does not', async () => {
     const box = tv(human('Lea'), 'tv-lea');
     household().makeHousehold(box);
@@ -332,5 +432,25 @@ describe('TVs', () => {
     assert.ok((await lines(r)).includes('signed_in Nora'));
     assert.equal((await yes(r)).state, 'done');
     assert.ok(w.db.prepare('SELECT ended_at FROM household_sessions WHERE token_id = ?').get(box).ended_at);
+  });
+});
+
+describe('What is looser', () => {
+  const { looser, wide } = require('../src/services/mcp/catalog/changes/looser');
+  const time = (from, to, allowAlways = []) => ({ days: [1, 2], from, to, block: 'all', categories: [], allowAlways });
+  const rules = (schedules) => ({ lists: [], safeSearch: false, allow: [], deny: [], schedules });
+
+  it('an exception of one time counts only when no other time blocks there as well', () => {
+    const free = (a, b) => looser(rules(a), rules(b)).lines.map(([, v]) => v.to);
+    const own = time('20:00', '07:00', ['a.example.com']);
+    assert.deepEqual(free([own, time('21:00', '06:00')], [own]), ['21:00–06:00: a.example.com']);
+    assert.deepEqual(free([own], [own]), []);
+    assert.deepEqual(free([own, time('21:00', '06:00', ['example.com'])], [own]), [], 'open before as well');
+    assert.deepEqual(free([time('20:00', '07:00')], [own]), ['20:00–07:00: a.example.com']);
+  });
+
+  it('a whole ending is more than the pages of one owner', () => {
+    for (const x of ['*.de', '*.co.uk', '*.com.au']) assert.equal(wide([x]), true, x);
+    for (const x of ['*.example.com', '*.example.co.uk', 'example.de', '*.bbc.uk']) assert.equal(wide([x]), false, x);
   });
 });

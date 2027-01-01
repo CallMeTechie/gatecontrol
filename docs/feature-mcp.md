@@ -319,11 +319,13 @@ Alles fragt immer, auch im Vollzugriff.
 | `home.tv_rule` | alter Wert; keiner, wenn dabei Fernseher umgestellt werden |
 | `home.tv_to_household`, `home.tv_sign_out` | keiner |
 
-- **Lockern wird ausgeschrieben.** Die Seite vergleicht alte und neue Regeln Minute für Minute (`times.js`) und nennt, was danach frei ist. Kommt jemand in ein Profil oder verlässt es, wird mit dem Standardprofil verglichen; beim Löschen auch.
-- **Zeiten** schreibt Claude als Text (`mon-fri 20:00-07:00 all`), die Person liest sie in ihrer Sprache. Eine Zeit mit eigenen Ausnahmen behält sie, solange sie gleich bleibt; fällt sie weg, gibt es keinen Rückweg.
+- **Lockern wird ausgeschrieben.** Die Seite vergleicht alte und neue Regeln Minute für Minute (`times.js`) und nennt, was danach frei ist. Wechselt ein Gerät dabei das Profil, wird für jedes Gerät verglichen, was vorher galt und was danach gilt, nach derselben Regel wie am Gateway (`homeDns.assignment`): Gerät vor Person, das erste Profil zählt. Das gilt auch beim Löschen eines Profils.
+- **Zeiten** schreibt Claude als Text (`mon-fri 20:00-07:00 all`), die Person liest sie in ihrer Sprache. Eine Zeit mit eigenen Ausnahmen behält sie, solange sie gleich bleibt; fällt sie weg, gibt es keinen Rückweg. Werden ihre Ausnahmen frei, weil eine andere Zeit wegfällt, stehen sie mit Uhrzeit da.
 - **Ausnahmen** gelten im Filter vor Pausen und Zeiten. Das steht dabei.
-- **Ein Heimnetz ist eine Stelle**, egal welches Gateway genannt wird. Sind seine Gateways verschieden eingestellt, sagt es die Seite. Folgen VPN-Geräte dem Profil, auch das.
+- **Ein Heimnetz ist eine Stelle**, egal welches Gateway genannt wird. Sind seine Gateways in irgendetwas verschieden eingestellt, wird jede Änderung abgelehnt (`home_differs`), auch wenn es erst nach der Frage dazu kommt: Speichern schreibt immer die ganze Einstellung auf alle. Sie gleichen sich innerhalb weniger Minuten selbst an. Ist eines der Gateways offline, sagt es die Seite. Folgen VPN-Geräte dem Profil, auch das, ebenso beim Standardprofil.
 - **Ausschalten** nennt Profile und laufende Internetpausen, die nicht mehr wirken, und dass ein Router, der noch auf das Gateway zeigt, danach keine Namen mehr auflöst. Zu GateControl selbst sperrt der Filter den Weg nie (`alwaysAllow`).
+- **Fernseher:** Die Seite nennt, was für das Gerät selbst freigegeben ist (bleibt, für alle davor), welche Adressen mit der Person wegfallen und was der Filter im VPN danach weniger sperrt.
+- **Gleiche Antworten:** Ohne „persönlich“ sagt Claude Code niemand vorab, dass es schon so eingestellt ist; die Person wird gefragt und sieht es. Ohne „Nachsehen“ sind die Funktionen für Fernseher zu (`refused`).
 - **Profile und `home.tv_sign_out`** brauchen das Recht „persönlich“ und stehen bis dahin auf `not_available_yet`.
 - **Nur in GateControl selbst:** ein eigener DNS-Server (er sähe jede Abfrage und könnte sie umleiten) und einen Fernseher einer Person geben. Fernseher und Anmeldungen der Person selbst fasst Claude nicht an (`own_device`, `refused`).
 
