@@ -11428,6 +11428,8 @@
   "mcp.ui.agent_none": "Auf diesem Gerät läuft kein Agent für Linux",
   "mcp.ui.agent_old": "Der Agent auf diesem Rechner ist zu alt",
   "mcp.ui.agent_old_sub": "Version {{v}} kann Claude Code noch nicht verbinden. Installiere auf {{computer}} das neueste Paket über das vorhandene, die Verbindung bleibt dabei bestehen. Prüfe danach noch einmal.",
+  "mcp.ui.agent_old_line": "Version {{v}} kann Claude Code noch nicht verbinden. Füge diese Zeile auf {{computer}} in ein Terminal ein:",
+  "mcp.ui.agent_old_more": "Sie aktualisiert nur den Agenten. Einen Code brauchst du nicht, Anmeldung und Freigaben bleiben.",
   "mcp.ui.agent_get": "Neuestes Paket",
   "mcp.ui.agent_waits": "Der Agent meldet sich gerade neu",
   "mcp.ui.agent_waits_sub": "Version {{v}} auf {{computer}} kann Claude Code verbinden. Das dauert bis zu 5 Minuten, diese Seite sieht von selbst nach.",

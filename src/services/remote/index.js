@@ -1,6 +1,6 @@
 'use strict';
 
-// gc.remote, version 16 — the core part of the plugin "Fernzugriff"
+// gc.remote, version 17 — the core part of the plugin "Fernzugriff"
 // (gatecontrol-remote; docs/plugins.md "Remote access"). A plugin process has
 // no network of its own and its frames have connect-src 'none', so the core
 // keeps the transport (guacd, the tunnels, the session page, the key vault,
@@ -46,7 +46,8 @@
 // 15: engine files and `files: { mode, sudo? }` beside a terminal, end with files: true (files/areas.js, docs/feature-ssh-files.md)
 // 16: session with `device` — the ticket is one app's from the start; with files, that app opens them at
 //     /api/v1/client/remote/files (routes/api/client/remoteFiles.js)
-const VERSION = 16;
+// 17: enrollment.agent — the version /agent.sh installs and the line without a code, which updates a connected computer
+const VERSION = 17;
 
 const sessions = require('./sessions');
 const vault = require('./vault');
@@ -115,6 +116,7 @@ async function call(plugin, op, args) {
     case 'enrollment.revoke': return enrollment.revoke(plugin, a.ticket);
     // version 12
     case 'enrollment.installer': return agentScript.installer(a);
+    case 'enrollment.agent': return agentScript.agent();
     // version 11: the GateControl SSH key of the core and the gateways with „Fernwartung per SSH“
     case 'coreKey.info': return coreKey().info(plugin);
     case 'coreKey.lineFor': return keySetup.lineFor(plugin, a.target, a);

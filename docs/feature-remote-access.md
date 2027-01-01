@@ -262,8 +262,9 @@ package `gatecontrol-agent`), redeems the code and shares SSH for one account. E
   (TLS, it joins this server's VPN), and only from here the script can vouch for the package independently of the place
   the package comes from.
 * **Trust.** TLS to GateControl → the script → `version` and `sums` in it (the SHA-256 of that release's `SHA256SUMS`)
-  → `SHA256SUMS` → the package. A package or a `SHA256SUMS` exchanged at GitHub does not install. A signature with a key
-  kept at GitHub would add nothing to that; the apt archive of the agent stays the way for a signature later.
+  → `SHA256SUMS` → the package. A package or a `SHA256SUMS` exchanged at GitHub does not install. Updates the agent
+  does itself are checked with GitHub's attestation instead (gatecontrol-linux-agent, docs/RELEASE.md). Whoever controls this server
+  controls what the line does at the moment somebody pastes it, never what `gatecontrol-agent update` installs.
 * **A new release of the agent** reaches the script with `node scripts/bump-linux-agent.js X.Y.Z` (a `fix:` pull
   request, the workflow „Agent script“ runs with it). Until then new computers get the pinned release; an installed
   newer one is never replaced by an older one.
@@ -286,6 +287,10 @@ package `gatecontrol-agent`), redeems the code and shares SSH for one account. E
   `--open` it does not know: with them the script asks for a code as before. Without a terminal and without a code it ends with an error.
   An older agent is updated, and the script says so; one that claims to be new enough but has no console ends it with a sentence that
   names both versions.
+* **Connected already, without a code:** the same line only brings the agent up to date (`update_connected`): no question, no code, the
+  sign-in and the shares stay. Only when the computer is connected to exactly this GateControl. An older agent gets the pinned release;
+  one that is as new as the script and knows `gatecontrol-agent update` looks for a newer release itself (signed, checked by the agent).
+  `agent()` gives plugins the pinned version and this line (`gc.remote.enrollment.agent`, version 17).
 * **Complete or not at all:** the file is one `{ … }` block, a download that breaks off is a syntax error.
 * **Not root:** with `sudo` it loads itself again and continues there; without, it says so („su -“).
 * **Again and again:** a used or wrong code on a computer that is signed in ends with an error, the sign-in and the shares

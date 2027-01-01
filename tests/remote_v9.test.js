@@ -257,7 +257,7 @@ beforeEach(() => keySetup._resetForTest());
 
 describe('version 9', () => {
   it('gc.remote.version is 16', async () => {
-    assert.equal((await pget('/has')).version, 16);
+    assert.equal((await pget('/has')).version, 17);
   });
 });
 
@@ -760,6 +760,10 @@ describe('enrollment: device codes of the Linux agent, followed by a ticket', ()
       assert.equal(r.result.wget, `wget -qO- https://gate.example.test/agent.sh | GC_CODE=${code} sh -s -- --user kim --name 'nas keller' --open`);
       assert.equal((await rcall('enrollment.installer', { code, account: 'root' })).code, 'ERR_INVALID');
       assert.equal((await rcall('enrollment.installer', { code: 'x' })).code, 'ERR_INVALID');
+      // version 17: the version /agent.sh installs, and the line without a code
+      const a = (await rcall('enrollment.agent', {})).result;
+      assert.match(a.version, /^\d+\.\d+\.\d+$/);
+      assert.match(a.wget, /^wget -qO- https:\/\/[^ ]+\/agent\.sh \| sh$/);
     } finally { config.app.baseUrl = was; }
   });
 
