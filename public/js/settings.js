@@ -3159,7 +3159,7 @@
       const filter = [...(h.unclear ? [t('st.bk.hm.unclear')] : []), ...(h.filter.length ? h.filter : h.profiles.length ? [] : [t('st.bk.hm.filter_none')]), ...(h.profiles.length ? [t('st.bk.hm.profiles', { names: h.profiles.join(', ') })] : []), ...(h.url_lost ? [t('st.bk.hm.url_lost')] : [])];
       const some = (k, n) => (n ? [t('st.bk.hm.' + k + (n === 1 ? '_1' : '_n'), { n })] : []);
       const devices = [...h.devices, ...some('renamed', h.renamed), ...some('added', h.added)];
-      const what = el('dl', { class: 'st-hm-what', hidden: true }, [...row('filter', filter,h.filter.length || h.profiles.length), ...row('devices', devices.length ? devices : [t('st.bk.hm.devices_none')], h.devices.length), ...row('rest', [t('st.bk.hm.rest_d')])]);
+      const what = el('dl', { class: 'st-hm-what', hidden: true }, [...row('filter', filter, h.filter.length || h.profiles.length), ...row('devices', devices.length ? devices : [t('st.bk.hm.devices_none')], h.devices.length), ...row('rest', [t('st.bk.hm.rest_d')])]);
       const option = (take) => {
         const input = el('input', { type: 'radio', name: 'st-hm-' + i, value: take ? 'backup' : 'today' });
         input.checked = !take;

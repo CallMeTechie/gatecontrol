@@ -179,8 +179,8 @@ function look(data) {
       profiles: [...new Set(each.flatMap(([, to]) => (to ? to.profiles.slice(1).map((p) => p.name) : [])))].filter((n) => !had.has(n.toLowerCase())),
       renamed: rows.filter(([d, r]) => r && d.name && r.name !== d.name).length, added: rows.filter(([, r]) => !r).length,
       same: each.every(([ids, to]) => !to || ids.every((id) => JSON.stringify(to) === JSON.stringify(dns().get(id)))) && rows.every(([d, r]) => !differs(r, d, user(d.person))) };
-    // what is shown, and what it is compared with: both have to be the same when it is put in
-    return { ...shown, digest: digestOf([shown, now, rows.map(([d, r]) => [d, r && [r.owner_user_id, r.guest, r.name, r.status]])]) };
+    // what is shown, what the file has, and what it is compared with: all have to be the same when it is put in
+    return { ...shown, digest: digestOf([shown, [...h.own], h.devices, now, rows.map(([d, r]) => [d, r && [r.owner_user_id, r.guest, r.name, r.status]])]) };
   });
   const gateways = new Set(list(data.peers).filter((p) => p && p.peer_type === 'gateway').map((p) => p.name));
   const fresh = [...parts.keys()].filter((name) => gateways.has(name) && !staying.has(name));
