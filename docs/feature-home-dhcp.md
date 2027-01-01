@@ -256,6 +256,11 @@ sagen es beide Gateways im Reiter „Notleitung & DHCP“ (`twice()`), und es gi
 Mitteilung (`dhcp_twice`). Von selbst schaltet GateControl nichts aus. Partner des
 Ausfallschutzes sind nicht gemeint.
 
+Entwarnung gibt es erst, wenn alle bis auf eines selbst gemeldet haben, dass sie aufgehört
+haben, oder das verbliebene danach nachgesehen hat und niemanden mehr findet. Ausschalten
+allein reicht nicht: Ein Gateway, das nicht erreichbar, deaktiviert oder gelöscht ist, macht
+weiter. Kommt ein drittes dazu, bleibt es bei einer Mitteilung (`details.twice`).
+
 ### Abgehängtes Gateway
 
 Ein deaktiviertes oder gelöschtes Gateway bekommt keine neuen Einstellungen und

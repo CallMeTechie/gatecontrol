@@ -430,9 +430,11 @@
     const many = others.length > 1;
     const p = { me: g.name || '—', other: others.map((x) => x.name || '—').join(', '), n: others.length + 1 };
     const off = btn(t('gdh.twice.here'), 'gdh-twice-off', 'btn-primary', () => D.confirm({ title: t('gdh.twice.ask', p), message: K.twiceLines(d, p.me).map((x) => t(x.key, x.params)), danger: true, okLabel: t('gdh.twice.ok') })
-      .then((yes) => (yes ? act(g.peer_id, 'POST', '/dhcp/stop', undefined, 'gdh.twice.sent') : null)));
-    const note = U.bigNote('warn', 'warn', t(many ? 'gdh.twice.title_more' : 'gdh.twice.title', p), t(many ? 'gdh.twice.text_more' : 'gdh.twice.text', p),
-      [off, ...others.map((x) => h('a', { class: 'btn btn-ghost', href: '#gw/' + encodeURIComponent(String(x.id)) + '/lte', text: t('gdh.twice.to', { name: x.name || '—' }) }))]);
+      .then((yes) => (yes ? act(g.peer_id, 'POST', '/dhcp/stop', undefined, d.online === false ? 'gdh.twice.sent_later' : 'gdh.twice.sent') : null)));
+    // one that is deactivated goes on, but has no page to switch it off
+    const out = others.filter((x) => x.enabled === false).map((x) => ' ' + t('gdh.twice.disabled', { name: x.name || '—' })).join('');
+    const note = U.bigNote('warn', 'warn', t(many ? 'gdh.twice.title_more' : 'gdh.twice.title', p), t(many ? 'gdh.twice.text_more' : 'gdh.twice.text', p) + out,
+      [off, ...others.filter((x) => x.enabled !== false).map((x) => h('a', { class: 'btn btn-ghost', href: '#gw/' + encodeURIComponent(String(x.id)) + '/lte', text: t('gdh.twice.to', { name: x.name || '—' }) }))]);
     note.setAttribute('data-dhcp-twice', String(others.length));
     return note;
   }

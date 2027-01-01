@@ -233,6 +233,9 @@
     if (partners.length) out.push({ key: 'gdh.twice.partners', params: { names: partners.join(', ') } });
     // somebody has to be left who does it
     if (others.every((x) => !x.online)) out.push({ key: 'gdh.twice.offline', params: { other } });
+    else if (others.every((x) => !x.online || x.trouble)) out.push({ key: 'gdh.twice.trouble', params: { other } });
+    // it hears of it when it is back
+    if (view.online === false) out.push({ key: 'gdh.twice.me_offline', params: { me } });
     return out;
   }
 

@@ -344,12 +344,15 @@ function roleHolder(peerId) {
 }
 
 /**
- * The other gateways of the home that hand out addresses as well, when this one does → [{ id, name, online }]. They began before they
- * were in one home. Partners of the failover are not meant: their own stage is off. Nothing is switched off by itself.
+ * The other gateways of the home that hand out addresses as well, when this one does → [{ id, name, online, enabled, trouble }].
+ * They began before they were in one home. trouble: it says that it cannot do it right now. Partners of the failover are not meant: their own stage is off. Nothing is switched off by itself.
  */
 function twice(peerId) {
   if (settingsOf(peerId).stage !== 'on') return [];
-  return homeIds(peerId).filter((id) => Number(id) !== Number(peerId) && settingsOf(id).stage === 'on').map((id) => ({ id: Number(id), name: gatewayName(id), online: alive(id).online }));
+  return homeIds(peerId).filter((id) => Number(id) !== Number(peerId) && settingsOf(id).stage === 'on').map((id) => {
+    const st = statusOf(telemetryOf(id));
+    return { id: Number(id), name: gatewayName(id), online: alive(id).online, enabled: !!db().prepare('SELECT 1 FROM peers WHERE id = ? AND enabled = 1').get(id), trouble: !!st && ['failed', 'invalid', 'no_lan', 'guard_unavailable'].includes(st.state) };
+  });
 }
 
 function versionAtLeast(v, min) {
@@ -1028,7 +1031,10 @@ function pushFor(kind, peerId, ev) {
       facts: [f('who', T.t(lang, router ? 'push.dhcp.who.router' : 'push.dhcp.who.other')), f('count', ev.data && ev.data.count)].filter(Boolean),
     };
   }
-  if (kind === 'twice') return { title: T.t(lang, 'push.dhcp.title.twice'), body: T.t(lang, 'push.dhcp.body.twice', { ...p, others: ev.names.join(', ') }), facts: [] };
+  if (kind === 'twice') {
+    const more = ev.names.length > 1 ? '_more' : '';
+    return { title: T.t(lang, 'push.dhcp.title.twice' + more, { n: ev.names.length + 1 }), body: T.t(lang, 'push.dhcp.body.twice' + more, { ...p, others: ev.names.join(', ') }), facts: [] };
+  }
   if (kind === 'twice_ok') return { title: T.t(lang, 'push.dhcp.title.ok'), body: T.t(lang, 'push.dhcp.body.twice_ok', p), facts: [] };
   if (kind === 'down') {
     return { title: T.t(lang, 'push.dhcp.title.down'), body: T.t(lang, ev.reason === 'unreachable' ? 'push.dhcp.body.unreachable' : 'push.dhcp.body.failed', p), facts: [] };
@@ -1081,7 +1087,7 @@ function emit(kind, peerId, ev) {
   try {
     require('./activity').log(a.type, a.msg(gatewayName(peerId) || peerId), {
       source: 'gateway', severity: a.severity,
-      details: { peer_id: peerId, home: homeKey(peerId), dhcpKey: a.key, kind, push: pushFor(pushKind, peerId, ev) },
+      details: { peer_id: peerId, home: homeKey(peerId), dhcpKey: a.key, ...(ev && ev.key ? { twice: ev.key } : {}), kind, push: pushFor(pushKind, peerId, ev) },
     });
   } catch (e) { logger.warn({ err: e.message, kind }, 'dhcp: notice not written'); }
 }
@@ -1202,37 +1208,62 @@ function tick(now = Date.now()) {
 }
 
 const TWICE_KEY = 'dhcp_twice';
+/** It said itself, after it was told, that it hands out nothing. */
+function saidOff(id, since) {
+  const st = statusOf(telemetryOf(id));
+  return !!st && alive(id).lastSeen > since && st.mode === 'off' && !(st.kea && st.kea.running);
+}
+/** It hands out addresses and has looked since: nobody else does. */
+function saysAlone(id, since) {
+  const st = statusOf(telemetryOf(id));
+  return !!st && st.state === 'running' && !!st.foreign && st.foreign.checkedAt > since && !st.foreign.seen;
+}
 /**
- * Two gateways of one home hand out addresses: one notice, and the all-clear when only one of them does. Kept over a restart. A home
- * that falls apart for a moment (a gateway is offline) neither ends it nor says it again.
+ * Two gateways of one home hand out addresses: one notice, and the all-clear. Kept over a restart. A home that falls apart for a
+ * moment (a gateway is offline) neither ends it nor says it again. Switched off here is not the end: a gateway that is not reached, or
+ * is deleted, goes on. So it ends when all but one have said that they stopped, or the one that is left sees nobody else.
+ * Stored: [{ key: number the notice goes by, on: [ids], off: [{ id, at }] }]
  */
 function twiceCheck(now, out) {
   const settings = require('./settings');
   const stored = json(settings.get(TWICE_KEY, ''), []);
-  const was = Array.isArray(stored) ? stored.filter((x) => Array.isArray(x) && x.length > 1) : [];
+  const was = Array.isArray(stored) ? stored.filter((x) => x && Number.isSafeInteger(x.key) && Array.isArray(x.on) && Array.isArray(x.off)) : [];
   const isOn = (id) => !!gatewayName(id) && settingsOf(id).stage === 'on';
-  const next = [];
-  for (const ids of was) {
-    const left = ids.filter(isOn);
-    if (left.length > 1) { next.push(left); continue; }
-    if (!gatewayName(ids[0])) continue;
-    emit('twice_ok', ids[0], { at: now });
-    out.push({ peerId: ids[0], type: 'dhcp_ok' });
-  }
+  const next = was.map((x) => {
+    const off = x.off.filter((o) => !isOn(o.id));
+    return { key: x.key, had: x.on.slice(), on: x.on.filter(isOn), off: [...off, ...x.on.filter((id) => !isOn(id)).map((id) => ({ id, at: (gatewayName(id) && settingsOf(id).stageAt) || now }))] };
+  });
+  const seen = new Set();
   for (const { peer_id: id } of db().prepare('SELECT peer_id FROM gateway_features ORDER BY peer_id').all()) {
-    const others = twice(id);
-    const all = [id, ...others.map((x) => x.id)];
-    if (!others.length || next.some((x) => all.every((y) => x.includes(y)))) continue;
-    const known = next.find((x) => all.some((y) => x.includes(y)));
-    if (known) next.splice(next.indexOf(known), 1);
-    // a third one came: said under the same gateway, so it takes the place of the first notice
-    const first = known ? known[0] : id;
-    const group = [first, ...all.filter((x) => x !== first)];
-    next.push(group);
-    emit('twice', first, { at: now, names: group.slice(1).map((x) => gatewayName(x) || `#${x}`) });
-    out.push({ peerId: first, type: 'dhcp_twice' });
+    const others = seen.has(id) ? [] : twice(id).map((x) => x.id);
+    if (!others.length) continue;
+    const all = [id, ...others];
+    all.forEach((x) => seen.add(x));
+    // whatever was said about one of them goes on as one
+    const known = next.filter((x) => x.on.some((y) => all.includes(y)));
+    const one = known[0] || { key: id, had: [], on: [], off: [] };
+    const had = new Set(known.flatMap((x) => x.had));
+    for (const x of known.slice(1)) { one.off.push(...x.off); one.on.push(...x.on); next.splice(next.indexOf(x), 1); }
+    one.on = [...new Set([...one.on, ...all])].sort((a, b) => a - b);
+    one.off = one.off.filter((o) => !one.on.includes(o.id));
+    one.had = one.on.slice();
+    if (!known.length) next.push(one);
+    if (known.length === 1 && all.every((x) => had.has(x))) continue;
+    const peer = one.on[0];
+    emit('twice', peer, { at: now, key: one.key, names: one.on.slice(1).map((x) => gatewayName(x) || `#${x}`) });
+    out.push({ peerId: peer, type: 'dhcp_twice' });
   }
-  if (JSON.stringify(next) !== JSON.stringify(was)) settings.set(TWICE_KEY, JSON.stringify(next));
+  const open = next.filter((x) => {
+    const going = x.off.filter((o) => !gatewayName(o.id) || !saidOff(o.id, o.at));
+    const since = Math.max(0, ...x.off.map((o) => o.at));
+    if (x.on.length + going.length > 1 && !(x.on.length === 1 && saysAlone(x.on[0], since))) return true;
+    const peer = [...x.on, ...x.off.map((o) => o.id)].find((id) => gatewayName(id));
+    if (!peer) return false;
+    emit('twice_ok', peer, { at: now, key: x.key });
+    out.push({ peerId: peer, type: 'dhcp_ok' });
+    return false;
+  }).map(({ key, on, off }) => ({ key, on, off }));
+  if (JSON.stringify(open) !== JSON.stringify(was)) settings.set(TWICE_KEY, JSON.stringify(open));
 }
 
 /**
@@ -1411,6 +1442,7 @@ function view(peerId) {
     leases: leasesOf(id, s),
     home: { gateways: homeRows, size: homeRows.length },
     twice: twice(id),
+    online: alive(id).online,
     limits: { leaseH: LEASE_H, excludes: MAX_EXCLUDES, reservations: MAX_RESERVATIONS },
     ha: haView(id, tel),
     defaults: { leaseKnownH: DEFAULTS.leaseKnownH, leaseNewH: DEFAULTS.leaseNewH },
