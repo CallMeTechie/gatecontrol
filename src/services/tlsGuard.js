@@ -403,6 +403,18 @@ async function retryHost(hostIn) {
   return statusFor([host])[0];
 }
 
+// one after the other for the same certificate, also when GateControl pauses by itself: a name below the wildcard of the VPN
+// zone counts as that wildcard
+const certOf = (host) => [`tls:${coveringWildcard(host) || normHost(host)}`];
+const pauseInTurn = inTurn(certOf, pauseHost);
+const retryInTurn = inTurn(certOf, retryHost);
+/** Too many attempts. Somebody may have begun anew while this waited: then there is nothing to pause. */
+const pauseAtLimit = inTurn(certOf, async (host) => {
+  const row = getRow(host);
+  const limit = maxAttempts();
+  return row && row.state !== 'paused' && limit > 0 && row.attempts >= limit ? pauseHost(host, 'attempts') : row;
+});
+
 // ─── Caddy tls.log ──────────────────────────────────────
 
 function classifyError(text) {
@@ -551,7 +563,7 @@ async function applyLogEventInner(evt) {
   let row = writeRow(host, patch);
   const limit = maxAttempts();
   if (!paused && limit > 0 && row.attempts >= limit) {
-    try { row = await pauseHost(host, 'attempts'); }
+    try { row = await pauseAtLimit(host); }
     catch (err) { logger.warn({ err: err.message, host }, 'tls: pausing host after attempt cap failed'); row = getRow(host); }
   } else if (!paused) {
     publish(host, row);
@@ -1028,7 +1040,7 @@ function stop() {
 
 module.exports = {
   preflight, evaluatePreflight, recordPreflight, guardHost, caaStatus,
-  pauseHost: inTurn((host) => [`tls:${normHost(host)}`], pauseHost), retryHost: inTurn((host) => [`tls:${normHost(host)}`], retryHost), pausedHosts, forgetHosts,
+  pauseHost: pauseInTurn, retryHost: retryInTurn, pausedHosts, forgetHosts,
   startWatcher, stopWatcher, pollOnce, parseTlsLogLine, classifyError, parseDurationSeconds, applyLogEvent,
   inventory, inventoryHost, scanCertificates, startInventory, stopInventory,
   statusFor, listStatus, entryTls, kindOfRoute, deriveState, loadRows, coveringWildcard,
