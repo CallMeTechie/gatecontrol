@@ -134,8 +134,9 @@ class Upload extends Staged {
       const owner = this.was ? { uid: this.was.uid, gid: this.was.gid } : this.like ? null : this.owner;
       // the owner first. An account that may not give files away keeps them its own
       if (owner) await s.fsetstat(this.handle, owner).catch((e) => { if (s.closed || this.owner) throw e; });
+      const a = this.was ? await s.fstat(this.handle) : null;
+      this.otherGroup = !!a && a.uid === this.was.uid && a.gid !== this.was.gid;
       if (this.stamp !== null) {
-        const a = await s.fstat(this.handle);
         if (a.uid !== this.was.uid || a.gid !== this.was.gid) throw new SftpError('keeps_owner');
       }
       await s.fsetstat(this.handle, { mode: this.was ? this.was.mode : this.like ? await this._likeOld() : 0o644 });
