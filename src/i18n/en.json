@@ -5540,6 +5540,8 @@
   "st.bk.restore_summary": "{{peers}} peers · {{routes}} routes · {{settings}} settings · {{webhooks}} webhooks · as of {{date}}",
   "st.bk.restore_incomplete": "Parts of plugins are missing in this backup – that data will not come back:",
   "st.bk.home_keeps": "The settings of the home network are in no backup. {{names}}: everything stays there as it is today.",
+  "st.bk.home_locked": "{{names}}: is disabled today and stays so.",
+  "st.bk.home_people": "{{names}}: is not in the backup. The devices at home belong to nobody afterwards, but stay in their profile of the DNS filter.",
   "st.bk.home_bare": "{{names}}: comes back without settings for the home network. You have to set up the DNS filter with profiles and times, devices with names and people, address assignment, house failover, backup line, cameras and printers again.",
   "st.bk.home_bare_dhcp": "If a gateway hands out addresses there, it stops afterwards. Switch the address assignment (DHCP) on in the home router before, or devices lose their connection little by little.",
   "st.bk.home_gone": "{{names}}: is not in the backup and is removed, with the settings for the home network.",

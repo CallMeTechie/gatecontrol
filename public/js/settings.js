@@ -3087,6 +3087,8 @@
     const has = (l) => Array.isArray(l) && l.length > 0;
     const out = [];
     if (has(h.keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(h.keeps) }) });
+    if (has(h.locked)) out.push({ text: t('st.bk.home_locked', { names: names(h.locked) }) });
+    if (has(h.people)) out.push({ warn: true, text: t('st.bk.home_people', { names: names(h.people) }) });
     if (has(h.bare)) out.push({ warn: true, text: t('st.bk.home_bare', { names: names(h.bare) }) }, { warn: true, text: t('st.bk.home_bare_dhcp') });
     if (has(h.gone)) out.push({ warn: true, text: t('st.bk.home_gone', { names: names(h.gone) }) });
     if (has(h.assigns)) out.push({ warn: true, text: t('st.bk.home_gone_dhcp', { names: names(h.assigns) }) });
@@ -3134,6 +3136,7 @@
     if (r.ok) {
       const x = r.restored;
       const bare = x.home && x.home.bare && x.home.bare.length ? [t('st.bk.home_done_bare', { names: x.home.bare.join(', ') })] : [];
+      if (x.home && x.home.people && x.home.people.length) bare.push(t('st.bk.home_people', { names: x.home.people.join(', ') }));
       await D.alert({ title: t('settings.restore_done_title'), message: [t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }), ...bare] });
       window.location.reload();
     } else { $('st-rs-preview').textContent = restoreError(r); $('st-rs-preview').dataset.state = 'crit'; }

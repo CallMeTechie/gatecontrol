@@ -1160,7 +1160,7 @@ async function restoreBackup(backup) {
       row.new_keys = row.new_keys ? 1 : 0;
       row.announce_by = null; // a restored device is no new one (newDeviceNotice.js)
       const result = dynamicInsert(db, 'peers', ['group_name', 'private_key', 'preshared_key'], row);
-      peerIdMap.set(p.name, home.settle(p.name, result.lastInsertRowid));
+      peerIdMap.set(p.name, home.settle(p, result.lastInsertRowid));
     }
 
     // Restore users — with their original id when the backup has it
@@ -1191,8 +1191,6 @@ async function restoreBackup(backup) {
         catch { return []; }
       })()
     );
-
-    home.people(userIdByName);
 
     // from before peers.last_user_id: only the present person is known, as in migration 193
     if (peers.length && !peers.some((p) => 'last_user_id' in p)) db.prepare('UPDATE peers SET last_user_id = COALESCE((SELECT id FROM users WHERE id = peers.user_id AND system_account IS NULL), 0)').run();
@@ -1481,6 +1479,8 @@ async function restoreBackup(backup) {
         );
       }
     }
+
+    home.done({ userIdByName });
 
     // Tables of the former built-in integrations (kept until imported into
     // their plugins): replaced only when the backup carries them.
