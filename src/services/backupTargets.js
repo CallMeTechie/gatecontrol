@@ -87,7 +87,7 @@ function solve(r, of) {
   }
   for (const [column, beside] of LISTS) {
     const l = json(r[column]);
-    if (!l) { if (r[column] != null) set[column] = null; continue; }
+    if (!l) { if (r[column] != null) { set[column] = null; if (column === 'backends' && r[column] !== '' && r[column] !== 'null') out.off = true; } continue; }
     const named = r[beside] === undefined ? null : Array.isArray(r[beside]) ? r[beside] : [];
     const now = l.map((t, i) => { const id = t && t.peer_id ? (named ? of.peer(named[i]) : old(column, t.peer_id)) : null; return id ? { ...t, peer_id: id } : null; }).filter(Boolean);
     set[column] = JSON.stringify(now);

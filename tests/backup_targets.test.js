@@ -150,6 +150,16 @@ describe('targets in a backup', () => {
     for (const bad of ['x', {}, [null, null], ['fremd', 'fremd']]) { const file = await copy(); file.data.routes.find((r) => r.domain === 'many.example.com').backend_peers = bad; assert.deepEqual(backup.getBackupSummary(file).targets.off, ['many.example.com'], JSON.stringify(bad)); }
   });
 
+  it('targets that are no list: off and named', async () => {
+    for (const bad of [{}, '{}', 'kaputt']) {
+      const file = await copy();
+      file.data.routes.find((r) => r.domain === 'many.example.com').backends = bad;
+      assert.deepEqual(backup.getBackupSummary(file).targets.off, ['many.example.com'], JSON.stringify(bad));
+      await backup.restoreBackup(file);
+      assert.deepEqual([of('many.example.com').enabled, of('many.example.com').backends], [0, null]);
+    }
+  });
+
   it('a gateway that comes back with another number takes its place in the group again', async () => {
     const file = await copy();
     db.prepare('DELETE FROM routes').run();
