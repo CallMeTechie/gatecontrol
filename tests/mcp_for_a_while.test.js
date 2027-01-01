@@ -299,7 +299,7 @@ describe('only what is hers, and nobody\'s', () => {
   it('requests: from her devices by address; not from others, the internet or the network behind a gateway', async () => {
     see('requests');
     const { LOG_FILE } = require('../src/services/accessLog');
-    const was = fs.existsSync(LOG_FILE) ? fs.readFileSync(LOG_FILE) : null;
+    // in the folder of this test alone: written anew, and gone afterwards
     fs.mkdirSync(require('node:path').dirname(LOG_FILE), { recursive: true });
     const gwIp = String(w.db.prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(gw).allowed_ips).split('/')[0];
     const line = (ip, uri) => `${JSON.stringify({ ts: Date.now() / 1000, status: 200, duration: 0.1, size: 1, request: { remote_ip: ip, method: 'GET', host: 'cloud.example.com', uri } })}\n`;
@@ -312,7 +312,7 @@ describe('only what is hers, and nobody\'s', () => {
     for (const [ip, uri] of [['10.8.0.50', '/mine'], ['10.8.0.51', '/KOEDER'], ['198.51.100.7', '/KOEDER']]) ev.run(new Date().toISOString(), ip, uri);
     const waf = (await look('waf.events', { limit: 1 })).result;
     assert.deepEqual([waf.events.map((e) => e.uri), waf.next_cursor], [['/mine'], null]);
-    if (was) fs.writeFileSync(LOG_FILE, was); else fs.unlinkSync(LOG_FILE);
+    fs.rmSync(LOG_FILE, { force: true });
   });
 
   it('home: the whole list to manage it, but who is there only of her own devices, also in the order and the sums', async () => {
