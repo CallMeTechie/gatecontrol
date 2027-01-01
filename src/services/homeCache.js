@@ -975,7 +975,7 @@ async function lanForUpdate(req, product, asset, peer) {
   const b = db().prepare("SELECT sha256 FROM home_cache_blobs WHERE source = 'update' AND (ref = ? OR sha256 = ?)")
     .get(`${product}:${asset.id || asset.name}:${asset.updated_at || ''}`, digest);
   if (!b) return null;
-  return lanFor({ ip: req.ip, peerId: peer ? peer.id : null, local: localOf(req), userId: null }, b.sha256);
+  return lanFor({ ip: require('../utils/doors').place(req), peerId: peer ? peer.id : null, local: localOf(req), userId: null }, b.sha256);
 }
 
 // ─── Admin view (tab "Zwischenspeicher") ───────────────────────────────

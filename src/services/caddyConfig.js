@@ -47,7 +47,7 @@ const { hstsHeaderValue, hstsOfRoute } = require('./routesValidation');
 const { resolveBackends } = require('./caddyBackends');
 const { buildTlsAutomation } = require('./caddyTlsAutomation');
 const { buildRouteAuthProxy, buildAuthHandlerChain, buildBasicAuthHandler, buildRequestBodyHandler } = require('./caddyAuthSubroute');
-const { appUpstream } = require('./caddyAppUpstream');
+const { appProxy, probeServer } = require('./caddyAppUpstream');
 const { backendCaPath, mtlsCaPath } = require('./caddyPemFiles');
 const { getAclPeers, setAclPeers, aclRanges } = require('./caddyAcl');
 const { renderMaintenancePage, unreachableErrorRoute } = require('./caddyMaintenance');
@@ -55,6 +55,7 @@ const { renderAccessWindowPage } = require('./caddyAccessWindow');
 const { getOwnerId, ownerMarkerRoute, extractOwner, ownershipDecision, MARKER_HOST } = require('./caddyOwner');
 const { buildWafHandler, blockErrorRoutes } = require('./waf');
 const {
+  adminListen,
   caddyApi,
   _caddyApi,
   _persistRuntimeJson,
@@ -660,7 +661,8 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
       };
       // Skip to route config assembly — no upstreams/headers needed
     } else {
-      reverseProxy = {
+      // a web address of GateControl itself goes the way every page of it goes, not over the port of this server
+      reverseProxy = require('./groupAccess').leadsHere(route) ? appProxy(streamCloseDelay(), { port: config.app.port }) : {
         handler: 'reverse_proxy',
         upstreams,
         ...streamCloseDelay(),
@@ -981,7 +983,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   // Build full Caddy config
   const caddyConfig = {
     admin: {
-      listen: '127.0.0.1:2019',
+      listen: adminListen(),
     },
     logging: {
       logs: {
@@ -1144,20 +1146,8 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
           terminal: true,
         },
         routes: [{
-          handle: [...tlsGroupHandlers(), {
-            handler: 'reverse_proxy',
-            ...appUpstream(config.app.port),
-            // Carries the guacamole-lite WS tunnel (browser RDP/VNC/SSH).
-            ...streamCloseDelay(),
-            // Belt-and-suspenders: strip the portal identity header on the
-            // management-UI vhost so it cannot be used to forge peer identity
-            // even if an external request somehow reaches Node via this path.
-            headers: {
-              request: {
-                delete: ['X-GC-Portal-Peer-IP'],
-              },
-            },
-          }],
+          // streamCloseDelay: it carries the guacamole-lite WS tunnel (browser RDP/VNC/SSH)
+          handle: [...tlsGroupHandlers(), appProxy(streamCloseDelay(), { port: config.app.port })],
         }],
       };
     }
@@ -1175,12 +1165,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
         routes: [
           {
             match: [{ remote_ip: { ranges: INTERNAL_ONLY_RANGES } }],
-            handle: [...tlsGroupHandlers(), {
-              handler: 'reverse_proxy',
-              ...appUpstream(config.app.port),
-              ...streamCloseDelay(),
-              headers: { request: { delete: ['X-GC-Portal-Peer-IP'] } },
-            }],
+            handle: [...tlsGroupHandlers(), appProxy(streamCloseDelay(), { port: config.app.port })],
           },
           { handle: [{ handler: 'static_response', status_code: 404 }] },
         ],
@@ -1225,23 +1210,8 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
               }],
             },
             ...tlsGroupHandlers(),
-            // Reverse proxy to local Node app with trusted-IP header handling.
-            {
-              handler: 'reverse_proxy',
-              ...appUpstream(config.app.port),
-              ...streamCloseDelay(),
-              headers: {
-                request: {
-                  // SET ONLY — do NOT also `delete` this header here. Caddy's header
-                  // handler applies `delete` AFTER `set`, so a `delete` + `set` on the
-                  // SAME header nukes the value we just set, and Node never receives the
-                  // identity header (portal then shows no per-device data). `set` alone is
-                  // already forgery-safe: it REPLACES any client-supplied copy with the
-                  // real TCP source, so a VPN client cannot inject a foreign peer IP.
-                  set: { 'X-GC-Portal-Peer-IP': ['{http.request.remote.host}'] },
-                },
-              },
-            },
+            // the only page that names the device: the real TCP source, set by Caddy (caddyAppUpstream.js)
+            appProxy(streamCloseDelay(), { portal: true, port: config.app.port }),
           ],
         },
         // (2) Non-internal & NOT ACME-challenge → clean 404 (no silent 200, no portal content).
@@ -1458,6 +1428,8 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
       },
       client_ip_headers: ['X-Forwarded-For'],
     };
+    const probe = probeServer();
+    if (probe) caddyConfig.apps.http.servers.gc_probe = probe;
     if (tlsPolicies.length > 0) {
       caddyConfig.apps.http.servers.srv0.tls_connection_policies = [...tlsPolicies, {}];
     }
