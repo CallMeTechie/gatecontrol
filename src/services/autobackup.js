@@ -145,7 +145,7 @@ function afterWrite(filename, incomplete) {
   else if (incomplete && incomplete.length) noteIncomplete(filename, incomplete);
 }
 
-const PART_TEXT = { code: 'program files', database: 'database', files: 'files', media: 'media', media_areas: 'media areas' };
+const PART_TEXT = { code: 'program files', database: 'database', files: 'files', media: 'media', media_areas: 'media areas', data: 'data' };
 const REASON_TEXT = { too_large: 'too large for the backup', read_error: 'could not be read', unknown: 'left out' };
 
 /** "Mail (database: too large for the backup)" — the plugins_incomplete list in one line. */

@@ -439,6 +439,27 @@ async function noteIncomplete(id, localFile) {
   return list && list.length ? list : [];
 }
 
+// The last complete archive of each target ({ "<id>": file }): like on the server itself (autobackup.surplus) it is not
+// deleted for incomplete ones.
+const K_COMPLETE = 'backup.offsite.complete';
+/**
+ * Which archive of a target stays in any case? files: newest first; name was uploaded just now, complete or not.
+ * Before this was noted, the archive before it counts when the target had no gap then.
+ */
+function completeOf(row, files, name, complete) {
+  let m = {};
+  try { m = JSON.parse(settings.get(K_COMPLETE, '{}') || '{}') || {}; } catch { /* as if nothing was noted */ }
+  const id = String(row.id);
+  const there = (f) => files.some((x) => x.name === f);
+  const before = m[id];
+  if (complete) m[id] = name;
+  // the same one again, and it has a gap after all
+  else if (m[id] === name) delete m[id];
+  else if (!m[id] && !incompleteMap()[id]) { const f = files.find((x) => x.name < name); if (f) m[id] = f.name; }
+  if (m[id] !== before) { try { settings.set(K_COMPLETE, JSON.stringify(m)); } catch (err) { logger.warn({ err: shortError(err) }, 'Off-site: complete backup not noted'); } }
+  return m[id] && there(m[id]) ? m[id] : null;
+}
+
 function withIncomplete(t) {
   const e = t && t.last_status === 'ok' ? incompleteMap()[String(t.id)] : null;
   return { ...t, last_incomplete: e && Array.isArray(e.plugins) && e.plugins.length ? e : null };
@@ -928,10 +949,11 @@ function staleVerifications(rows) {
   });
 }
 
-async function applyRetention(row, cfg, t, ctx) {
+async function applyRetention(row, cfg, t, ctx, { name, complete }) {
   const files = (await t.list(cfg, ctx)).filter((f) => REMOTE_NAME_RE.test(f.name))
     .sort((a, b) => b.name.localeCompare(a.name));
-  const doomed = files.slice(row.keep);
+  const stays = completeOf(row, files, name, complete);
+  const doomed = files.slice(row.keep).filter((f) => f.name !== stays);
   for (const f of doomed) await t.remove(cfg, f.name, ctx);
   return doomed.length;
 }
@@ -949,7 +971,7 @@ async function uploadTo(id, name, archive) {
       const up = await withTrust(row, stored, t, (c) => t.upload(c, name, archive, ctx));
       const cfg = up.cfg;
       let deleted = 0;
-      try { deleted = await applyRetention(row, cfg, t, ctx); }
+      try { deleted = await applyRetention(row, cfg, t, ctx, { name, complete: archive.complete !== false }); }
       catch (err) { logger.warn({ target: row.id, err: shortError(err) }, 'Off-site retention failed (upload itself succeeded)'); }
       finishUpload(row, 'ok', null);
       publish(row.id, 'ok', { file: name });
@@ -996,13 +1018,14 @@ async function buildArchive(localFile, { s3 = false } = {}) {
   const file = up.incomingPath(up.newName('offsite'));
   const cleanup = () => fs.promises.rm(file, { force: true }).catch((err) => logger.warn({ err: shortError(err) }, 'Off-site: archive file not removed'));
   try {
+    const gaps = await require('../backup').readIncomplete(localFile);
     const r = await gcbk.writeBackupArchive(localFile, file, {
       passphrase,
       encryptionKey: includeKey ? config.encryption.key : undefined,
       gcVersion: require('../../../package.json').version,
       partSize: s3 ? require('./s3')._limits.part : null,
     });
-    return { path: file, size: r.size, partSize: r.partSize, partHashes: r.partHashes, cleanup };
+    return { path: file, size: r.size, partSize: r.partSize, partHashes: r.partHashes, cleanup, complete: !(gaps && gaps.length) };
   } catch (err) {
     await cleanup();
     throw isNoSpace(err) ? noSpace(err) : err;
@@ -1188,6 +1211,8 @@ function l4Candidates() {
 }
 
 module.exports = {
+  // settings about what was uploaded; not from a backup
+  NOTES: [K_INCOMPLETE, K_COMPLETE],
   TYPES,
   REMOTE_NAME_RE,
   OffsiteError,
