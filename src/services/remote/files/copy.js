@@ -9,6 +9,11 @@
 // Moving is a rename within a file system. To another one it is a copy, and the original goes into the bin when all of
 // it has arrived; without a bin there it stays.
 //
+// As root a folder may belong to an account (way.js). Then what is read there and what is made there goes over the channel with the
+// rights of that account (area._doer), and between two channels the contents pass through here. What is made over the channel
+// of an account belongs to it. That may only happen to what nobody could have slipped in: see _mayOwn. Else root makes it and
+// every owner stays.
+//
 // A Job works only while somebody asks for it (go): the page asks again and again and hears how far it is. Nobody asks
 // any more, or the access ends: it stands still, and what is not finished goes.
 
@@ -16,7 +21,7 @@ const crypto = require('node:crypto');
 const paths = require('./paths');
 const parts = require('./parts');
 const mounts = require('./mounts');
-const { Staged } = require('./staged');
+const { Staged, narrowed } = require('./staged');
 const { openSame } = require('./same');
 const { here } = require('./move');
 const { SftpError } = require('./sftp');
@@ -63,21 +68,22 @@ class Item extends Staged {
       const old = await this.sftp.lstat(this.target).catch(orNull);
       if (old && !this.replace) throw new SftpError('exists');
       // a copy; what is only moved keeps its owner all the way
-      const give = this.moves ? null : await this.area.trash.keep(this.part, this.target, { full: true });
+      const give = this.moves ? null : await this.trash.keep(this.part, this.target, { full: true });
       const sure = await this._place(old, still, { system: !!old && old.type !== 'dir', give });
       this.keptRoot = !!give && !sure;
       return this.target;
     } finally { this.busy = false; }
   }
 
-  async cancel(sftp = this.sftp) {
+  /** sftp, trash: of the connection of now, which may be another one than it was made with */
+  async cancel(sftp = this.sftp, trash = this.trash) {
     if (this.done) return;
     this.cancelled = true;
     if (this.stop) this.stop();
     await this.working;
     if (this.old) this.placed = !(await sftp.lstat(this.part).catch(orNull));
     // it lies in a closed folder; is the access over, it goes all the same
-    if (!this.moves && await sftp.lstat(this.part).catch(orNull)) await this.area.trash.clear(this.part, { still: () => {} });
+    if (!this.moves && await sftp.lstat(this.part).catch(orNull)) await trash.clear(this.part, { still: () => {} });
     this.done = true;
     parts.done(this);
   }
@@ -105,6 +111,8 @@ class Job {
     this.tight = 0; // copies only their owner may open (_look)
     this.root = 0; // still belong to root: the device let nobody prove where they lie (trash.js keep)
     this.special = 0; // had setuid or setgid, which a copy does not get
+    this.group = 0; // got another group, the account may not set the old one
+    this.given = 0; // belong to the account of the folder now, and did not before
     this.kept = []; // moved to another file system, the original could not go into a bin
     this.error = null;
     this.item = null;
@@ -117,7 +125,7 @@ class Job {
 
   /** What the page hears. */
   report() {
-    return { state: this.state, now: this.now, at: this.at, of: this.names.length, files: this.files, bytes: this.bytes, all: this.all, ...(this.asks ? { asks: this.asks } : {}), done: this.done, failed: this.failed, skipped: this.skipped, kept: this.kept, ...Object.fromEntries(['tight', 'root', 'special'].filter((k) => this[k]).map((k) => [k, this[k]])), ...(this.error ? { error: this.error } : {}) };
+    return { state: this.state, now: this.now, at: this.at, of: this.names.length, files: this.files, bytes: this.bytes, all: this.all, ...(this.asks ? { asks: this.asks } : {}), done: this.done, failed: this.failed, skipped: this.skipped, kept: this.kept, ...Object.fromEntries(['tight', 'root', 'special', 'group', 'given'].filter((k) => this[k]).map((k) => [k, this[k]])), ...(this.error ? { error: this.error } : {}) };
   }
 
   /** Work on for a moment → report(). answer: { taken, all } to what it asked. */
@@ -154,11 +162,15 @@ class Job {
         await this.gate.pass();
         const id = paths.idOf(name);
         this.now = id;
+        this.line = { s: null, via: [] };
         try {
           const r = await this._one(name);
           (r === 'skip' ? this.skipped : this.done).push(id);
           if (r === 'kept') this.kept.push(id);
-        } catch (e) {
+        } catch (err) {
+          // the channel of an account ended, that of root is there: only this one failed
+          const { s, via } = this.line;
+          const e = s && !s.closed && via.some((d) => d.who && d.s.closed) ? new SftpError('account_lost') : err;
           if (this.gate.over || this.area.ended || this.area.closing || !(e instanceof SftpError) || e.code === 'closed' || e.code === 'timeout') throw this.gate.over || e;
           this.failed.push({ id, code: e.code });
         }
@@ -212,22 +224,39 @@ class Job {
       // the one that is replaced must not hold what comes
       if (replace && inside(from, target)) throw new SftpError('into_itself');
     }
+    // who takes it away there, and who puts it here. What only root may take is brought by root as well
+    const src = await area._taker(s, this.from, a, this.move);
+    let dst = src.foreign ? { s, trash: area.trash } : await area._doer(s, to);
+    if (dst.who && replace && (await s.lstat(target).catch(orNull) || {}).uid !== dst.who.uid) dst = { s, trash: area.trash };
+    this.line = { s, via: [src, dst] };
+    const party = (d) => (d.who ? d.who.uid : null);
     const [ours, theirs] = await Promise.all([s.space(paths.split(from).dir), s.space(to)]);
-    const near = this.move && !(ours && theirs && ours.id !== theirs.id) && mounts.same(list, from, to) !== false;
-    const what = { path: area._show(from), to: area._show(target), ...(replace ? { replaced: true } : {}) };
-    const how = await area._change(s, this.move ? 'move' : 'copy', what, async (d) => {
+    const near = this.move && party(src) === party(dst) && !(ours && theirs && ours.id !== theirs.id) && mounts.same(list, from, to) !== false;
+    const what = { path: area._show(from), to: area._show(target), ...(replace ? { replaced: true } : {}), ...(src.by && party(src) !== party(dst) ? { from_by: src.by } : {}) };
+    let all = null;
+    if (!near && dst.who) {
+      all = await this._look(s, from, a);
+      if (!(await this._mayOwn(s, all, src, dst))) dst = { s, trash: area.trash };
+    }
+    const how = await area._by(dst, this.move ? 'move' : 'copy', what, async (d) => {
       if (near) {
-        try { await this._item(s, { target, replace, moves: true, part: from }, async () => {}); return 'moved'; } catch (e) {
+        try { await this._item(dst, { target, replace, moves: true, part: from }, async () => {}); return 'moved'; } catch (e) {
           // it looks like one file system and is none (parts of a btrfs): a copy then
-          if (e.code !== 'failure') throw e;
+          if (e.code !== 'failure' || dst.s.closed) throw e;
         }
       }
       let made;
-      await this._item(s, { target, replace, moves: false }, async (item) => { made = await this._make(s, item, from, a, to); });
+      await this._item(dst, { target, replace, moves: false }, async (item) => { made = await this._make(s, item, { from, a, to, all, src, dst }); });
       Object.assign(d, made);
       if (!this.move) return 'copied';
       // all of it is there: the original goes where it can be brought back from
-      try { await area.trash.put(from, { system: this.confirm != null }); return 'moved'; } catch (e) { if (s.closed || e.place) throw e; d.kept = true; return 'kept'; }
+      try { await src.trash.put(from, { system: this.confirm != null }); return 'moved'; } catch (e) {
+        if (s.closed || e.place) throw e;
+        // its channel ended on the way: root looks whether the original is still there
+        if (src.who && src.s.closed && !(await s.lstat(from).catch(orNull))) { d.unclear = true; return 'moved'; }
+        d.kept = true;
+        return 'kept';
+      }
     });
     // only now: does it fail, the old one still has to come back
     area._forget(target);
@@ -236,9 +265,9 @@ class Job {
   }
 
   /** make(item) builds it, then it gets its name; what goes wrong on the way leaves nothing behind. */
-  async _item(s, o, make) {
+  async _item({ s, trash, who = null }, o, make) {
     const { area } = this;
-    const item = new Item({ id: crypto.randomBytes(12).toString('hex'), sftp: s, area, trash: area.trash, ...o });
+    const item = new Item({ id: crypto.randomBytes(12).toString('hex'), sftp: s, area, trash, who, ...o });
     this.item = item;
     try {
       if (item.moves) area.uploads.set(item.id, item);
@@ -248,7 +277,10 @@ class Job {
     } catch (e) {
       // can it not go now (the connection is gone), the next connection or the end of the area does it (workspace.js)
       item.orphan = true;
-      if (!item.done && !area.ended && !area.closing && item.part) { await item.cancel().catch(() => {}); await area._giveBack(item, s).catch(() => {}); }
+      // the channel of the account ended, that of root is there: nobody goes on for it. What lies in its bin is said, and comes back
+      // with the next „Als Administrator“, over a new channel of it
+      if (who && s.closed && !this.line.s.closed && !area.ended && !area.closing) { area._left(item); area.uploads.delete(item.id); throw e; }
+      if (!item.done && !area.ended && !area.closing && item.part) { await item.cancel().catch(() => {}); await area._giveBack(item, this.line.s).catch(() => {}); }
       throw e;
     } finally {
       if (item.done) area.uploads.delete(item.id);
@@ -267,17 +299,18 @@ class Job {
   }
 
   /** The copy under its own name, in a closed folder: nobody can put something else in its way (trash.js place). */
-  async _make(s, item, from, a, to) {
+  async _make(s, item, { from, a, to, all: seen, src, dst }) {
     const { area } = this;
-    const place = await area.trash.place(to);
+    const { s: t, trash } = dst; // where it is made; `s` only looks
+    const place = await trash.place(to);
     if (!place.closed) throw new SftpError('no_place');
-    const space = await s.space(place.at);
+    const space = await t.space(place.at);
     item.part = paths.join(place.at, `.gc-${item.id}.part`);
     let over;
     item.working = new Promise((r) => { over = r; });
     item.stop = () => { this.gate.end(new SftpError(area.ended ? 'ended' : 'stopped')); };
     try {
-      const all = await this._look(s, from, a);
+      const all = seen || await this._look(s, from, a);
       const tight = all.filter((e) => e.tight).length;
       const size = all.reduce((n, e) => n + (e.size || 0), 0);
       if (space && space.free - RESERVE < size) throw new SftpError('no_space');
@@ -285,13 +318,13 @@ class Job {
       parts.add(item);
       area.uploads.set(item.id, item);
       const at = (e) => (e.below ? Buffer.concat([item.part, Buffer.from('/'), e.below]) : item.part);
-      const src = (e) => (e.below ? Buffer.concat([from, from.length === 1 ? Buffer.alloc(0) : Buffer.from('/'), e.below]) : from);
+      const old = (e) => (e.below ? Buffer.concat([from, from.length === 1 ? Buffer.alloc(0) : Buffer.from('/'), e.below]) : from);
       // folders first, closed to everybody else until all is in them
-      for (const e of all) if (e.type === 'dir') { await this.gate.pass(); await s.mkdir(at(e), 0o700); }
+      for (const e of all) if (e.type === 'dir') { await this.gate.pass(); await t.mkdir(at(e), 0o700); }
       const rest = all.filter((e) => e.type !== 'dir');
       await each(rest, TOGETHER, async (e) => {
         await this.gate.pass();
-        if (e.type === 'link') await s.symlink((await s.readlink(src(e))).raw, at(e)); else await this._file(s, src(e), at(e), e);
+        if (e.type === 'link') await t.symlink((await s.readlink(old(e))).raw, at(e)); else await this._file(area._readerOf(src, e, s), t, old(e), at(e), e, dst);
         this.files++;
         item.used = Date.now();
       });
@@ -299,16 +332,16 @@ class Job {
       for (const e of all.slice().reverse()) {
         if (e.type !== 'dir') continue;
         await this.gate.pass();
-        if (area.trash.root) await s.setstat(at(e), { uid: e.uid, gid: e.gid });
+        const mode = await this._owner(t, trash, dst, e, (x) => t.setstat(at(e), x), () => t.lstat(at(e)), 0o755);
         // the copy itself stays changeable for its owner: else it could not be moved to its place
-        await s.setstat(at(e), { mode: (plain(e.mode, 0o755) & (e.tight ? 0o700 : 0o777)) | (e.below ? 0 : 0o200) });
+        await t.setstat(at(e), { mode: mode | (e.below ? 0 : 0o200) });
       }
       this.tight += tight;
       this.special += all.filter((e) => e.type !== 'link' && e.mode & 0o6000).length;
       return { size, ...(tight ? { tight } : {}), ...(all.length > 1 ? { count: all.length } : {}) };
     } catch (e) {
       // OpenSSH has no word for a full disk
-      if (e.code === 'failure' && !s.closed) { const v = await s.space(place.at).catch(() => null); if (v && v.free < 1024 * 1024) throw new SftpError('no_space'); }
+      if (e.code === 'failure' && !t.closed) { const v = await t.space(place.at).catch(() => null); if (v && v.free < 1024 * 1024) throw new SftpError('no_space'); }
       throw e;
     } finally { item.stop = null; over(); }
   }
@@ -352,34 +385,72 @@ class Job {
     return r;
   }
 
-  /** One file, through open handles only: what is swapped behind them does not matter. */
-  async _file(s, from, to, e) {
+  /**
+   * May the account of the folder own a copy of all that, and read it then? Yes when all of it is its own already. Otherwise only when
+   * nobody can have put anything there but the account of the folder it comes from (src.who, or root): in every folder that is copied,
+   * and up to the top. In a folder others may write in, one of them could have moved in a file it may not read, or put a link there.
+   */
+  async _mayOwn(s, all, src, dst) {
+    if (all.every((e) => e.uid === dst.who.uid)) return true;
+    const from = src.who ? src.who.uid : 0;
+    // of others, or only looking as if: that is no doubt about what lies in folders of root, and always one about those of an account
+    if (src.who ? !all.every((e) => e.uid === from || e.uid === dst.who.uid) : all.some((e) => e.tight)) return false;
+    // a group that may write counts as somebody, also when nobody else is in it: SFTP shows no additional rights (ACL), and with those
+    // the rights of the group are the most anybody of them may do
+    const closed = (x, sticky = false) => x.type === 'dir' && (x.uid === 0 || x.uid === from) && (!(x.mode & 0o022) || (sticky && !!(x.mode & 0o1000)));
+    if (!closed(await s.lstat(this.from))) return false;
+    for (let at = paths.split(this.from); at; at = paths.split(at.dir)) if (!closed(await s.lstat(at.dir), true)) return false;
+    return all.every((e) => e.type !== 'dir' || closed(e));
+  }
+
+  /**
+   * Whose the copy is, set over `set` → the mode it gets. x: what the original says; now(): what the copy says. As root every owner
+   * stays. An account makes its own files: of its own the group stays when it may set it, and whenever the group is another one
+   * afterwards, nobody gets more than before (narrowed).
+   */
+  async _owner(t, trash, { who }, x, set, now, or) {
+    const mode = plain(x.mode, or) & (x.tight ? 0o700 : 0o777);
+    if (trash.root) { await set({ uid: x.uid, gid: x.gid }); return mode; }
+    const { uid, gid: first } = await now();
+    let gid = first;
+    // a new folder may have taken the group of the folder above
+    if (x.uid === uid && x.gid !== gid) { await set({ uid, gid: x.gid }).catch((e) => { if (t.closed) throw e; }); ({ gid } = await now()); }
+    if (who && x.uid !== uid) this.given++;
+    if (x.gid === gid) return mode;
+    if (x.uid === uid) this.group++;
+    return narrowed(mode);
+  }
+
+  /** One file, through open handles only: what is swapped behind them does not matter. s reads, t writes. */
+  async _file(s, t, from, to, e, dst) {
     const { h, attrs: a } = await openSame(s, from, e);
     let w = null;
     try {
-      w = await s.openFile(to, 'create', 0o600);
+      w = await t.openFile(to, 'create', 0o600);
       let at = 0;
-      let direct = s.has('copy-data');
+      let direct = s === t && s.has('copy-data');
       while (at < a.size) {
         await this.gate.pass();
         const n = Math.min(PIECE, a.size - at);
         if (direct) {
           try { await s.copyData(h, at, n, w, at); } catch (e) { if (s.closed || e.code !== 'unsupported') throw e; direct = false; continue; }
-        } else await s.writeAll(w, upTo(s.contents(h, { offset: at }), n), { offset: at });
+        } else await t.writeAll(w, upTo(s.contents(h, { offset: at }), n), { offset: at });
         at += n;
         this.bytes += n;
         if (this.item) this.item.used = Date.now();
       }
       // names no size: what there is, when it is little. Cut off it would look complete
-      if (!a.size) at = await s.writeAll(w, upTo(s.contents(h), LITTLE + 1), { offset: 0 });
+      if (!a.size) at = await t.writeAll(w, upTo(s.contents(h), LITTLE + 1), { offset: 0 });
       if (!a.size && at > LITTLE) throw new SftpError('not_file');
       // cut while it was read: not a copy of anything
-      if ((await s.fstat(w)).size !== at || (a.size && (await s.fstat(h)).size < a.size)) throw new SftpError('changed');
-      if (this.area.trash.root) await s.fsetstat(w, { uid: a.uid, gid: a.gid });
-      await s.fsetstat(w, { mode: plain(a.mode, 0o644) & (e.tight ? 0o700 : 0o777) });
+      const made = await t.fstat(w);
+      if (made.size !== at || (a.size && (await s.fstat(h)).size < a.size)) throw new SftpError('changed');
+      let known = made;
+      const mode = await this._owner(t, dst.trash, dst, { ...a, tight: e.tight }, (x) => { known = null; return t.fsetstat(w, x); }, async () => known || t.fstat(w), 0o644);
+      await t.fsetstat(w, { mode });
     } finally {
       await s.closeHandle(h).catch(() => {});
-      if (w != null) await s.closeHandle(w).catch(() => {});
+      if (w != null) await t.closeHandle(w).catch(() => {});
     }
   }
 }

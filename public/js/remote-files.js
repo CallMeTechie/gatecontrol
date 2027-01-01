@@ -101,7 +101,7 @@
       return p;
     }
     /** What became of rights and owner, when it is not what was meant → [text] */
-    function notes(r) { return [r.root ? N('stays_root', r.root) : '', r.special ? N('special_gone', r.special) : '', r.group ? N('group_gone', r.group) : ''].filter(Boolean); }
+    function notes(r) { return [r.root ? N('stays_root', r.root) : '', r.special ? N('special_gone', r.special) : '', r.group ? N('group_gone', r.group) : '', r.given ? N('paste_given', r.given) : ''].filter(Boolean); }
     /** Show what is there now, when the page still shows where it was done. */
     function after(w) { if (S.find && w.root === S.root) { seek(S.find.text); return Promise.resolve(); } return S.fault || w.root !== S.root || w.dir !== S.dir ? Promise.resolve() : reload(); }
 
@@ -469,6 +469,7 @@
       var at = null;
       var path = el('nav', { class: 'rf-crumbs', 'aria-label': T('path') });
       var list = el('div', { class: 'rf-pick', role: 'group', 'aria-label': T('folders') });
+      var whose = el('p', { class: 'rf-hint' });
       var go = null;
       var n = 0;
       function show(dir) {
@@ -478,6 +479,8 @@
           if (mine !== n) return;
           at = r.dir;
           go.disabled = false;
+          whose.textContent = r.way === 'account' ? T('paste_whose', { name: r.as }) : '';
+          whose.hidden = !whose.textContent;
           clear(path);
           crumbsOf(path, r.crumbs, show);
           clear(list);
@@ -492,7 +495,7 @@
           if (at) list.appendChild(el('button', { class: 'rf-btn', text: T('back'), on: { click: function () { show(at); } } })); else go.disabled = true;
         }).then(function () { if (mine === n) list.removeAttribute('aria-busy'); });
       }
-      var p = ask(title, [path, list], [{ text: label, cls: 'is-pri', get: function () { return at; }, bind: function (b) { go = b; b.disabled = true; } }]);
+      var p = ask(title, [path, list, whose], [{ text: label, cls: 'is-pri', get: function () { return at; }, bind: function (b) { go = b; b.disabled = true; } }]);
       show(w.dir);
       return p;
     }
@@ -505,12 +508,12 @@
       var of = {};
       list.forEach(function (e) { of[e.id] = e; });
       var x = { w: w, move: move, n: list.length, state: 'run', r: null, row: null };
-      var sum = { done: [], failed: [], skipped: [], kept: [], error: null, at: 0, tight: 0, root: 0, special: 0 };
+      var sum = { done: [], failed: [], skipped: [], kept: [], error: null, at: 0, tight: 0, root: 0, special: 0, group: 0, given: 0 };
       var always = null;
       pastes.push(x);
       drawUps();
       x.stop = function () { x.state = 'stopped'; if (x.job) act(w, 'paste_stop', { job: x.job }).catch(function () { /* nobody asks any more: it ends by itself */ }); };
-      function ends(r) { ['done', 'failed', 'skipped', 'kept'].forEach(function (f) { sum[f] = sum[f].concat(r[f]); }); sum.at += r.of; ['tight', 'root', 'special'].forEach(function (f) { sum[f] += r[f] || 0; }); if (r.error) throw fault(r.error); }
+      function ends(r) { ['done', 'failed', 'skipped', 'kept'].forEach(function (f) { sum[f] = sum[f].concat(r[f]); }); sum.at += r.of; ['tight', 'root', 'special', 'group', 'given'].forEach(function (f) { sum[f] += r[f] || 0; }); if (r.error) throw fault(r.error); }
       function next(answer, tries) {
         return act(w, 'paste_go', { job: x.job, answer: answer }).then(function (r) {
           x.r = r;
