@@ -111,6 +111,9 @@ describe('gc.http.websocket through a plugin process', () => {
     const r = await call({ url: `ws://ws.example:${port}/`, send: ['big'], waitClose: true }).expect(200);
     assert.deepEqual(r.body.got, []);
     assert.ok(r.body.closed && [1006, 1009].includes(r.body.closed.code), JSON.stringify(r.body.closed));
+    // … and with it nothing else: the process is the same one (an 'error' nobody listens to would end it 20 ms later)
+    await new Promise((ok) => { setTimeout(ok, 200); });
+    assert.deepEqual([runtime.info('hello').crashes, runtime.info('hello').state], [0, 'running']);
   });
 });
 
