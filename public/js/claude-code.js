@@ -161,7 +161,7 @@
     let clock = null; // { at, left }: what was left when the server said it, by a clock that does not jump
     let drawn = null;
     let beat = null;
-    const running = () => !!(r && r.trial && r.trial.until);
+    const running = () => !!(r && r.trial && (r.trial.until || r.trial.waits));
     const secondsLeft = () => (clock ? Math.max(0, Math.ceil(clock.left - (performance.now() - clock.at) / 1000)) : 0);
     const clockTime = (iso) => new Date(iso).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
     /** The ring with the time that is left; one of its own for every state, it goes on without the server. */
@@ -190,6 +190,7 @@
       if (offline) return 'offline';
       if (t.stuck) return 'stuck';
       if (t.state !== 'trial' || t.whyNot === 'over') return 'back';
+      if (t.waits) return 'main_line';
       return t.can.keep ? 'works' : (['not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'gateway_waits', 'gateway_offline'].includes(t.whyNot) ? t.whyNot : 'not_yours');
     }
     const CLOCK = ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'gateway_waits', 'gateway_offline', 'not_yours', 'offline'];
@@ -198,25 +199,26 @@
     function drawTrial(offline = false) {
       const t = r.trial;
       const which = picture(offline);
-      const key = [which, t.can.return, t.stuck, JSON.stringify(t.gateways || null)].join();
+      const key = [which, t.can.keep, t.can.return, t.stuck, t.onBackupLine, JSON.stringify(t.gateways || null)].join();
       if (key === drawn) return;
       drawn = key;
       const until = t.until ? clockTime(t.until) : '';
       const steps = r.steps.flatMap((s) => stepCard(s, false, false));
       document.getElementById('clc-asktitle').textContent = T('mcp.ui.trial.title');
-      const said = phrase({ key: ours(`mcp.ui.trial.${which}.text`), params: { when: until, gateway: (t.gateways || []).filter((g) => !g.has).map((g) => g.name).join(', '), name: (r.decision && r.decision.by) || '–' } });
+      const said = phrase({ key: t.code === 'line_kept' ? 'mcp.ui.trial.how.line_kept' : ours(`mcp.ui.trial.${which}.text`), params: { when: until, gateway: (t.gateways || []).filter((g) => !g.has).map((g) => g.name).join(', '), name: (r.decision && r.decision.by) || '–' } });
       const text = said.split(/\*\*(.+?)\*\*/).map((x, i) => (i % 2 ? el('b', { text: x }) : x));
       const face = CLOCK.includes(which) ? ring(offline) : null;
       if (!face) clearInterval(beat);
       const words = el('div', {}, [el('h3', { text: T(`mcp.ui.trial.${which}`) }), el('p', {}, text)]);
       const keep = button(T('mcp.ui.trial.keep'), 'ok', (e) => press(e, async () => { drawn = null; await call('POST', `/api/v1/net-trial/${t.id}/keep`, {}); }), 'btn-primary');
-      keep.disabled = which !== 'works';
-      const back = button(T('mcp.ui.trial.return'), null, (e) => press(e, async () => { drawn = null; await call('POST', `/api/v1/net-trial/${t.id}/return`, {}); }), 'clc-red');
+      keep.disabled = !['works', 'main_line'].includes(which) || !t.can.keep;
+      const back = button(T(t.onBackupLine ? 'mcp.ui.trial.return_anyway' : 'mcp.ui.trial.return'), null, (e) => press(e, async () => { drawn = null; await call('POST', `/api/v1/net-trial/${t.id}/return`, t.onBackupLine ? { anyway: true } : {}); }), 'clc-red');
       const mine_ = !['not_yours', 'same_computer'].includes(which);
       const focused = body.contains(document.activeElement);
       body.replaceChildren(...[
         face ? el('section', { class: face.cls }, [...face.kids, words]) : el('section', { class: 'clc-card' }, [words]),
-        offline || !face ? null : el('div', { class: 'clc-askbuttons' }, [mine_ ? keep : null, t.can.return ? back : null]),
+        !offline && t.onBackupLine && t.can.return ? el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', {}, rich({ key: 'mcp.ui.trial.on_backup_line', params: {} }))]) : null,
+        offline || (!face && which !== 'main_line') ? null : el('div', { class: 'clc-askbuttons' }, [mine_ ? keep : null, t.can.return ? back : null]),
         offline ? el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', { text: T('mcp.ui.trial.offline.note') })]) : null,
         ...steps,
         which === 'works' ? el('div', { class: 'clc-note' }, [icon(...IC.info), el('span', { text: T(ours('mcp.ui.trial.works.note')) })]) : null,
@@ -227,7 +229,7 @@
     /** It is over and did not stay. */
     function trialOver() {
       const t = r.trial;
-      const how = t.code === 'person' ? 'person' : t.state;
+      const how = ['person', 'line_kept'].includes(t.code) ? t.code : t.state;
       document.getElementById('clc-asktitle').textContent = T('mcp.ui.trial.title');
       return [
         card(two(h(T(['changed', 'replaced'].includes(t.state) ? `mcp.ui.trial.over.${t.state}` : 'mcp.ui.trial.over'), 'grey'), [T(`mcp.ui.trial.how.${how}`), t.endedAt ? T('mcp.ui.trial.at', { when: clockTime(t.endedAt) }) : null].filter(Boolean).join(' · '))),
@@ -291,7 +293,7 @@
 
   let state = null;
   async function load() {
-    try { const [s, c, q] = await Promise.all([call('GET', ''), call('GET', `/computers/${peerId}`), call('GET', '/requests?state=open&limit=50')]); state = { ...s, computer: c.computer, open: q.requests.filter((r) => (r.state === 'open' || (r.trial && r.trial.until)) && !r.byPerson && r.access && r.access.peerId === peerId) }; head(); } catch (e) { state = null; body.replaceChildren(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [button(T('mcp.ui.retry'), null, load)]))); }
+    try { const [s, c, q] = await Promise.all([call('GET', ''), call('GET', `/computers/${peerId}`), call('GET', '/requests?state=open&limit=50')]); state = { ...s, computer: c.computer, open: q.requests.filter((r) => (r.state === 'open' || (r.trial && (r.trial.until || r.trial.waits))) && !r.byPerson && r.access && r.access.peerId === peerId) }; head(); } catch (e) { state = null; body.replaceChildren(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [button(T('mcp.ui.retry'), null, load)]))); }
     body.removeAttribute('aria-busy');
     if (state) draw();
   }

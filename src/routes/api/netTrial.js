@@ -4,10 +4,10 @@
  * A network change on trial (services/netTrial.js, docs/feature-net-trial.md), /api/v1/net-trial. Administrator SESSION
  * only: neither an API token nor the access for Claude Code ever gets here. CSRF comes from the /api/v1 router.
  *
- *   GET  /              → { trial: { id, place, state, until?, secondsLeft?, needsVpn, stuck, can: { keep, return }, whyNot? } | null }
+ *   GET  /              → { trial: { id, place, state, until?, secondsLeft?, waits?, onBackupLine?, needsVpn, stuck, can: { keep, return }, whyNot? } | null }
  *   POST /:id/keep      „Passt so“: only the person who confirmed the change, from the VPN when it may cut the VPN
- *   POST /:id/return    „Jetzt zurückstellen“: every administrator
- *        403 not_yours, same_computer, not_in_vpn, no_app, not_affected, not_fetched, gateway_waits, gateway_offline · 404 not_found · 409 over, changed
+ *   POST /:id/return    „Jetzt zurückstellen“: every administrator; { anyway: true } while the gateway is on the backup line it is about
+ *        403 not_yours, same_computer, not_in_vpn, no_app, not_affected, not_fetched, gateway_waits, gateway_offline · 404 not_found · 409 over, changed, on_backup_line
  */
 
 const { Router } = require('express');
@@ -33,6 +33,6 @@ const answer = (fn) => async (req, res) => {
 
 router.get('/', answer((req) => trials.current(who(req))));
 router.post('/:id/keep', answer((req) => trials.keep(idOf(req), who(req))));
-router.post('/:id/return', answer((req) => trials.giveBack(idOf(req), who(req))));
+router.post('/:id/return', answer((req) => trials.giveBack(idOf(req), who(req), { anyway: !!req.body && req.body.anyway === true })));
 
 module.exports = router;

@@ -91,7 +91,7 @@ async function onTrial(e, params, now, ctx, call) {
       // through only when nothing of the endpoint is at work any more
       change: async () => { try { await call(e.route, e.call(params, now)); } catch (x) { if (x.finished) { await x.finished; delete x.finished; } throw x; } } });
   } catch (x) {
-    if (x instanceof trials.TrialError) throw new McpError({ trial_running: 'trial_running', changed: 'trial_changed' }[x.code] || 'trial_too_long', x.extra);
+    if (x instanceof trials.TrialError) throw new McpError({ trial_running: 'trial_running', changed: 'trial_changed' }[x.code] || 'trial_too_long', over(x.extra));
     throw x;
   }
   if (!t) throw new McpError('no_change');
@@ -103,11 +103,13 @@ const ofGateway = (place) => !!require('../../../netTrial').PLACES[place].gatewa
 function kept(end, e) {
   if (end && end.state === 'kept') return e.out({});
   if (end && end.code === 'person') throw new McpError('trial_returned_now');
+  if (end && end.code === 'line_kept') throw new McpError('trial_line_kept');
   throw new McpError(end && ['changed', 'replaced'].includes(end.state) ? `trial_${end.state}` : 'trial_returned');
 }
 
 /** Is there a trial on already? Throws trial_running { until }. */
-function free() { const t = require('../../../netTrial').running(); if (t) throw new McpError('trial_running', t.until ? { until: t.until } : {}); }
+function free() { const t = require('../../../netTrial').running(); if (t) throw new McpError('trial_running', over(t)); }
+const over = (t) => ({ ...(t.until ? { until: t.until } : {}), ...(t.waits ? { say: 'That one is put back only when the main line of a gateway works again. Nobody knows when; the person can end it on its page.' } : {}) });
 
 function functionOf(id, e) {
   return Object.freeze({

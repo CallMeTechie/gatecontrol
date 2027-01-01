@@ -436,6 +436,7 @@ describe('a network change of Claude', () => {
     assert.equal(draws({ state: 'trial', whyNot: 'over' }), 'back');
     assert.equal(draws({ state: 'trial' }, true), 'offline');
     assert.equal(draws({ state: 'trial', can: { keep: true } }), 'works');
+    for (const keep of [true, false]) assert.equal(draws({ state: 'trial', waits: 'main_line', can: { keep } }), 'main_line');
     for (const whyNot of ['not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'not_yours', 'gateway_waits', 'gateway_offline']) { assert.equal(draws({ state: 'trial', whyNot }), whyNot); assert.ok(clock[1].includes(`'${whyNot}'`)); }
     for (const x of ['kept', 'changed', 'replaced', 'returned', 'stuck', 'back']) assert.ok(!clock[1].includes(`'${x}'`), `${x}: no time that runs`);
     // signed out meanwhile: back to this page after signing in, and only to a page the login lets through
@@ -446,7 +447,7 @@ describe('a network change of Claude', () => {
   it('everything it says is there in both languages', () => {
     for (const l of ['de', 'en']) {
       const s = require(`../src/i18n/${l}.json`);
-      for (const x of ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'not_yours', 'same_computer', 'gateway_waits', 'gateway_offline', 'offline', 'back', 'kept', 'changed', 'replaced', 'returned', 'stuck']) for (const k of [`mcp.ui.trial.${x}`, `mcp.ui.trial.${x}.text`]) assert.ok(s[k], `${l} ${k}`);
+      for (const x of ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'not_yours', 'same_computer', 'gateway_waits', 'gateway_offline', 'main_line', 'offline', 'back', 'kept', 'changed', 'replaced', 'returned', 'stuck']) for (const k of [`mcp.ui.trial.${x}`, `mcp.ui.trial.${x}.text`]) assert.ok(s[k], `${l} ${k}`);
       for (const x of ['returned', 'person', 'changed', 'replaced']) assert.ok(s[`mcp.ui.trial.how.${x}`]);
       for (const x of ['running', 'returned', 'returned_now', 'changed', 'replaced', 'too_long']) assert.ok(s[`mcp.ui.reason.trial_${x}`]);
       for (const p of Object.keys(trials.PLACES)) assert.ok(s[`mcp.ui.trial.hint.${p}`]);

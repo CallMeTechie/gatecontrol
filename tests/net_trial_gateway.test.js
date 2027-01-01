@@ -132,6 +132,110 @@ describe('a gateway on trial', () => {
   });
 });
 
+describe('the backup line jumps in while it is on trial', () => {
+  const jump = () => w.db.prepare("INSERT INTO uplink_events (peer_id, uid, kind, at, created_at) VALUES (?, 'u9', 'failover', 9, 9)").run(gw);
+  const mainLine = () => w.db.prepare("INSERT INTO uplink_events (peer_id, uid, kind, at, created_at) VALUES (?, 'u10', 'restored', 10, 10)").run(gw);
+  beforeEach(() => w.db.prepare('DELETE FROM uplink_events').run());
+
+  it('nothing goes back by itself until the main line is there, also over a restart; then it does', async () => {
+    await uplink({ router: '192.168.9.2' });
+    jump();
+    assert.ok(view().until && view().onBackupLine, 'the three minutes go on');
+    wait(trials.TRIAL_MS + 1);
+    await trials._look();
+    assert.deepEqual([state()[0], line().router, view().waits, view().until], ['trial', '192.168.9.2', 'main_line', undefined]);
+    trials.stop();
+    at = { wall: at.wall + 60000, up: 1000, boot: 'zwei' };
+    trials.beforeStart();
+    await trials.start();
+    assert.deepEqual([state()[0], line().router], ['trial', '192.168.9.2']);
+    assert.deepEqual(trials.running(), { id: view().id, place: 'gateway_uplink', waits: 'main_line' });
+    await assert.rejects(off(), (e) => e.code === 'trial_running' && e.extra.waits === 'main_line' && e.extra.until === undefined);
+    mainLine();
+    await trials._look();
+    assert.deepEqual([state(), line().router], [['returned', 'time'], '192.168.9.1']);
+  });
+
+  it('the person hears once that it waits, and again when it is put back; after an hour it is in the list of problems', async () => {
+    const told_ = () => w.db.prepare("SELECT event_type FROM notifications WHERE event_type LIKE 'net_trial_%' ORDER BY rowid").all().map((x) => x.event_type.slice(10));
+    const problem = async () => (await require('../src/services/dashboardProblems').list()).problems.find((p) => p.kind === 'net_trial_waits');
+    w.db.prepare('DELETE FROM notifications').run();
+    await uplink({ router: '192.168.9.2' });
+    jump();
+    wait(trials.TRIAL_MS + 1);
+    await trials._look();
+    await trials._look();
+    trials.stop();
+    await trials.start();
+    assert.deepEqual(told_(), ['started', 'waits']);
+    assert.equal(w.db.prepare("SELECT COUNT(*) AS n FROM activity_log WHERE event_type = 'net_trial_waits' AND details LIKE ?").get(`%"trialId":${view().id},%`).n, 1);
+    assert.equal(await problem(), undefined);
+    wait(3600000);
+    // it is not heard of any more: nobody can know when the main line is back
+    online(gw, false);
+    await trials._look();
+    assert.equal(state()[0], 'trial');
+    assert.deepEqual([(await problem()).severity, (await problem()).href], ['warning', '/logs']);
+    mainLine();
+    await trials._look();
+    assert.deepEqual(told_(), ['started', 'waits', 'returned']);
+    assert.equal(await problem(), undefined);
+  });
+
+  it('what the gateway last said counts as well', async () => {
+    await uplink({ router: '192.168.9.2' });
+    w.db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['failover-uplink'], uplink: { enabled: true, state: 'failover', active: 'backup' } } }), gw);
+    wait(trials.TRIAL_MS + 1);
+    await trials._look();
+    assert.equal(view().waits, 'main_line');
+  });
+
+  it('by hand only when they say so anyway, and it can still be kept', async () => {
+    await uplink({ router: '192.168.9.2' });
+    trials.gatewayHas(gw);
+    jump();
+    wait(trials.TRIAL_MS + 1);
+    await trials._look();
+    const { id } = trials.running();
+    assert.deepEqual(view().can, { keep: true, return: true });
+    await assert.rejects(trials.giveBack(id, me()), { code: 'on_backup_line' });
+    assert.equal(line().router, '192.168.9.2');
+    const no = await kim.post(`/api/v1/net-trial/${id}/return`).send({});
+    assert.deepEqual([no.status, no.body.code], [409, 'on_backup_line']);
+    assert.equal((await kim.post(`/api/v1/net-trial/${id}/return`).send({ anyway: true })).status, 200);
+    assert.deepEqual([state(), line().router], [['returned', 'person'], '192.168.9.1']);
+  });
+
+  it('kept, changed by the person, or the gateway is gone: it does not wait for ever', async () => {
+    await uplink({ router: '192.168.9.2' });
+    trials.gatewayHas(gw);
+    jump();
+    wait(trials.TRIAL_MS + 1);
+    assert.equal(trials.keep(trials.running().id, me()).state, 'kept');
+    await uplink({ router: '192.168.9.4' });
+    wait(trials.TRIAL_MS + 1);
+    features.set(gw, { uplink: { router: '192.168.9.5' } });
+    await trials._look();
+    assert.deepEqual([state()[0], line().router], ['changed', '192.168.9.5']);
+    await uplink({ router: '192.168.9.6' });
+    wait(trials.TRIAL_MS + 1);
+    w.db.prepare('DELETE FROM peers WHERE id = ?').run(gw);
+    await trials._look();
+    assert.equal(trials.running(), null);
+  });
+
+  it('a backup that is put in does not cut it off, and the DNS filter goes back all the same', async () => {
+    await uplink({ router: '192.168.9.2' });
+    jump();
+    trials.dropAll();
+    assert.deepEqual([state(), line().router], [['replaced', 'line_kept'], '192.168.9.2']);
+    await off();
+    wait(trials.TRIAL_MS + 1);
+    await trials._look();
+    assert.deepEqual([state()[0], dns.get(gw).enabled], ['returned', true]);
+  });
+});
+
 describe('„Passt so“', () => {
   it('only once the gateway has it; away: has not begun there', async () => {
     online(gw, false);
@@ -162,6 +266,17 @@ describe('„Passt so“', () => {
     assert.deepEqual([view().state, view().gateways[0].has], ['returned', false]);
     await pull(`/config/check?hash=${encodeURIComponent(old)}`).expect(304);
     assert.equal(view().gateways[0].has, true);
+  });
+
+  it('the page of an earlier trial hears of it as well, also after another one', async () => {
+    await off();
+    const first = trials.running().id;
+    await trials.giveBack(first, me());
+    await uplink({ router: '192.168.9.2' });
+    await trials.giveBack(trials.running().id, me());
+    assert.equal(trials.get(first, me()).gateways[0].has, false);
+    await pull().expect(200);
+    assert.equal(trials.get(first, me()).gateways[0].has, true);
   });
 
   it('one that is away does not hold up the other of the same home', async (t) => {

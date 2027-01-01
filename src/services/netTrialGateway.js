@@ -13,6 +13,18 @@ const KINDS = Object.freeze({
   dns: { fields: ['enabled'], gateways: (id) => require('./homeNetwork').homeOf(id), get: (id) => require('./homeDns').get(id), put: (id, v) => require('./homeDns').putBack(id, v) },
   uplink: { fields: ['enabled', 'router', 'prefix', 'address', 'addressAuto'], gateways: (id) => [Number(id)], get: (id) => require('./gatewayFeatures').get(id).uplink, put: (id, v) => require('./gatewayFeatures').putBack(id, 'uplink', v) },
 });
+/**
+ * Does one of these gateways reach the server over its backup line now? Then the old settings of that line must not go there:
+ * with a router that does not work it would be cut off until the main line is back. By its last switch or by what it last said.
+ */
+function onBackupLine(keys) {
+  return gatewaysOf(keys.filter((k) => (parse(k) || {}).kind === 'uplink')).some((id) => {
+    if (!there(id)) return false;
+    const [line, f] = [require('./uplinkFailover'), require('./gatewayFeatures')];
+    const said = line.statusOf(f.telemetryOf(f.needGateway(id)));
+    return line.lineOf(id).active === 'backup' || (!!said && said.active === 'backup');
+  });
+}
 const RE = /^gateway:([a-z]+):(\d+):([A-Za-z]+)$/;
 const is = (key) => key.startsWith('gateway:');
 function parse(key) {
@@ -45,4 +57,4 @@ function changed(kind, id, before, after) {
   return KINDS[kind].fields.filter((f) => JSON.stringify(before[f]) !== JSON.stringify(after[f])).map((f) => [`gateway:${kind}:${Number(id)}:${f}`, JSON.stringify(after[f] ?? null)]);
 }
 
-module.exports = { KINDS, is, keysOf, gatewaysOf, read, write, tell, changed };
+module.exports = { KINDS, is, keysOf, gatewaysOf, onBackupLine, read, write, tell, changed };
