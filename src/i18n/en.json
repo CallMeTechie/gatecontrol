@@ -11595,6 +11595,7 @@
   "mcp.warn.uplink_uses_data": "When the line fails, the gateway goes over the backup router and uses data there. It also checks that line regularly.",
   "mcp.warn.uplink_router_dhcp": "The backup router has to be in the same network as the gateway, and it must not hand out addresses there.",
   "mcp.warn.gateway_offline_other": "Another gateway of this home network is offline right now. It takes the change over only when it is back.",
+  "mcp.err.home_differs": "The gateways of this home network are just being made alike. Try again in a few minutes.",
   "mcp.ui.reason.home_differs": "The gateways of this home network are just being made alike. Try again in a few minutes.",
   "mcp.warn.dns_quad9_blocks": "Quad9 also blocks known malicious sites, Cloudflare does not.",
   "mcp.warn.dns_own_blocks": "What your own server has blocked may be open afterwards.",
