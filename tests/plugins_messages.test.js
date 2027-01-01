@@ -27,6 +27,17 @@ module.exports = (gc) => ({
   async request(req) {
     const b = req.body || {};
     if (b.send) { for (let i = 0; i < (b.times || 1); i++) for (const m of b.send) process.send(m); return { json: { ok: true } }; }
+    if (b.along) {
+      const channel = process[Object.getOwnPropertySymbols(process).find((s) => s.description === 'kChannelHandle')];
+      const write = channel.writeUtf8String;
+      let Req;
+      channel.writeUtf8String = function (r, ...a) { Req = r.constructor; return write.call(this, r, ...a); };
+      process.send({ t: 'pong' });
+      channel.writeUtf8String = write;
+      let n = 0;
+      for (let i = 0; i < b.along; i++) { const r = new Req(); r.oncomplete = () => {}; if (channel.writeUtf8String(r, JSON.stringify({ t: 'pong' }) + '\\n', process.stdout._handle) === 0) n++; }
+      return { json: { n } };
+    }
     if (b.line) { fs.writeSync(Number(b.fd), b.line + '\\n'); return { json: { ok: true } }; }
     if (b.ws) {
       const got = [];
@@ -243,6 +254,17 @@ describe('a real process', () => {
       assert.deepEqual(loose, []);
     });
   }
+
+  it('what comes along with a line is closed', async () => {
+    const open = () => fs.readdirSync('/proc/self/fd').length;
+    await ask({}).expect(200);
+    await wait(200);
+    const was = open();
+    assert.equal((await ask({ along: 40 }).expect(200)).body.n, 40);
+    assert.ok(await until(() => log('talker').filter((m) => /unexpected form/.test(m)).length > 0));
+    assert.ok(await until(() => open() <= was + 2, 3000), `${was} → ${open()}`);
+    assert.deepEqual(loose, []);
+  });
 
   it('a line that does not end is not collected without a limit', async () => {
     const was = messages.LINE_MAX;

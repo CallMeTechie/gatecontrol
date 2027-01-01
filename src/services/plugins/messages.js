@@ -73,6 +73,13 @@ function guardChannel(child, { onBroken, onInternal }) {
   let open = 0; // bytes of the line that has not ended yet
   const end = (why) => { broken = true; onBroken(why); };
   channel.onread = function read1(chunk, ...rest) {
+    // what came along with the line: Node closes it only for its own messages
+    const passed = this.pendingHandle;
+    if (passed) {
+      this.pendingHandle = null;
+      try { passed.close(); } catch { /* closed */ }
+      onInternal();
+    }
     if (!chunk) return onread.call(this, chunk, ...rest); // the channel ends
     if (broken) return undefined;
     const last = new Uint8Array(chunk).lastIndexOf(10);
