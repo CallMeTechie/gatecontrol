@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.394.1] — 2027-01-01
+
+### Fixes
+- Zurückgenommene Änderungen lassen stehen, was inzwischen anderswo geändert wurde (#769)
+
+---
+
 ## [1.394.0] — 2027-01-01
 
 ### Features
