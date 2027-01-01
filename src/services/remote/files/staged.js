@@ -16,8 +16,11 @@ const { SftpError } = require('./sftp');
 /** The same file under two names, as far as SFTP can tell. */
 const alike = (a, b) => ['type', 'size', 'mtime', 'atime', 'uid', 'gid', 'mode'].every((k) => a[k] === b[k]);
 
-/** The group of the old one could not stay: the one it has now may do no more than everybody. */
-const narrowed = (mode) => (mode & ~0o070) | (mode & 0o070 & ((mode & 0o007) << 3));
+/**
+ * It has another group than the old one: both that group and everybody else may do only what both could before. Who was in the old
+ * group is one of everybody now, and the group could be one of people who were not.
+ */
+const narrowed = (mode) => { const both = (mode >> 3) & mode & 0o7; return (mode & ~0o077) | (both << 3) | both; };
 
 const canAtOnce = (s) => s.has('hardlink@openssh.com') && s.has('posix-rename@openssh.com');
 

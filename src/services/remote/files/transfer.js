@@ -135,11 +135,12 @@ class Upload extends Staged {
       // the owner first. An account that may not give files away keeps them its own
       if (owner) await s.fsetstat(this.handle, owner).catch((e) => { if (s.closed || this.owner) throw e; });
       const a = this.was ? await s.fstat(this.handle) : null;
-      this.otherGroup = !!a && a.uid === this.was.uid && a.gid !== this.was.gid;
+      const moved = !!a && a.gid !== this.was.gid;
+      this.otherGroup = moved && a.uid === this.was.uid; // said to the person; with another owner it is his file now anyway
       if (this.stamp !== null) {
         if (a.uid !== this.was.uid || a.gid !== this.was.gid) throw new SftpError('keeps_owner');
       }
-      await s.fsetstat(this.handle, { mode: this.was ? (this.otherGroup ? narrowed(this.was.mode) : this.was.mode) : this.like ? await this._likeOld() : 0o644 });
+      await s.fsetstat(this.handle, { mode: this.was ? (moved ? narrowed(this.was.mode) : this.was.mode) : this.like ? await this._likeOld() : 0o644 });
       if (now) this.saved = text.stampOf(now, await s.fstat(this.handle));
       const give = await this._later();
       // the person agreed to replace this file, wherever it lies

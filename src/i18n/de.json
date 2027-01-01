@@ -2678,6 +2678,8 @@
   "remote.files.err_no_space": "Auf dem Gerät ist nicht genug Platz.",
   "remote.files.err_busy": "Es laufen schon zwei Übertragungen. Warte, bis eine fertig ist.",
   "remote.files.err_no_sftp": "Dieses Gerät bietet keine Dateiübertragung an.",
+  "remote.files.err_exec_refused": "Das Gerät lässt keine weitere Verbindung zu. Schließe andere Terminals zu diesem Gerät und versuche es noch einmal.",
+  "remote.files.err_exec_failed": "Das Gerät konnte das Programm für die Dateien nicht starten, zum Beispiel weil dort gerade zu viel läuft. Versuche es gleich noch einmal.",
   "remote.files.err_ended": "Der Zugang wurde beendet. Öffne „Dateien“ neu.",
   "remote.files.err_timeout": "Das Gerät antwortet nicht.",
   "remote.files.err_closed": "Die Verbindung zum Gerät ist abgerissen.",
