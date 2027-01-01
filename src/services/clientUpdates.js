@@ -338,14 +338,12 @@ function decoratePeer(peer, policy = getPolicy()) {
 }
 
 /**
- * Token of a public update request → { peer } (peer may be null for an
- * unbound token), or null when the token is unknown, expired, belongs to a
- * disabled user or lacks the scope for `path` (same rules as requireAuth).
+ * The access of a public update request (middleware/auth.js accessOf) →
+ * { peer } (peer may be null for an unbound token), or null when it belongs
+ * to a disabled user or lacks the scope for `path` (same rules as requireAuth).
  */
-function resolveTokenPeer(rawToken, path) {
+function peerOfToken(token, path) {
   const tokens = require('./tokens');
-  const token = tokens.authenticate(rawToken);
-  if (!token) return null;
   let scopes = token.scopes;
   if (token.user_id) {
     const users = require('./users');
@@ -387,6 +385,6 @@ module.exports = {
   getOverview,
   getVersionGroups,
   decoratePeer,
-  resolveTokenPeer,
+  peerOfToken,
   _resetForTest,
 };
