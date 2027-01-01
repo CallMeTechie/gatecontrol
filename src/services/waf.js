@@ -22,7 +22,8 @@ const { slicer } = require('../utils/slice');
 const settings = require('./settings');
 const eventBus = require('./eventBus');
 const { withCaddySync } = require('./routesSync');
-const { restoreRouteRow } = require('./routesRollback');
+const rowsUndo = require('./rowsUndo');
+const { inTurn } = require('./inTurn');
 const { WAF_MODES, WAF_PARANOIA_MIN, WAF_PARANOIA_MAX } = require('./routesValidation');
 
 // ─── Constants ──────────────────────────────────────────
@@ -1034,10 +1035,11 @@ function exclusionInput(input) {
 
 async function writeExclusions(route, next, label) {
   const db = getDb();
-  const snapshot = { ...route };
   const json = (next.rule_ids.length === 0 && next.paths.length === 0) ? null : JSON.stringify(next);
+  const undo = rowsUndo.begin(db, { routes: [route.id] });
   db.prepare("UPDATE routes SET waf_exclusions = ?, updated_at = datetime('now') WHERE id = ?").run(json, route.id);
-  await withCaddySync(syncToCaddy, () => restoreRouteRow(db, route.id, snapshot), label);
+  undo.written();
+  await withCaddySync(syncToCaddy, () => undo.back(), label);
   try {
     require('./activity').log('waf_exclusions_changed', `WAF exclusions of "${route.domain}" changed`, {
       source: 'admin', severity: 'info', details: { routeId: route.id, rule_ids: next.rule_ids, paths: next.paths },
@@ -1147,8 +1149,8 @@ module.exports = {
   stats,
   status,
   listEvents,
-  addExclusion,
-  removeExclusion,
+  addExclusion: inTurn((id) => [id], addExclusion),
+  removeExclusion: inTurn((id) => [id], removeExclusion),
   retentionDays,
   cleanup,
   start,

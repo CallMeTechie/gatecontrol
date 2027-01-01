@@ -517,6 +517,8 @@ async function removeInstalled(p, mode) {
   await runtime.ensureStopped(id);
   await storage.close(id);
   require('./events').closeStreams(id);
+  // results of quick actions still to come, from it or for it
+  require('./actionResults').pluginRemoved(id);
   // its public links end with the plugin, whatever happens to its data
   require('./publicLinks').removeAll(id);
   // and the consent to AI requests (a new install asks again)
@@ -952,6 +954,9 @@ function start() {
   licensing.startRetries();
   // hourly: unclaimed plugin media older than 24 h, the neutral line of chat notifications sent
   timers.push(setInterval(() => require('../../utils/loopStall').withTask('plugins.hourly', hourly), 60 * 60 * 1000));
+  // results of quick actions that came later: what could not be handed over yet, what is over
+  const results = require('./actionResults');
+  timers.push(setInterval(() => require('../../utils/loopStall').withTask('plugins.actionResults', results.sweep).catch((e) => logger.warn({ err: e.message }, 'quick action results failed')), results.SWEEP_MS));
   setTimeout(() => checkThirdPartyLicences().catch(() => {}), 60 * 1000).unref();
   for (const t of timers) t.unref();
   // update check every 6 hours, nightly automatic update (updates.js)
