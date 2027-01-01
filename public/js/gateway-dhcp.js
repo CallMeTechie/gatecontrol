@@ -421,6 +421,22 @@
     return m && m.role !== 'primary' ? m.role : null;
   }
 
+  // ─── Two gateways hand out addresses ──────────────────────────────────
+  /** At the top of the tab, null when only one does it. */
+  function twiceNote(g) {
+    const d = entry(g.peer_id).data;
+    const others = (d && d.twice) || [];
+    if (!others.length) return null;
+    const many = others.length > 1;
+    const p = { me: g.name || '—', other: others.map((x) => x.name || '—').join(', '), n: others.length + 1 };
+    const off = btn(t('gdh.twice.here'), 'gdh-twice-off', 'btn-primary', () => D.confirm({ title: t('gdh.twice.ask', p), message: K.twiceLines(d, p.me).map((x) => t(x.key, x.params)), danger: true, okLabel: t('gdh.twice.ok') })
+      .then((yes) => (yes ? act(g.peer_id, 'POST', '/dhcp/stop', undefined, 'gdh.twice.sent') : null)));
+    const note = U.bigNote('warn', 'warn', t(many ? 'gdh.twice.title_more' : 'gdh.twice.title', p), t(many ? 'gdh.twice.text_more' : 'gdh.twice.text', p),
+      [off, ...others.map((x) => h('a', { class: 'btn btn-ghost', href: '#gw/' + encodeURIComponent(String(x.id)) + '/lte', text: t('gdh.twice.to', { name: x.name || '—' }) }))]);
+    note.setAttribute('data-dhcp-twice', String(others.length));
+    return note;
+  }
+
   // ═══ The card ═══════════════════════════════════════════════════════════
   function card(g) {
     const id = g.peer_id;
@@ -503,5 +519,5 @@
   /** Fresh data and a redraw of the tab (after a change elsewhere). */
   function refresh(id) { return load(id, true).then(changed, changed); }
 
-  window.GCGatewayDhcp = { card, load, refresh, onChange, _cache: cache };
+  window.GCGatewayDhcp = { card, twiceNote, load, refresh, onChange, _cache: cache };
 })();

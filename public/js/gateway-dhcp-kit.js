@@ -222,6 +222,20 @@
     }).filter(Boolean);
   }
 
-  return { usedByOthers, STEPS, PLATFORMS, steps, current, done, readinessRows, statusTag, stateLine, guideOrder, parseExcludes, fmtExcludes, pickSuggestions, hours, isV4,
+  /** What to know before this gateway stops, while others of the home hand out addresses too (view.twice) → [{ key, params }] */
+  function twiceLines(view, me) {
+    const others = view.twice || [];
+    const other = others.map((x) => x.name || '—').join(', ');
+    const out = [{ key: others.length > 1 ? 'gdh.twice.then_more' : 'gdh.twice.then', params: { other } }];
+    const fixed = (view.settings.reservations || []).length;
+    if (fixed) out.push({ key: fixed === 1 ? 'gdh.twice.fixed_one' : 'gdh.twice.fixed', params: { n: fixed, me, other } });
+    const partners = ((view.ha || {}).members || []).filter((m) => m.role !== 'primary').map((m) => m.name || '—');
+    if (partners.length) out.push({ key: 'gdh.twice.partners', params: { names: partners.join(', ') } });
+    // somebody has to be left who does it
+    if (others.every((x) => !x.online)) out.push({ key: 'gdh.twice.offline', params: { other } });
+    return out;
+  }
+
+  return { usedByOthers, twiceLines, STEPS, PLATFORMS, steps, current, done, readinessRows, statusTag, stateLine, guideOrder, parseExcludes, fmtExcludes, pickSuggestions, hours, isV4,
     weakNote, haMemberLine, haSyncLine, haNotices, haOptions, skew };
 });

@@ -380,6 +380,64 @@ describe('backup button and access', () => {
   });
 });
 
+describe('two gateways of one home hand out addresses', () => {
+  const range = { rangeStart: '198.51.100.100', rangeEnd: '198.51.100.199', excludes: [] };
+  const step = (g, s) => adminApi('post', g.peer.id, `/dhcp/${s}`);
+  const twice = async (g) => (await adminApi('get', g.peer.id, '/dhcp').expect(200)).body.dhcp.twice;
+  const apart = () => { homeNetwork.homeOf = (id) => [Number(id)]; };
+  const together = () => { const home = [A.peer.id, B.peer.id, C.peer.id]; homeNetwork.homeOf = (id) => (home.includes(Number(id)) ? home.slice() : [Number(id)]); };
+  const told = () => db.prepare("SELECT event_type, details FROM activity_log WHERE event_type IN ('dhcp_twice', 'dhcp_ok') ORDER BY id").all().map((x) => [x.event_type, JSON.parse(x.details)]);
+
+  it('prepared apart and then in one home: only one of them is switched on', async () => {
+    for (const [g, ip] of [[A, IP.A], [B, IP.B], [C, IP.C]]) setTelemetry(g, tel(ip));
+    apart();
+    for (const g of [A, B]) { await adminApi('put', g.peer.id, '/dhcp').send(range).expect(200); await step(g, 'prepare').expect(200); }
+    together();
+    const no = await step(B, 'start');
+    assert.deepEqual([no.status, no.body.code], [409, 'role_taken'], 'the other one is prepared');
+    apart();
+    await step(A, 'start').expect(200);
+    together();
+    assert.equal((await step(B, 'start')).status, 409, 'the other one is on');
+    assert.deepEqual([settings(A).stage, settings(B).stage], ['on', 'prepare']);
+    assert.deepEqual([await twice(A), await twice(B)], [[], []], 'one of them only');
+    await adminApi('put', A.peer.id, '/dhcp').send({ leaseNewH: 5 }).expect(200);
+  });
+
+  it('both on already: each page names the other one, one notice, and the all-clear when one is off', async () => {
+    db.prepare('DELETE FROM activity_log').run();
+    apart();
+    await step(B, 'start').expect(200);
+    assert.deepEqual([dhcp.tick(), await twice(A)], [[], []], 'two homes');
+    together();
+    assert.deepEqual([await twice(A), await twice(B), await twice(C)], [[{ id: B.peer.id, name: 'NAS zwei', online: true }], [{ id: A.peer.id, name: 'NAS eins', online: true }], []]);
+    setTelemetry(B, tel(IP.B), 0, Date.now() - 600000);
+    assert.equal((await twice(A))[0].online, false);
+    setTelemetry(B, tel(IP.B));
+    assert.deepEqual(dhcp.tick(), [{ peerId: A.peer.id, type: 'dhcp_twice' }]);
+    assert.deepEqual(dhcp.tick(), [], 'once');
+    apart(); // not seen together for a moment
+    assert.deepEqual(dhcp.tick(), []);
+    together();
+    assert.deepEqual(dhcp.tick(), []);
+    const [[type, d]] = told();
+    assert.deepEqual([type, d.dhcpKey], ['dhcp_twice', 'twice']);
+    assert.match(d.push.body, /NAS eins.*NAS zwei/);
+    assert.deepEqual(require('../src/services/notify/rules').eventForType('dhcp_twice').eventId, 'dhcp_alarm');
+    // both can still be set up, and one switched off
+    await adminApi('put', B.peer.id, '/dhcp').send({ leaseNewH: 6 }).expect(200);
+    await step(B, 'stop').expect(200);
+    assert.deepEqual(dhcp.tick(), [{ peerId: A.peer.id, type: 'dhcp_ok' }]);
+    assert.deepEqual([dhcp.tick(), told().length, await twice(A)], [[], 2, []]);
+  });
+
+  it('partners of the failover are meant to do it together', async () => {
+    await adminApi('put', A.peer.id, '/dhcp/ha').send({ standby: B.peer.id, backup: C.peer.id }).expect(200);
+    assert.deepEqual([await twice(A), await twice(B), dhcp.tick().filter((x) => x.type === 'dhcp_twice')], [[], [], []]);
+    await step(A, 'stop').expect(200);
+  });
+});
+
 describe('the gateway that hands out the addresses is deleted', () => {
   const problems = async () => (await require('../src/services/dashboardProblems').list()).problems.filter((p) => p.kind === 'dhcp_nobody');
   const range = { rangeStart: '198.51.100.100', rangeEnd: '198.51.100.199' };

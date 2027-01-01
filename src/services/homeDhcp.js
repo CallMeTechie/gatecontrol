@@ -343,6 +343,15 @@ function roleHolder(peerId) {
   return null;
 }
 
+/**
+ * The other gateways of the home that hand out addresses as well, when this one does → [{ id, name, online }]. They began before they
+ * were in one home. Partners of the failover are not meant: their own stage is off. Nothing is switched off by itself.
+ */
+function twice(peerId) {
+  if (settingsOf(peerId).stage !== 'on') return [];
+  return homeIds(peerId).filter((id) => Number(id) !== Number(peerId) && settingsOf(id).stage === 'on').map((id) => ({ id: Number(id), name: gatewayName(id), online: alive(id).online }));
+}
+
 function versionAtLeast(v, min) {
   const a = String(v || '').split('.').map((x) => parseInt(x, 10) || 0);
   const b = min.split('.').map(Number);
@@ -495,6 +504,9 @@ function finalize(peerId, before, after, patch, tel, now = Date.now()) {
     throw new DhcpError('invalid', 'the gateway already hands out the addresses — "Zurück an den Heimrouter" first');
   } else if (wants === 'on') {
     if (before.stage === 'off') throw new DhcpError('prepare_first', 'prepare the gateway first (assistant step 4)');
+    // asked for the last time when it was prepared: two gateways may have come together since
+    const r = before.stage === 'on' ? null : roleHolder(peerId);
+    if (r) throw new DhcpError('role_taken', `gateway "${r.name}" already has the address assignment of this home network`);
     out.stage = 'on';
     if (before.stage !== 'on') out.stageAt = now;
   } else if (wants === 'off') {
@@ -1016,6 +1028,8 @@ function pushFor(kind, peerId, ev) {
       facts: [f('who', T.t(lang, router ? 'push.dhcp.who.router' : 'push.dhcp.who.other')), f('count', ev.data && ev.data.count)].filter(Boolean),
     };
   }
+  if (kind === 'twice') return { title: T.t(lang, 'push.dhcp.title.twice'), body: T.t(lang, 'push.dhcp.body.twice', { ...p, others: ev.names.join(', ') }), facts: [] };
+  if (kind === 'twice_ok') return { title: T.t(lang, 'push.dhcp.title.ok'), body: T.t(lang, 'push.dhcp.body.twice_ok', p), facts: [] };
   if (kind === 'down') {
     return { title: T.t(lang, 'push.dhcp.title.down'), body: T.t(lang, ev.reason === 'unreachable' ? 'push.dhcp.body.unreachable' : 'push.dhcp.body.failed', p), facts: [] };
   }
@@ -1045,6 +1059,8 @@ const ACTIVITY = {
   foreign: { type: 'dhcp_foreign', severity: 'warning', key: 'foreign', msg: (gw) => `Foreign DHCP server in the home network of gateway "${gw}"` },
   foreign_clear: { type: 'dhcp_ok', severity: 'success', key: 'foreign', msg: (gw) => `No foreign DHCP server any more at gateway "${gw}"` },
   down: { type: 'dhcp_down', severity: 'warning', key: 'down', msg: (gw) => `DHCP of gateway "${gw}" not running` },
+  twice: { type: 'dhcp_twice', severity: 'warning', key: 'twice', msg: (gw) => `Gateway "${gw}" and another one of the same home network both hand out addresses` },
+  twice_ok: { type: 'dhcp_ok', severity: 'success', key: 'twice', msg: (gw) => `Only one gateway hands out addresses again in the home network of gateway "${gw}"` },
   up: { type: 'dhcp_ok', severity: 'success', key: 'down', msg: (gw) => `DHCP of gateway "${gw}" runs again` },
   no_static: { type: 'dhcp_no_static', severity: 'warning', key: 'warn', msg: (gw) => `Gateway "${gw}" hands out addresses but has no fixed address` },
   invalid: { type: 'dhcp_invalid', severity: 'warning', key: 'warn', msg: (gw) => `DHCP settings of gateway "${gw}" refused by Kea` },
@@ -1181,7 +1197,42 @@ function tick(now = Date.now()) {
       out.push({ peerId: id, type: 'dhcp_ok' });
     }
   }
+  twiceCheck(now, out);
   return out;
+}
+
+const TWICE_KEY = 'dhcp_twice';
+/**
+ * Two gateways of one home hand out addresses: one notice, and the all-clear when only one of them does. Kept over a restart. A home
+ * that falls apart for a moment (a gateway is offline) neither ends it nor says it again.
+ */
+function twiceCheck(now, out) {
+  const settings = require('./settings');
+  const stored = json(settings.get(TWICE_KEY, ''), []);
+  const was = Array.isArray(stored) ? stored.filter((x) => Array.isArray(x) && x.length > 1) : [];
+  const isOn = (id) => !!gatewayName(id) && settingsOf(id).stage === 'on';
+  const next = [];
+  for (const ids of was) {
+    const left = ids.filter(isOn);
+    if (left.length > 1) { next.push(left); continue; }
+    if (!gatewayName(ids[0])) continue;
+    emit('twice_ok', ids[0], { at: now });
+    out.push({ peerId: ids[0], type: 'dhcp_ok' });
+  }
+  for (const { peer_id: id } of db().prepare('SELECT peer_id FROM gateway_features ORDER BY peer_id').all()) {
+    const others = twice(id);
+    const all = [id, ...others.map((x) => x.id)];
+    if (!others.length || next.some((x) => all.every((y) => x.includes(y)))) continue;
+    const known = next.find((x) => all.some((y) => x.includes(y)));
+    if (known) next.splice(next.indexOf(known), 1);
+    // a third one came: said under the same gateway, so it takes the place of the first notice
+    const first = known ? known[0] : id;
+    const group = [first, ...all.filter((x) => x !== first)];
+    next.push(group);
+    emit('twice', first, { at: now, names: group.slice(1).map((x) => gatewayName(x) || `#${x}`) });
+    out.push({ peerId: first, type: 'dhcp_twice' });
+  }
+  if (JSON.stringify(next) !== JSON.stringify(was)) settings.set(TWICE_KEY, JSON.stringify(next));
 }
 
 /**
@@ -1359,6 +1410,7 @@ function view(peerId) {
       : (s.dns === 'custom' ? s.dnsServers : (s.dns === 'router' || !filter ? [net ? net.router : null].filter(Boolean) : [net ? net.self : null].filter(Boolean))),
     leases: leasesOf(id, s),
     home: { gateways: homeRows, size: homeRows.length },
+    twice: twice(id),
     limits: { leaseH: LEASE_H, excludes: MAX_EXCLUDES, reservations: MAX_RESERVATIONS },
     ha: haView(id, tel),
     defaults: { leaseKnownH: DEFAULTS.leaseKnownH, leaseNewH: DEFAULTS.leaseNewH },
@@ -1389,7 +1441,7 @@ function badge(peerId, tel) {
 
 module.exports = {
   normalizeSettings, patchField, finalize, configPayload, problemsOf, pools, readiness, statusOf, addressState, netOf,
-  suggestRange, suggestReservations, suggest, ingest, parseEvent, parseLeases, tick, prune, events, view, badge, leasesOf,
+  suggestRange, suggestReservations, suggest, twice, ingest, parseEvent, parseLeases, tick, prune, events, view, badge, leasesOf,
   pushFor, splitPools, settingsOf, roleHolder, _down: down, online: alive,
   // step 4: failover
   endsWith, noteEnded, nobody, nobodyDone,
