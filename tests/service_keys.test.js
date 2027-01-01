@@ -266,8 +266,16 @@ describe('household devices, backup', () => {
     assert.ok(!JSON.stringify(data).includes('client_service_keys'));
     assert.ok(!JSON.stringify(data).includes(keys(d)[0].key_hash));
     assert.ok(data.data.api_tokens.length > 0);
-    db.prepare('DELETE FROM api_tokens').run(); // what a restore does first
+    require('../src/services/peers').rewriteWgConfig = async () => {};
+    require('../src/services/routes').syncToCaddy = async () => {};
+    const { copy } = (await backup.restoreBackup(JSON.parse(JSON.stringify(data))));
+    // the copy of the database made before holds none of them either
+    const file = new (require('better-sqlite3'))(require('../src/db/preMigrationBackup').snapshotPath(db.name, copy), { readonly: true });
+    assert.equal(file.prepare('SELECT COUNT(*) AS n FROM client_service_keys').get().n, 0);
+    file.close();
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM client_service_keys').get().n, 0);
     await get(`${P}/policy`, d.key).expect(401);
+    // the access of the device itself stays
+    await get(`${P}/policy`, (await fetchKey(d.raw).expect(200)).body.key).expect(200);
   });
 });
