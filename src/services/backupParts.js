@@ -16,7 +16,7 @@ const logger = require('../utils/logger');
 
 const MUST = ['clear', 'groups', 'group_members', 'directories', 'directory_links', 'api_tokens', 'gateway_meta', 'ip_blocks', 'storage_targets'];
 const LOST = ['group_invites', 'directory_conflicts', 'user_avatars', 'user_phones', 'user_emails', 'user_places', 'tags', 'service_bundles', 'rdp_routes', 'gateway_locations', 'route_guard_acks', 'scan_exceptions', 'ai', 'remote_vault',
-  'remote_host_keys', 'core_key_lines', 'settings', 'offsite', 'plugins', 'bridges', 'users', 'peer_owner', 'route_auth', 'route_peer_acl', 'route_group_acl', 'builtin'];
+  'remote_host_keys', 'core_key_lines', 'settings', 'offsite', 'plugins', 'bridges', 'users', 'peer_owner', 'route_auth', 'route_peer_acl', 'route_group_acl', 'builtin', 'user_profile'];
 
 function collector() {
   const lost = new Map();

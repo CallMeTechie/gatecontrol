@@ -180,7 +180,7 @@ function usageAll() {
 // ─── Backup (services/backup.js): the list survives a restore (with the same server key it stays valid) ───
 
 function exportBackup() {
-  try { return db().prepare('SELECT plugin_id, target_id, target_name, kind, account, comment, target_json, from_json, applied_json, offered_json, helper, state, error, last_try_at, last_ok_at, created_at FROM core_key_lines ORDER BY id').all(); } catch { return null; }
+  return db().prepare('SELECT plugin_id, target_id, target_name, kind, account, comment, target_json, from_json, applied_json, offered_json, helper, state, error, last_try_at, last_ok_at, created_at FROM core_key_lines ORDER BY id').all();
 }
 
 /** skip(reason, name): a row that is not taken over */

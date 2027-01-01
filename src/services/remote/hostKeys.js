@@ -102,7 +102,7 @@ function forget(pluginId) {
 // ─── Backup (services/backup.js): a restore keeps the pins, so no key is trusted anew ───
 
 function exportBackup() {
-  try { return db().prepare('SELECT plugin_id, target_id, alg, sha256, source, pinned_by, created_at FROM remote_host_keys ORDER BY plugin_id, target_id').all(); } catch { return null; }
+  return db().prepare('SELECT plugin_id, target_id, alg, sha256, source, pinned_by, created_at FROM remote_host_keys ORDER BY plugin_id, target_id').all();
 }
 
 /** skip(reason, name): a row that is not taken over */

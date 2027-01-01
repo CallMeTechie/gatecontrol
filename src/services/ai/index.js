@@ -993,12 +993,10 @@ function view() {
 
 /** Providers (keys stay encrypted, as stored) and the plugin policy. */
 function exportBackup() {
-  try {
-    return {
-      providers: db().prepare('SELECT * FROM ai_providers ORDER BY id').all(),
-      policy: db().prepare('SELECT * FROM ai_plugin_policy ORDER BY plugin_id').all(),
-    };
-  } catch { return null; }
+  return {
+    providers: db().prepare('SELECT * FROM ai_providers ORDER BY id').all(),
+    policy: db().prepare('SELECT * FROM ai_plugin_policy ORDER BY plugin_id').all(),
+  };
 }
 
 /** Restore inside the restore transaction. A key of another server key reads "enter the key again". */

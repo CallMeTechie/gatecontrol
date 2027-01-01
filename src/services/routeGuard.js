@@ -313,9 +313,7 @@ function unacknowledge(id) {
 
 /** Backup: confirmations by domain (route ids change on restore). */
 function exportBackup() {
-  try {
-    return db().prepare('SELECT a.kind, a.at, r.domain FROM route_guard_acks a JOIN routes r ON r.id = a.route_id WHERE r.domain IS NOT NULL').all();
-  } catch { return []; }
+  return db().prepare('SELECT a.kind, a.at, r.domain FROM route_guard_acks a JOIN routes r ON r.id = a.route_id WHERE r.domain IS NOT NULL').all();
 }
 
 function restoreBackup(list, skip = () => {}) {
