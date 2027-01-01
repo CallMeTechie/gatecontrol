@@ -281,6 +281,8 @@ router.post('/', requireLimit('vpn_peers', peerCountFn), async (req, res) => {
       if (!Number.isInteger(parsedProxyPort) || parsedProxyPort < 1 || parsedProxyPort > 65535) {
         return res.status(400).json({ ok: false, error: 'proxy_port must be 1..65535' });
       }
+      const portNo = require('../../services/gatewayPort').refusal(parsedProxyPort, parsedApiPort);
+      if (portNo) return res.status(400).json({ ok: false, error: req.t(`error.peers.${portNo}`), code: portNo });
       // Gateway assistant (docs/feature-gateway-wizard.md): where it runs
       // (rpi | synology | proxmox | linux, optional) and its location
       // (gateway_locations, optional — docs/feature-gateway-locations.md).
@@ -825,12 +827,11 @@ router.patch('/:id/proxy-port', async (req, res) => {
   }
   try {
     const { getDb } = require('../../db/connection');
-    const result = getDb()
-      .prepare('UPDATE gateway_meta SET proxy_port = ? WHERE peer_id = ?')
-      .run(port, peerId);
-    if (result.changes === 0) {
-      return res.status(404).json({ ok: false, error: 'not_a_gateway' });
-    }
+    const meta = getDb().prepare('SELECT api_port FROM gateway_meta WHERE peer_id = ?').get(peerId);
+    if (!meta) return res.status(404).json({ ok: false, error: 'not_a_gateway' });
+    const portNo = require('../../services/gatewayPort').refusal(port, meta.api_port);
+    if (portNo) return res.status(400).json({ ok: false, error: req.t(`error.peers.${portNo}`), code: portNo });
+    getDb().prepare('UPDATE gateway_meta SET proxy_port = ? WHERE peer_id = ?').run(port, peerId);
     // Trigger caddy re-render so the new port is picked up in dial strings
     try {
       await require('../../services/caddyConfig').syncToCaddy();

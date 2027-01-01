@@ -1863,6 +1863,14 @@ function markUpdateRequested(peerId, requestId, targetVersion) {
     .run(requestId, Date.now(), _normalizeTargetVersion(targetVersion), peerId);
 }
 
+/** Written down before the gateway is told, so that it holds after a restart too. → takes it back: the gateway surely got nothing. */
+function beginUpdate(peerId, requestId, targetVersion) {
+  const was = getDb().prepare('SELECT update_request_id, update_requested_at, update_target_version, update_failure FROM gateway_meta WHERE peer_id = ?').get(peerId);
+  markUpdateRequested(peerId, requestId, targetVersion);
+  return () => getDb().prepare('UPDATE gateway_meta SET update_request_id = ?, update_requested_at = ?, update_target_version = ?, update_failure = ? WHERE peer_id = ? AND update_request_id = ?')
+    .run(was.update_request_id, was.update_requested_at, was.update_target_version, was.update_failure, peerId, requestId);
+}
+
 function _clearUpdateTracking(peerId) {
   getDb().prepare(`UPDATE gateway_meta SET update_request_id=NULL, update_requested_at=NULL, update_target_version=NULL WHERE peer_id=?`).run(peerId);
 }
@@ -1882,15 +1890,25 @@ async function notifySelfUpdate(peerId, { request_id, target_version } = {}) {
   const payload = JSON.stringify({ request_id, target_version });
   return new Promise((resolve) => {
     let body = '';
+    // once there is a connection the gateway may have begun, whether its answer comes or not: `unsure`
+    let sent = false;
+    const lost = (why) => { logger.warn({ err: why, peerId, unsure: sent }, 'Gateway self-update push failed'); resolve({ ok: false, ...(sent ? { unsure: true } : {}) }); };
     const req = conn.request({
       path: '/api/self-update', method: 'POST', timeout: 5000,
       headers: { 'X-Gateway-Token': pushToken, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
     }, (res) => {
       res.on('data', (c) => { body += c; });
-      res.on('end', () => { try { const j = JSON.parse(body); resolve({ ok: res.statusCode === 200, skipped: j.skipped, queued: j.queued }); } catch { resolve({ ok: res.statusCode === 200 }); } });
+      res.on('error', (err) => lost(err.message));
+      res.on('close', () => lost('closed')); // after 'end' nobody listens any more
+      res.on('end', () => {
+        // it has an error of its own: nobody knows how far it got
+        if (res.statusCode >= 500) return lost(`http_${res.statusCode}`);
+        try { const j = JSON.parse(body); return resolve({ ok: res.statusCode === 200, skipped: j.skipped, queued: j.queued }); } catch { return resolve({ ok: res.statusCode === 200 }); }
+      });
     });
-    req.on('error', (err) => { logger.warn({ err: err.message, peerId }, 'Gateway self-update push failed'); resolve({ ok: false }); });
-    req.on('timeout', () => { req.destroy(); resolve({ ok: false }); });
+    req.on('socket', (x) => { if (!x.connecting) sent = true; else x.once(x.encrypted ? 'secureConnect' : 'connect', () => { sent = true; }); });
+    req.on('error', (err) => lost(err.message));
+    req.on('timeout', () => { req.destroy(); lost('timeout'); });
     req.end(payload);
   });
 }
@@ -2008,6 +2026,7 @@ module.exports = {
   offlinePagePeerIds,
   notifySelfUpdate,
   markUpdateRequested,
+  beginUpdate,
   _clearUpdateTracking,
   _deriveUpdateState,
   _normalizeTargetVersion,

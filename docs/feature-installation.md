@@ -28,15 +28,19 @@ Version enthält es also jede Sicherung.
 
 ## Was die Apps daraus schließen
 
-| Wert | Person | Was noch wartet |
-|---|---|---|
-| gleich | gleiche Nummer | dieselbe Person, auch mit anderem Namen (umbenannt) |
-| gleich | andere Nummer | gehört einer anderen Person |
-| anderer | Nummer und Name gleich | unklar: **fragen**, nicht verwerfen. Vorher nichts senden, nichts löschen |
-| anderer | Nummer oder Name anders | gehört einer anderen Person |
-| fehlt oder anderes Format | | nichts daraus schließen; Nummer und Name entscheiden |
+- **Sicher dieselbe Person:** nur bei gleichem Wert und gleicher Nummer, auch mit neuem Namen (umbenannt).
+- **Sicher eine andere Person:** nur bei anderer Nummer und anderem Namen.
+- **Alles dazwischen: fragen**, nichts senden, nichts verwerfen.
 
-Die dritte Zeile ist die Sicherung von vor dieser Version auf einem frischen Server.
+| Wert | Nummer | Name | Schluss |
+|---|---|---|---|
+| gleich | gleich | egal | dieselbe Person |
+| gleich | andere | gleich | fragen: Die Nummer kann beim Einspielen neu vergeben sein |
+| anderer | gleich | egal | fragen: Sicherung von vor dieser Version auf einem frischen Server, oder ein neu aufgesetzter |
+| anderer | andere | gleich | fragen |
+| egal | andere | anderer | andere Person |
+
+Fehlt das Feld oder hat es ein anderes Format, schließt eine App nichts daraus. Dann entscheiden Nummer und Name.
 
 ## Regeln
 

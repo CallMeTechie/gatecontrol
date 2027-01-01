@@ -43,7 +43,7 @@ Für jeden Bereich stellst du ein, was gilt:
 | Nachsehen | Zustand, Listen, Protokolle | Allein, Aus |
 | Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
 | Ins Internet öffnen | Webadressen und Hosts anlegen, ändern, ein- und ausschalten, löschen; festlegen, wer hineinkommt | Fragen, Aus |
-| Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen, Geräte ein- und ausschalten | Allein, Fragen, Aus |
+| Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen und aktualisieren, Gateway-Verbünde einrichten, Geräte ein- und ausschalten | Allein, Fragen, Aus |
 | Heimnetz | Sensoren umbenennen, Geräte und Drucker suchen, Zigbee und WLAN messen, Funktionen eines Gateways schalten, Werbefilter, Adressvergabe, Notleitung und WLAN-Wächter einstellen | Allein, Fragen, Aus |
 | Server und Schutz | DNS-Server für alle Geräte ändern, auf Probe | Fragen, Aus |
 
@@ -70,6 +70,28 @@ einschaltest.
 Kann Claude nach einem Update in einem Bereich mehr als vorher, fragt es dort
 wieder, bis du „Allein“ neu wählst. Ändert es in kurzer Zeit sehr viel, fragt es
 bei allem, bis du etwas bestätigst.
+
+### Gateways aktualisieren und verbinden
+
+Ein **Gateway-Verbund** heißt auf der Seite „Gateways“ **Pool**: Fällt ein Gateway aus,
+springt das nächste ein. Claude kann Verbünde anlegen, ändern und auflösen und die Software
+eines Gateways aktualisieren. Dafür fragt es **immer**, auch wenn der Bereich auf „Allein“
+steht oder du ihm Zugriff auf Zeit gegeben hast.
+
+- **Update:** Das Gateway ist danach einige Minuten weg. Die Seite sagt dir vorher, ob zu
+  Hause das Internet fehlen kann und welches Gateway solange einspringt.
+- **Nie zwei zugleich:** Gateways im selben Verbund oder Heimnetz aktualisiert GateControl
+  nacheinander. Das nächste geht erst, wenn das erste wieder arbeitet. Das gilt auch, wenn
+  du selbst auf „Update“ tippst.
+- **Verbund auflösen:** Führen Webadressen darüber, hängen sie danach an einem einzigen
+  Gateway. Das lässt sich nicht zurücknehmen.
+- **Port eines Gateways:** Ändere ihn nur, wenn er am Gateway selbst genauso eingestellt ist.
+  Alle Webadressen des Gateways landen bei dem Programm, das an diesem Port läuft.
+
+#### „Das Gateway hat nicht geantwortet“
+
+Das Update kann trotzdem laufen. Starte es nicht noch einmal, sondern sieh nach ein paar
+Minuten auf der Seite „Gateways“ nach, welche Version dort steht.
 
 ### Im Heimnetz
 
@@ -289,6 +311,11 @@ Zwei Ausnahmen gibt es:
   Fragt der Reiter „DNS-Filter“, welcher gilt, wähle dort. Sonst warte ein paar Minuten.
 - **Andere Probe läuft:** Beende sie zuerst mit „Passt so“ oder „Jetzt zurückstellen“.
 - **Gateway läuft über die Notleitung:** Warte, bis der Hauptanschluss wieder läuft.
+
+#### „„…“ wird gerade aktualisiert“
+
+Ein anderes Gateway im selben Verbund oder Heimnetz bekommt gerade ein Update. Warte, bis es
+wieder arbeitet. Meldet es sich nicht mehr, geht es nach 15 Minuten trotzdem weiter.
 
 #### „Netzänderung noch nicht zurückgestellt“
 

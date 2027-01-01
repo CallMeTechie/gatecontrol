@@ -9,6 +9,9 @@ const logger = require('../../utils/logger');
 
 const router = express.Router();
 
+/** Stored, but a gateway did not say in time that it has it: the web server keeps the old state (services/gatewayPoolSync.js). */
+const silent = (err) => (/^pool_mutation_companion_confirm_timeout/.test(err.message) ? { code: 'gateway_silent' } : {});
+
 router.use(requireFeature('gateway_pools'));
 
 router.get('/', (req, res) => {
@@ -83,7 +86,7 @@ router.post('/',
     } catch (err) {
       logger.warn({ err: err.message, body: req.body }, 'pool create failed');
       const status = /UNIQUE/.test(err.message) ? 409 : 400;
-      res.status(status).json({ ok: false, error: err.message });
+      res.status(status).json({ ok: false, error: err.message, ...silent(err) });
     }
   },
 );
@@ -100,7 +103,7 @@ router.put('/:id',
       updated.members = gatewayPool.listMembers(id);
       res.json(updated);
     } catch (err) {
-      res.status(400).json({ ok: false, error: err.message });
+      res.status(400).json({ ok: false, error: err.message, ...silent(err) });
     }
   },
 );
@@ -112,7 +115,7 @@ router.delete('/:id', (req, res) => {
     res.status(204).send();
   } catch (err) {
     const status = /pool_in_use/.test(err.message) ? 409 : 400;
-    res.status(status).json({ ok: false, error: err.message });
+    res.status(status).json({ ok: false, error: err.message, ...silent(err) });
   }
 });
 
@@ -192,7 +195,7 @@ router.post('/:id/members', async (req, res) => {
     switched(poolId);
     res.status(201).json({ ok: true });
   } catch (err) {
-    res.status(400).json({ ok: false, error: err.message });
+    res.status(400).json({ ok: false, error: err.message, ...silent(err) });
   }
 });
 
@@ -207,7 +210,7 @@ router.delete('/:id/members/:peerId', async (req, res) => {
     res.status(204).send();
   } catch (err) {
     const status = /last_member_in_use/.test(err.message) ? 409 : 400;
-    res.status(status).json({ ok: false, error: err.message });
+    res.status(status).json({ ok: false, error: err.message, ...silent(err) });
   }
 });
 
@@ -230,7 +233,7 @@ router.put('/:id/members', async (req, res) => {
     const status = /last_member_in_use/.test(err.message) ? 409
       : /not_found|not_gateway/.test(err.message) ? 400
       : 400;
-    res.status(status).json({ ok: false, error: err.message });
+    res.status(status).json({ ok: false, error: err.message, ...silent(err) });
   }
 });
 
@@ -244,7 +247,7 @@ router.put('/:id/members/:peerId', async (req, res) => {
     switched(poolId);
     res.json({ ok: true });
   } catch (err) {
-    res.status(400).json({ ok: false, error: err.message });
+    res.status(400).json({ ok: false, error: err.message, ...silent(err) });
   }
 });
 
@@ -260,7 +263,7 @@ router.post('/:id/dissolve', async (req, res) => {
   try {
     r = require('../../services/gatewayPoolState').dissolve(poolId, Number.isInteger(pinTo) ? pinTo : null);
   } catch (err) {
-    return res.status(err.status || 400).json({ ok: false, error: err.message });
+    return res.status(err.status || 400).json({ ok: false, error: err.message, ...silent(err) });
   }
   homesChanged();
   try { await require('../../services/caddyConfig').syncToCaddy(); } catch (err) {

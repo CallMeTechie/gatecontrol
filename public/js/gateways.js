@@ -2022,15 +2022,20 @@
     }
     var up = e.target.closest('[data-act="update"]');
     if (up) {
-      if (!await D.confirm({ message: T('gateways.update_confirm', 'Update dieses Gateway jetzt anstoßen?'), okLabel: T('gateways.update', 'Update') })) return;
+      var ug = last.find(function (x) { return String(x.peer_id) === String(up.dataset.id); });
+      if (!await D.confirm({ message: [T('gateways.update_confirm', 'Update dieses Gateway jetzt anstoßen?')].concat(ug && ug.update_reserve === false ? T('gateways.update_alone') : []), okLabel: T('gateways.update', 'Update') })) return;
       var id = up.dataset.id;
       fetch('/api/v1/gateways/' + encodeURIComponent(id) + '/update', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf } })
         .then(function (r) { return r.json(); })
         .then(function (j) {
-          if (j.reason === 'cooldown') {
+          if (j.ok === false && j.code) { // another one is at it
+            D.alert({ message: j.error, danger: true });
+          } else if (j.reason === 'cooldown') {
             if (typeof window.showToast === 'function') {
               window.showToast(T('gateways.update_cooldown', 'Update auf Cooldown — bitte später erneut versuchen'), 'error');
             }
+          } else if (j.reason === 'unreachable' || j.reason === 'no_answer') {
+            D.alert({ message: T('gateways.update_' + j.reason) });
           } else {
             // Optimistic: show the pulsing "running" toast immediately; the poll
             // cycle then keeps it in sync (→ done/failed) from server state.

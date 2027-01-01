@@ -789,7 +789,7 @@
         action = el('div', { class: 'db-gw-note' }, [statusCircle('warn', 'db-status-ic-sm'), el('span', { text: t('dashboard.gw_update_failed') })]);
       } else if (FLEET && g.update_available && st !== 'crit') {
         action = el('button', {
-          type: 'button', class: 'db-btn db-btn-sm db-btn-accent', dataset: { gwUpdate: String(g.peer_id) },
+          type: 'button', class: 'db-btn db-btn-sm db-btn-accent', dataset: { gwUpdate: String(g.peer_id), alone: g.update_reserve === false ? '1' : '' },
           text: t('dashboard.gw_update', { v: d.latest_version ? 'v' + String(d.latest_version).replace(/^v/i, '') : '' }),
         });
       }
@@ -812,15 +812,22 @@
     var id = b.dataset.gwUpdate;
     var D = window.GCDialog;
     if (!D || !D.confirm) return;
-    D.confirm({ message: t('dashboard.gw_update_confirm'), okLabel: t('dashboard.gw_update_ok') }).then(function (ok) {
+    D.confirm({ message: [t('dashboard.gw_update_confirm')].concat(b.dataset.alone ? T('gateways.update_alone') : []), okLabel: t('dashboard.gw_update_ok') }).then(function (ok) {
       if (!ok) return null;
       b.disabled = true;
       return window.api.post('/api/v1/gateways/' + encodeURIComponent(id) + '/update', {}).then(function (j) {
-        var queued = j && j.ok !== false && j.reason !== 'cooldown';
-        if (window.showToast) window.showToast(queued ? t('dashboard.gw_update_started') : t('dashboard.gw_update_refused'), queued ? 'success' : 'error');
+        var queued = j && j.ok !== false && j.queued !== false;
+        var why = !queued && j && (j.reason === 'unreachable' || j.reason === 'no_answer') ? T('gateways.update_' + j.reason) : null;
+        if (why) D.alert({ message: why });
+        else if (window.showToast) window.showToast(queued ? t('dashboard.gw_update_started') : t('dashboard.gw_update_refused'), queued ? 'success' : 'error');
         run('gateways');
       });
-    }).catch(function (err) { b.disabled = false; console.warn('[dashboard] gateway update failed', err); });
+    }).catch(function (err) {
+      b.disabled = false;
+      // another gateway of the pool is at it: says so
+      if (err && err.data && err.data.code && window.showToast) window.showToast(err.message, 'error');
+      else console.warn('[dashboard] gateway update failed', err);
+    });
   });
 
   // ─── Certificates (tile) ─────────────────────────────────────────────────

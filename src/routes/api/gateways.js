@@ -153,6 +153,8 @@ router.get('/', (req, res) => {
         reserve_routes: gatewaysSvc.reserveRoutesFor(row.id),
         l4_listeners: gatewaysSvc.l4ListenerNotes(row.id, health),
         update_state: _ust.state,
+        // does another one take over while this one updates itself?
+        update_reserve: require('../../services/gatewayUpdateOrder').hasReserve(row.id),
         update_target_version: row.update_target_version || null,
         update_requested_at: row.update_requested_at || null,
         // why the last update failed (reason, versions; the log on its own) — until it is retried or dismissed
@@ -343,25 +345,27 @@ router.post('/:id/update', async (req, res) => {
   if (!tel.state_dir_writable) {
     return res.status(409).json({ ok: false, error: 'not_migrated' });
   }
+  // never together with one that takes over for it (services/gatewayUpdateOrder.js)
+  const order = require('../../services/gatewayUpdateOrder');
+  if (order.updating(id)) return res.status(409).json({ ok: false, error: req.t('gateways.update_already'), code: 'updating' });
+  const other = order.busyPartner(id);
+  if (other) return res.status(409).json({ ok: false, error: req.t('gateways.update_partner', { name: other.name }), code: 'partner_updating' });
   const gateways = require('../../services/gateways');
   const requestId = crypto.randomUUID();
   const target = gateways._normalizeTargetVersion(require('../../services/gatewayRelease').getLatestVersion());
-  const r = await gateways.notifySelfUpdate(id, { request_id: requestId, target_version: target });
-  if (r && r.skipped === 'cooldown') {
-    return res.json({ ok: true, queued: false, reason: 'cooldown' });
-  }
-  if (!r || r.ok === false) {
-    // The push failed synchronously — we KNOW it didn't reach the gateway, so do
-    // NOT set tracking columns (that would show a misleading "updating" banner for
-    // the full timeout). Surface unreachable immediately; the admin retries.
-    return res.json({ ok: true, queued: false, reason: 'unreachable' });
-  }
-  gateways.markUpdateRequested(id, requestId, target);
+  const undo = gateways.beginUpdate(id, requestId, target);
+  let r;
+  try { r = await gateways.notifySelfUpdate(id, { request_id: requestId, target_version: target }); } catch (err) { undo(); throw err; }
+  // it did not begin: refused by the gateway, or nothing reached it
+  if (r && r.skipped === 'cooldown') { undo(); return res.json({ ok: true, queued: false, reason: 'cooldown' }); }
+  const unsure = !!(r && r.ok === false && r.unsure);
+  if (!r || (r.ok === false && !unsure)) { undo(); return res.json({ ok: true, queued: false, reason: 'unreachable' }); }
   try { liveState.publishChanges([id]); } catch (err) { logger.debug({ err: err.message, peerId: id }, 'live state publish failed'); }
   require('../../services/activity').log('gateway_update_requested',
     `Gateway ${id} update requested (target ${target || 'latest'})`,
-    { source: 'admin', severity: 'info', details: { peer_id: id, target, request_id: requestId } });
-  res.json({ ok: true, queued: true });
+    { source: 'admin', severity: 'info', details: { peer_id: id, target, request_id: requestId, ...(unsure ? { answered: false } : {}) } });
+  // no answer in time: it may be at it, so it stays written down
+  res.json(unsure ? { ok: true, queued: false, reason: 'no_answer' } : { ok: true, queued: true });
 });
 
 // The log of a failed update, and "Verwerfen" (services/gatewayUpdateReport.js). The log is redacted.
