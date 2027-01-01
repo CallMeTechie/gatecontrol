@@ -386,17 +386,22 @@ class Job {
     return !src.who && all.every((e) => !e.tight && (e.type !== 'dir' || (e.uid === 0 && !(e.mode & 0o022)))) && await this.area.trash.isPrivate(this.from);
   }
 
-  /** Whose the copy is, set over `set` → the mode it gets. x: what the original says; now(): what the copy says. */
+  /**
+   * Whose the copy is, set over `set` → the mode it gets. x: what the original says; now(): what the copy says. As root every owner
+   * stays. An account makes its own files: of its own the group stays when it may set it, and whenever the group is another one
+   * afterwards, nobody gets more than before (narrowed).
+   */
   async _owner(t, trash, { who }, x, set, now, or) {
-    let mode = plain(x.mode, or) & (x.tight ? 0o700 : 0o777);
-    if (trash.root) await set({ uid: x.uid, gid: x.gid });
-    if (!who) return mode;
-    if (x.uid !== who.uid) this.given++;
-    // the group of its own file stays when it may set it; a new folder may have taken that of the folder above
-    let { gid } = await now();
-    if (x.uid === who.uid && x.gid !== gid) { await set({ uid: who.uid, gid: x.gid }).catch((e) => { if (t.closed) throw e; }); ({ gid } = await now()); }
-    if (gid !== x.gid) { mode = narrowed(mode); if (x.uid === who.uid) this.group++; }
-    return mode;
+    const mode = plain(x.mode, or) & (x.tight ? 0o700 : 0o777);
+    if (trash.root) { await set({ uid: x.uid, gid: x.gid }); return mode; }
+    const { uid, gid: first } = await now();
+    let gid = first;
+    // a new folder may have taken the group of the folder above
+    if (x.uid === uid && x.gid !== gid) { await set({ uid, gid: x.gid }).catch((e) => { if (t.closed) throw e; }); ({ gid } = await now()); }
+    if (who && x.uid !== uid) this.given++;
+    if (x.gid === gid) return mode;
+    if (x.uid === uid) this.group++;
+    return narrowed(mode);
   }
 
   /** One file, through open handles only: what is swapped behind them does not matter. s reads, t writes. */
@@ -421,8 +426,10 @@ class Job {
       if (!a.size) at = await t.writeAll(w, upTo(s.contents(h), LITTLE + 1), { offset: 0 });
       if (!a.size && at > LITTLE) throw new SftpError('not_file');
       // cut while it was read: not a copy of anything
-      if ((await t.fstat(w)).size !== at || (a.size && (await s.fstat(h)).size < a.size)) throw new SftpError('changed');
-      const mode = await this._owner(t, dst.trash, dst, { ...a, tight: e.tight }, (x) => t.fsetstat(w, x), () => t.fstat(w), 0o644);
+      const made = await t.fstat(w);
+      if (made.size !== at || (a.size && (await s.fstat(h)).size < a.size)) throw new SftpError('changed');
+      let known = made;
+      const mode = await this._owner(t, dst.trash, dst, { ...a, tight: e.tight }, (x) => { known = null; return t.fsetstat(w, x); }, async () => known || t.fstat(w), 0o644);
       await t.fsetstat(w, { mode });
     } finally {
       await s.closeHandle(h).catch(() => {});

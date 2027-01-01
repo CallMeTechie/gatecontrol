@@ -697,6 +697,30 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         const r = await ok(paste(c.dir, 'g', t));
         assert.deepEqual([r.group, own(path.join(t, 'g'))], [1, [c.owner.uid, c.owner.gid, '644']]);
         fs.rmSync(t, { recursive: true }); fs.rmSync(f);
+        if (!way0.bin) return;
+        // the same for an account in its own folders, copied and moved to another file system, a file and a folder with one in it
+        const home = world.home('gcwadm');
+        const me = world.id.gcwadm;
+        const s = await w._sftp();
+        const { space } = s;
+        s.space = async (q) => { const v = await space.call(s, q); return { ...v, id: String(q).startsWith(path.join(home, 'fern')) ? 'fern' : v.id }; };
+        const plainly = async (n, move) => {
+          const { job } = await w.paste(id(path.join(home, 'hier')), [id(n)], id(path.join(home, 'fern')), { move });
+          for (;;) { const x = await w.pasteGo(job); assert.notEqual(x.state, 'ask'); if (x.state === 'done') { assert.deepEqual([x.error, x.failed], [undefined, []]); return x; } }
+        };
+        try {
+          for (const move of [false, true]) {
+            for (const [mode, want] of [[0o664, '644'], [0o640, '600'], [0o604, '600']]) {
+              for (const d of ['hier', 'fern', 'hier/d']) { fs.mkdirSync(path.join(home, d)); fs.chownSync(path.join(home, d), me.uid, d === 'hier/d' ? world.id.gcwkim.gid : me.gid); }
+              fs.chmodSync(path.join(home, 'hier/d'), 0o775);
+              for (const n of ['hier/f', 'hier/d/f', 'hier/meins']) { fs.writeFileSync(path.join(home, n), 'x'); fs.chownSync(path.join(home, n), me.uid, n === 'hier/meins' ? me.gid : world.id.gcwkim.gid); fs.chmodSync(path.join(home, n), mode); }
+              const said = `move ${move} ${mode.toString(8)}`;
+              assert.deepEqual([(await plainly('f', move)).group, (await plainly('d', move)).group, (await plainly('meins', move)).group], [1, 2, undefined], said);
+              assert.deepEqual(['f', 'd', 'd/f', 'meins'].map((n) => own(path.join(home, 'fern', n))), [[me.uid, me.gid, want], [me.uid, me.gid, '755'], [me.uid, me.gid, want], [me.uid, me.gid, mode.toString(8)]], said);
+              for (const d of ['hier', 'fern']) fs.rmSync(path.join(home, d), { recursive: true });
+            }
+          }
+        } finally { s.space = space; }
       });
 
       it('downloaded and packed: what is the account’s comes over its channel; a file that hangs costs only that one', async () => {
