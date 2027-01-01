@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.395.1] — 2027-01-01
+
+### Fixes
+- Die Zugriffsliste nennt die Person je Gerät, und „wie vorher“ heißt es erst, wenn es stimmt (#775)
+
+---
+
 ## [1.395.0] — 2027-01-01
 
 ### Features
