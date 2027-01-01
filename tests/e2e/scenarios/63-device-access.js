@@ -134,6 +134,7 @@ module.exports = (ctx) => {
       await page.goto(BASE + '/settings/gefahr');
       await page.setInputFiles('#st-rs-file', { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 5, created_at: '2026-01-01T00:00:00.000Z', data: { peers: [], routes: [], settings: [], webhooks: [] } })) });
       await until(page, () => !document.getElementById('st-rs-go').hidden);
+      step('… and that a gateway which is not in it goes, with the settings at home', /(not in the backup and is removed|steht nicht in der Sicherung)/.test(await page.textContent('#st-rs-preview')));
       await page.click('#st-rs-go');
       step('putting in a backup says that devices locked since get in again', /(locked or deleted since|gesperrte oder gelöschte Geräte)/.test(await asks(page)));
       await shot(page, 'device-access-backup');

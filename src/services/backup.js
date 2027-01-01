@@ -939,6 +939,8 @@ function getBackupSummary(backup) {
     plugin_aware: backup.version >= 5 && Array.isArray(d.plugins),
     // the messenger bridges' state: { snapshot, at, bytes, rooms } or null
     bridges: require('./bridges/backup').summaryOf(d.bridges),
+    // what happens to the settings of the home, which are in no backup
+    home: require('./backupHome').look(d),
   };
 }
 
@@ -1093,6 +1095,7 @@ async function restoreBackup(backup) {
   // the off-site targets stay; the peer / route of their "Verbindung" is found again by name / domain
   let offsiteVia = [];
   try { offsiteVia = require('./offsite').viaSnapshot(db); } catch (err) { logger.warn({ err: err.message }, 'backup restore: off-site connections not noted'); }
+  const homeLook = require('./backupHome').look(backup.data);
   const restore = db.transaction(() => {
     // Plans of the assistant: no open one survives, the emergency stop does (docs/feature-ki-assistent-plaene.md)
     const settlePlans = require('./assistant/plans').beforeRestore();
@@ -1105,6 +1108,8 @@ async function restoreBackup(backup) {
     require('./netTrial').dropAll();
     // results of quick actions still to come: for accounts and plugins of before (docs/plugins.md "Results that come later")
     require('./plugins/actionResults').dropAll();
+    // gateways that are there today and in the backup: what hangs on them at home is in no backup, and stays (backupHome.js)
+    const home = require('./backupHome').keep(db, backup.data);
     // Clear existing data in dependency order
     db.prepare('DELETE FROM route_peer_acl').run();
     db.prepare('DELETE FROM route_auth_otp').run();
@@ -1117,7 +1122,7 @@ async function restoreBackup(backup) {
     try { db.prepare('DELETE FROM gateway_meta').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing gateway_meta failed (table may be absent)'); }
     try { db.prepare('DELETE FROM gateway_locations').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing gateway_locations failed (table may be absent)'); }
     db.prepare('DELETE FROM routes').run();
-    db.prepare('DELETE FROM peers').run();
+    db.prepare(`DELETE FROM peers WHERE id NOT IN (${home.ids.map(() => '?').join(',')})`).run(...home.ids);
     db.prepare('DELETE FROM peer_groups').run();
     db.prepare('DELETE FROM settings').run();
     db.prepare('DELETE FROM webhooks').run();
@@ -1155,7 +1160,7 @@ async function restoreBackup(backup) {
       row.new_keys = row.new_keys ? 1 : 0;
       row.announce_by = null; // a restored device is no new one (newDeviceNotice.js)
       const result = dynamicInsert(db, 'peers', ['group_name', 'private_key', 'preshared_key'], row);
-      peerIdMap.set(p.name, result.lastInsertRowid);
+      peerIdMap.set(p.name, home.settle(p.name, result.lastInsertRowid));
     }
 
     // Restore users — with their original id when the backup has it
@@ -1186,6 +1191,8 @@ async function restoreBackup(backup) {
         catch { return []; }
       })()
     );
+
+    home.people(userIdByName);
 
     // from before peers.last_user_id: only the present person is known, as in migration 193
     if (peers.length && !peers.some((p) => 'last_user_id' in p)) db.prepare('UPDATE peers SET last_user_id = COALESCE((SELECT id FROM users WHERE id = peers.user_id AND system_account IS NULL), 0)').run();
@@ -1603,6 +1610,7 @@ async function restoreBackup(backup) {
     plugins_skipped: pluginResult.skipped,
     plugins_removed: pluginResult.removed,
     bridges: bridgesResult,
+    home: homeLook,
   };
 }
 
