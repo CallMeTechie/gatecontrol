@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.394.2] — 2027-01-01
+
+### Fixes
+- Löschen und Deaktivieren sagen vorher, was weiterläuft und was fehlt (#770)
+
+---
+
+## [1.394.1] — 2027-01-01
+
+### Fixes
+- Zurückgenommene Änderungen lassen stehen, was inzwischen anderswo geändert wurde (#769)
+
+---
+
+## [1.394.0] — 2027-01-01
+
+### Features
+- Claude Code legt fest, wer an einer Webadresse hineinkommt, immer mit Bestätigung (#768)
+
+---
+
+## [1.393.0] — 2027-01-01
+
+### Features
+- „Als Administrator“ löscht, benennt um und ändert Rechte in Ordnern anderer mit den Rechten dieses Kontos (#761)
+
+---
+
 ## [1.392.1] — 2027-01-01
 
 ### Fixes

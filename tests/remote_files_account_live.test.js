@@ -487,6 +487,34 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         for (const n of ['r', 'm', copy.name]) fs.rmSync(path.join(c.dir, n));
       });
 
+      it('a text of root, whose file the account exchanged meanwhile: its contents never come to lie in a file of the account, saved or saved beside, whatever the page says', async () => {
+        const c = list.find((x) => x.name === '6 the home');
+        const f = path.join(c.dir, 'notiz');
+        const his = `${c.owner.uid}:${c.owner.gid}:644`;
+        for (const swap of ['another one', 'gone', 'taken over']) {
+          for (const how of ['beside', 'beside, with other rights said', 'beside, nothing said', 'saved', 'saved, as it is now']) {
+            fs.writeFileSync(f, 'GEHEIM', { mode: 0o600 });
+            const t = await a.text(id(c.dir), id('notiz'));
+            if (swap === 'taken over') fs.chownSync(f, c.owner.uid, c.owner.gid); else fs.rmSync(f);
+            if (swap === 'another one') put(c, 'notiz', 'untergeschoben');
+            const s = await a.accounts.get({ ...c.owner, groups: [c.owner.gid], home: Buffer.from(c.dir) });
+            const { openFile } = s;
+            const made = [];
+            s.openFile = (p, h, ...x) => { if (h === 'create') made.push(String(p)); return openFile.call(s, p, h, ...x); };
+            const said = `${swap}, ${how}`;
+            let r = null;
+            try {
+              const stamp = how === 'saved, as it is now' && swap !== 'gone' ? (await a.text(id(c.dir), id('notiz'))).stamp : t.stamp;
+              const o = how.startsWith('saved') ? { taken: 'replace', stamp } : { taken: 'both', rights: { beside: t.rights, 'beside, nothing said': null }[how] === undefined ? his : how === 'beside' ? t.rights : null };
+              r = await upload(c, 'notiz', { id: t.id, text: 'GEHEIM!', ...o }).catch((e) => e);
+            } finally { s.openFile = openFile; }
+            assert.deepEqual(made, [], `${said}: nothing over the channel of the account`);
+            if (how.startsWith('beside')) { const [uid, , mode, text] = at(c, r.name); assert.deepEqual([uid, mode, text], [0, '600', 'GEHEIM!'], said); fs.rmSync(path.join(c.dir, r.name)); } else if (how === 'saved' || swap === 'gone') assert.equal(r.code, 'stale', said);
+            fs.rmSync(f, { force: true });
+          }
+        }
+      });
+
       it('a group the account may not set: a text is not saved, a file that is replaced says it', async () => {
         const c = list.find((x) => x.name === '6 the home');
         const f = put(c, 'g'); fs.chownSync(f, c.owner.uid, world.id.gcwtom.gid); fs.chmodSync(f, 0o640);

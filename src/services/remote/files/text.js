@@ -48,4 +48,4 @@ async function read(sftp, path) {
   return { path: real, text: bytes.toString(utf8 ? 'utf8' : 'latin1'), latin1: !utf8, stamp: stampOf(bytes, attrs), rights: rightsOf(attrs), size: bytes.length, mtime: attrs.mtime, locked: !(attrs.mode & 0o222) };
 }
 
-module.exports = { read, contentsOf, stampAt, stampOf, isStamp, rightsIn, TEXT_MAX };
+module.exports = { read, contentsOf, stampAt, stampOf, isStamp, rightsIn, rightsOf, TEXT_MAX };

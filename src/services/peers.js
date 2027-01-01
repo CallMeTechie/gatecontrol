@@ -330,6 +330,7 @@ async function remove(id) {
 
   const publicKey = peer.public_key;
   const endRemote = remoteSessionsOf([id]);
+  const addresses = peer.peer_type === 'gateway' ? require('./homeDhcp').endsWith([id]) : [];
   // Delete the peer row and its access rules atomically.
   let lost = [];
   db.transaction(() => {
@@ -340,6 +341,7 @@ async function remove(id) {
   })();
   gatewaySshPeerChanged(peer, null);
   endRemote('device_deleted');
+  require('./homeDhcp').noteEnded(addresses);
 
   // Unlink routes pointing to this peer
   db.prepare('UPDATE routes SET peer_id = NULL WHERE peer_id = ?').run(id);
@@ -822,6 +824,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
     throw new Error('No IDs provided');
   }
 
+  let addresses = [];
   const db = getDb();
 
   // Validate all IDs exist
@@ -861,6 +864,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
     if (homeBlocked > 0) {
       throw new Error(`gateway_is_failover_home: ${homeBlocked} route(s) are currently failed over to one of these gateways as their home; restore or permanently relocate them first`);
     }
+    addresses = require('./homeDhcp').endsWith(ids);
     // Delete rows + their access rules atomically (one transaction).
     db.transaction(() => {
       lost = require('./deviceAccess').endWith(ids);
@@ -874,6 +878,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
   if (action === 'enable' || action === 'disable') {
     pushControl((control) => control.peerState(existing.map((p) => p.id), action === 'enable'));
   }
+  require('./homeDhcp').noteEnded(addresses);
   for (const g of gatewaysBefore) gatewaySshPeerChanged(g, action === 'delete' ? null : { ...g, enabled: action === 'enable' ? 1 : 0 });
   if (endRemote) endRemote(action === 'delete' ? 'device_deleted' : 'device_disabled');
 

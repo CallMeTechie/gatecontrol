@@ -26,6 +26,7 @@
 //   gateway_vpn_cert_stale  a gateway in "Darf abholen" still holds an older
 //                        wildcard of the VPN names for more than 24 h
 //                        (vpnCert.staleGateways — a short delay is no problem)
+//   dhcp_nobody          the gateway that handed out the addresses at home was deleted: does somebody do it now?
 //   net_trial_stuck      a network change on trial was put back, but what follows from it fails (netTrial.js)
 //   sign_in_blocked      the sign-in in front of an entry lets nobody in: a second
 //                        factor after a code, which needs a password nobody has set, or one
@@ -232,7 +233,7 @@ function entryHref(row, rdpIds) {
 
 const SEVERITY_RANK = { error: 0, warning: 1, info: 2 };
 const KIND_RANK = [
-  'vpn_pending', 'net_trial_stuck', 'gateway_offline', 'entry_down', 'account_off', 'sign_in_blocked', 'list_empty', 'tls_failed', 'tls_paused', 'tls_expiring',
+  'vpn_pending', 'net_trial_stuck', 'dhcp_nobody', 'gateway_offline', 'entry_down', 'account_off', 'sign_in_blocked', 'list_empty', 'tls_failed', 'tls_paused', 'tls_expiring',
   'update_failed', 'update_rolled_back', 'backup_failed', 'backup_incomplete', 'gateway_disk', 'waf_engine_missing',
   'gateway_vpn_cert_stale', 'license_upgrade', 'license_fallback', 'license_offline', 'child_vpn',
 ];
@@ -388,6 +389,13 @@ function emptyListProblems(rows, rdpIds) {
 function netTrialProblem() {
   const t = require('./netTrial').stuck();
   return t ? [{ id: 'net_trial', kind: 'net_trial_stuck', severity: 'error', href: '/logs', since: t.since }] : [];
+}
+
+/** A gateway that handed out the addresses at home was deleted, and it is not known who does it since (services/homeDhcp.js). */
+function nobodyProblems(now) {
+  let list;
+  try { list = require('./homeDhcp').nobody(now); } catch (err) { logger.warn({ err: err.message }, 'problems: address assignment unavailable'); return []; }
+  return list.map((x) => ({ id: 'dhcp_nobody:' + x.id, kind: 'dhcp_nobody', severity: 'warning', href: '/gateways#gw/' + x.gateway + '/lte', since: x.since, gateway: { peer_id: x.gateway, name: x.name }, notice: x.id }));
 }
 
 function backupProblems(db) {
@@ -593,7 +601,7 @@ async function list({ now = Date.now(), access, people = false } = {}) {
   // 3–7. Certificates (broken or expiring), update, off-site backups, WAF module, gateways with an old VPN certificate.
   if (require('./peers').vpnPending()) problems.push({ id: 'vpn_pending', kind: 'vpn_pending', severity: 'error', href: '/logs', since: null });
   problems.push(...accountProblem(), ...signInProblems(db, active, rdpIds), ...emptyListProblems(active, rdpIds), ...tlsProblems(), ...updateProblem(), ...backupProblems(db), ...(await backupIncompleteProblem()), ...gatewayDiskProblems(), ...wafEngineProblem(db), ...gatewayVpnCertProblems(now),
-    ...netTrialProblem(), ...licenseProblems(), ...(people ? childProblems(now) : []));
+    ...netTrialProblem(), ...nobodyProblems(now), ...licenseProblems(), ...(people ? childProblems(now) : []));
 
   problems.sort((a, b) => {
     const s = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];

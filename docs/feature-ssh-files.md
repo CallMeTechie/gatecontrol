@@ -719,6 +719,9 @@ das erste Mal gebraucht wird.
   hinkommt, die alte Datei kommt in seinen Papierkorb (`_uploader`).
 - **Über root (`move()` mit `give`)** geht es, wenn das Neue root oder einem dritten Konto gehören soll, oder wenn die Datei, die ersetzt wird oder deren Rechte
   eine Kopie übernimmt, nicht dem Konto gehört.
+- **Ein Text, der einmal nicht dem Konto gehörte,** geht immer über root, beim Speichern und als Kopie. Was beim Speichern am Pfad liegt, kann inzwischen eine andere Datei
+  sein, untergeschoben, um an den Inhalt zu kommen. Wem der Text beim Öffnen gehörte, merkt sich deshalb der Server (`_wasOpened`), die Seite wird nicht gefragt. Weiß er es nicht
+  mehr oder lagen dort nacheinander Texte verschiedener Besitzer, gehört die Kopie root und ist nur für root lesbar.
 - **Kein sicherer Papierkorb beim Konto:** Neues geht, Ersetzen nicht (`no_own_trash`). Der von root wird dafür nie genommen.
 - **Endet der Kanal mittendrin,** endet der Upload mit `account_lost`. Die alte Datei ist noch da, oder das Protokoll nennt ihren Platz im Papierkorb des Kontos
   (`replace_broken`). Beim nächsten „Als Administrator“ holt ein neuer Kanal dieses Kontos sie zurück, nie root.

@@ -13,7 +13,8 @@ function inTurn(keysOf, fn) {
   return async function turn(...args) {
     const box = inside.getStore();
     if (box && box.on) return fn.apply(this, args);
-    const keys = new Set(keysOf(...args).map(Number));
+    // numbers are web addresses, a word is something else
+    const keys = new Set(keysOf(...args).map((k) => (Number.isNaN(Number(k)) ? k : Number(k))));
     // held by a step of the assistant: said at once, not after waiting for it
     require('./routeHold').assertFree([...keys]);
     // only for those that came before: nobody can wait in a circle
