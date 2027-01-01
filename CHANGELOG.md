@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.396.0] — 2027-01-01
+
+### Features
+- „Als Administrator“ lädt hoch und speichert in Ordnern anderer mit den Rechten dieses Kontos (#773)
+
+---
+
 ## [1.395.4] — 2027-01-01
 
 ### Fixes
