@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.410.2] — 2027-01-01
+
+### Fixes
+- Umzug zwischen zwei Wegen zum selben Speicherort (#817)
+
+---
+
 ## [1.410.1] — 2027-01-01
 
 ### Änderungen

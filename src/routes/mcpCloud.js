@@ -10,7 +10,7 @@ const signIn = require('../services/mcp/cloudSignIn');
 const protocol = require('../services/mcp/protocol');
 const store = require('../services/mcp/store');
 const { fromClaude } = require('../services/mcp/cloudRange');
-const { sender } = require('../utils/doors');
+const { sender, CLOUD } = require('../utils/doors');
 const logger = require('../utils/logger');
 const config = require('../../config/default');
 
@@ -83,13 +83,26 @@ router.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   return res.status(theirs ? err.status : 500).end();
 });
 
+const PART = new Set('abcdefghijklmnopqrstuvwxyz0123456789-');
 /**
- * Under its own name only, and then nothing behind it is reached any more, also while everything is stopped. Only who is really
- * connected from one of the addresses of Claude gets an answer: one barrier more, the keys are what protects.
+ * Is the name in there, in whatever spelling: with a port, a dot, something in front or behind? Only a name below it or one that
+ * merely begins or ends like it is another. Steps through what was sent once; nothing of it can make that slow.
+ */
+function named(sent, name) {
+  const s = String(sent || '').toLowerCase();
+  for (let i = s.indexOf(name); i >= 0; i = s.indexOf(name, i + 1)) {
+    const before = s[i - 1];
+    if (before !== '.' && !PART.has(before) && !PART.has(s[i + name.length])) return true;
+  }
+  return false;
+}
+/**
+ * What the web server says came in under the name of its own (doors.js CLOUD) is for this router and nothing else, also while it
+ * is off or stopped; and only from one of the addresses of Claude: one barrier more, the keys are what protects. Nothing of
+ * GateControl is ever found under that name, however it is spelled.
  */
 module.exports = (req, res, next) => {
-  const d = signIn.domain();
-  const names = [req.headers.host, req.headers['x-forwarded-host']].map((h) => String(h || '').toLowerCase().replace(/:\d+$/, '').replace(/\.+$/, ''));
-  if (!d || !names.includes(d)) return next();
-  return fromClaude(sender(req)) ? router(req, res, next) : nothing(res);
+  const name = signIn.domain();
+  if (req.headers[CLOUD.toLowerCase()] === undefined) return name && [req.headers.host, req.headers['x-forwarded-host']].some((h) => named(h, name)) ? nothing(res) : next();
+  return name && fromClaude(sender(req)) ? router(req, res, next) : nothing(res);
 };

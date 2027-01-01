@@ -1156,7 +1156,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   } catch (err) { logger.warn({ err: err.message }, 'caddy config: adding management-UI vhost failed'); }
 
   // Claude in the cloud (docs/feature-mcp-cloud.md „Eingang“): a name of its own with a handful of paths, only while it is switched on
-  if (cloudHost && !caddyRoutes[cloudHost]) caddyRoutes[cloudHost] = require('./mcp/cloudDoor').site(appProxy({}, { port: config.app.port }));
+  if (cloudHost && !caddyRoutes[cloudHost]) caddyRoutes[cloudHost] = require('./mcp/cloudDoor').site(appProxy({}, { set: require('./mcp/cloudDoor').says(cloudHost), port: config.app.port }));
 
   // The management under server.<zone> / gc-server.<zone> (wildcard of the
   // VPN zone): these names exist only in the VPN — a request from anywhere
