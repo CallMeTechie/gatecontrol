@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.401.0] — 2027-01-01
+
+### Features
+- Claude Code stellt Adressvergabe, Haus-Failover und WLAN-Wächter ein (#772)
+
+---
+
 ## [1.400.0] — 2027-01-01
 
 ### Features
