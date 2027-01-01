@@ -476,6 +476,38 @@ print("ok" if r==0 else "errno %d"%ctypes.get_errno(),flush=True);time.sleep(60)
         await ok(a.remove(id(c.dir), [id('f')]));
       });
 
+      it('its bin is not in order: the one of root is shown and the rest said, nothing is emptied, entries of root can go one by one', async () => {
+        const c = list.find((x) => x.name === '6 the home');
+        const r = list.find((x) => x.name === '1 only root');
+        const home = world.home('gcwkim');
+        const T = path.join(home, '.local/share/Trash');
+        put(c, 'i'); await ok(a.remove(id(c.dir), [id('i')]));
+        const known = (await a.bin(id(c.dir))).items.find((i) => i.name === 'i').id;
+        const cases = {
+          'others may look into it': [() => fs.chmodSync(T, 0o755), () => fs.chmodSync(T, 0o700)],
+          'an open home': [() => fs.chmodSync(home, 0o777), () => fs.chmodSync(home, 0o755)],
+          'a file in its place': [() => { fs.renameSync(T, `${T}x`); fs.writeFileSync(T, ''); }, () => { fs.rmSync(T); fs.renameSync(`${T}x`, T); }],
+          'nothing allowed to itself': [() => fs.chmodSync(T, 0), () => fs.chmodSync(T, 0o700)],
+        };
+        for (const [what, [spoil, back]] of Object.entries(cases)) {
+          for (const n of ['r1', 'r2']) { put(r, n); await ok(a.remove(id(r.dir), [id(n)])); }
+          const mine = () => rootBin().filter((x) => ['r1', 'r2'].includes(x)).sort();
+          spoil();
+          try {
+            const b = await a.bin(id(c.dir));
+            assert.deepEqual([b.unread, b.items.every((i) => i.whose === 'root'), b.items.filter((i) => ['r1', 'r2'].includes(i.name)).length], ['account_trash', true, 2], what);
+            assert.equal(await codeOf(a.binDo(id(c.dir), 'empty')), 'account_trash', what);
+            assert.deepEqual(mine(), ['r1', 'r2'], what);
+            await ok(a.binDo(id(c.dir), 'remove', [b.items.find((i) => i.name === 'r1').id]));
+            await ok(a.binDo(id(c.dir), 'remove', [b.items.find((i) => i.name === 'r2').id]));
+            assert.deepEqual(mine(), [], what);
+            assert.notEqual(await codeOf(ok(a.binDo(id(c.dir), 'restore', [known]))), 'ok', what);
+          } finally { back(); }
+          assert.ok((await a.bin(id(c.dir))).items.some((i) => i.id === known), what);
+        }
+        await ok(a.binDo(id(c.dir), 'remove', [known]));
+      });
+
       it('its channel is ended by the account: refused until administrator ends, looking goes on, others go on; then it works again', async () => {
         const c = list.find((x) => x.name === '6 the home');
         const t = list.find((x) => x.name === '6 in a closed home');
@@ -522,6 +554,14 @@ print("ok" if r==0 else "errno %d"%ctypes.get_errno(),flush=True);time.sleep(60)
       // no answer at all; on a connection of root's own it may work the next time, with a password it is over until administrator ends
       assert.deepEqual(await go(() => {}), way0.bin ? [null, true, false] : ['account_unclear', false, true]);
       assert.deepEqual(await go((cmd, cb) => setImmediate(cb, new Error('no more sessions'))), way0.bin ? [null, false, false] : ['account_none', false, false]);
+      // an end without a mark, whatever it printed: no word that it cannot; our own mark is one
+      const cmd = (text) => (c, cb) => exec.call(client, `/bin/sh -c '${text}'`, cb);
+      const mark = (c) => /GC-NONE-[0-9a-f]+/.exec(c)[0];
+      const unclear = way0.bin ? [null, true, false] : ['account_unclear', false, true];
+      const none = way0.bin ? [null, false, false] : ['account_none', false, false];
+      for (const text of ['echo "sh: 1: Cannot fork" >&2; exit 2', 'exit 1', 'exit 127', 'echo "sudo: unable to fork" >&2; exit 1', 'kill -9 $$']) assert.deepEqual(await go(cmd(text)), unclear, text);
+      assert.deepEqual(await go((c, cb) => cmd(`echo ${mark(c)}`)(c, cb)), none);
+      if (way0.bin) assert.deepEqual(await go(cmd('echo "gcwadm is not in the sudoers file." >&2; exit 1')), none);
       // one that waited and ended by itself
       if (!way0.bin) return;
       const a = new Accounts(client, root);

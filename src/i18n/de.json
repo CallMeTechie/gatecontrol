@@ -2563,6 +2563,7 @@
   "remote.files.err_account_lost": "Die Verbindung mit den Rechten dieses Kontos ist abgebrochen. Zur Sicherheit wird in seinen Ordnern nichts mehr geändert. Schließe „Dateien“ und öffne es neu.",
   "remote.files.err_account_lost_root": "Die Verbindung mit den Rechten dieses Kontos ist abgebrochen. Zur Sicherheit wird in seinen Ordnern nichts mehr geändert. Beende „Als Administrator“ und starte es neu.",
   "remote.files.err_account_unclear": "Es ließ sich nicht sicher prüfen, welchem Konto dieser Ordner gehört. Deshalb wurde nichts geändert. Versuche es noch einmal.",
+  "remote.files.err_account_trash": "Der Papierkorb dieses Kontos hat unsichere Rechte, oder etwas anderes liegt an seiner Stelle. Deshalb wird er hier nicht angezeigt und nicht geleert. Einträge von root kannst du einzeln löschen.",
   "remote.files.err_root_over": "Die Verbindung war unterbrochen oder der Administrator wurde beendet. Gib das Passwort noch einmal ein, um weiterzumachen.",
   "remote.files.copy_to": "Kopieren nach …",
   "remote.files.move_to": "Verschieben nach …",

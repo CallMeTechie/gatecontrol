@@ -90,7 +90,7 @@ async function checkRoot(client, o) {
 /** The same without sudo, on a connection that is root's own (account.js) → { result } */
 async function direct(client, { timeoutMs = START_MS } = {}, script, use) {
   const id = crypto.randomBytes(12).toString('hex');
-  return { result: await channel(client, 'exec', `/bin/sh -c '${script(`GC-START-${id}`, `GC-NONE-${id}`)}'`, timeoutMs, (ch) => begin(ch, { id, timeoutMs, use })) };
+  return { result: await channel(client, 'exec', `/bin/sh -c '${script(`GC-START-${id}`, `GC-NONE-${id}`)}'`, timeoutMs, (ch) => begin(ch, { id, timeoutMs, use, classify: () => 'protocol' })) }; // ended without a mark: nobody said why
 }
 
 async function throughSudo(client, { password = null, timeoutMs = START_MS, quietMs = QUIET_MS } = {}, script, use) {

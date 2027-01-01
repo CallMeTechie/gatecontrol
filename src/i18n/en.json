@@ -2563,6 +2563,7 @@
   "remote.files.err_account_lost": "The connection with the rights of this account broke off. To be safe, nothing more is changed in its folders. Close “Files” and open it again.",
   "remote.files.err_account_lost_root": "The connection with the rights of this account broke off. To be safe, nothing more is changed in its folders. End “As administrator” and start it again.",
   "remote.files.err_account_unclear": "It could not be checked safely which account this folder belongs to. So nothing was changed. Try again.",
+  "remote.files.err_account_trash": "The bin of this account has unsafe permissions, or something else lies in its place. So it is not shown here and not emptied. You can delete entries of root one by one.",
   "remote.files.err_root_over": "The connection was interrupted or administrator mode was ended. Enter the password again to continue.",
   "remote.files.copy_to": "Copy to …",
   "remote.files.move_to": "Move to …",

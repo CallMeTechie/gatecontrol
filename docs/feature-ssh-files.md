@@ -665,9 +665,16 @@ nichts mehr geändert, auch nicht über root (`account_lost`): „Die Verbindung
 neu.“ Ansehen geht weiter. Eine Änderung, die gerade lief, steht als `unclear` im Protokoll und wird nicht über root zu Ende gebracht. Zeile 5 gilt nur,
 wenn für dieses Konto noch gar kein Versuch begonnen hat.
 
-**Zu langsam ist nicht „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: kein `setpriv`, keine weiteren Kanäle, sudo verweigert. Kommt beim
-Öffnen nur keine Antwort in der Zeit, wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
+**Nur ein ausdrückliches Nein ist „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: die eigene Marke „kein passendes `setpriv`“, keine weiteren
+Kanäle (`exec_refused`) oder eine verständliche Ablehnung von sudo. Alles andere sagt nichts: keine Antwort in der Zeit, ein Ende ohne Marke (etwa kein Speicher oder
+kein Platz für einen weiteren Prozess), `sudo_failed`. Dann wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
 sich ein Vorratskanal nicht nachholen, dann gilt das wie ein verlorener Kanal. Ebenso, wenn ein Vorratskanal von selbst endet, bevor er gebraucht wurde.
+
+**Eine einzelne Anfrage** darf über den Kanal eines Kontos höchstens 60 Sekunden dauern (sonst 200): Wer dort antwortet, läuft mit den Rechten des Kontos und könnte
+Antworten tröpfeln lassen.
+
+**Papierkorb des Kontos nicht brauchbar** (falsche Rechte, offener Heimordner, etwas anderes an seiner Stelle): Die Ansicht zeigt den von root und sagt es dazu
+(`unread: account_trash`). Leeren wird ganz abgelehnt, bevor etwas geleert ist. Einzelne Einträge von root lassen sich weiter entfernen.
 
 **Solange ein Konto verloren ist,** zeigt der Papierkorb an seinen Orten nur den von root und sagt, dass der des Kontos gerade nicht lesbar ist. Leeren wird ganz
 abgelehnt, sonst bliebe einer von beiden unbemerkt voll. Bei direkter root-Anmeldung rät die Seite, „Dateien“ zu schließen und neu zu öffnen.

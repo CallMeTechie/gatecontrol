@@ -798,12 +798,24 @@ class Workspace {
     const bins = await this._bins(s, dir);
     let { no = null } = bins[0];
     const all = (await Promise.all(bins.map(async (b) => {
-      try { return { b, ...await b.trash.list(b.bin) }; } catch (e) { if (!b.by || !b.s.closed || s.closed || this.ended) throw e; no = 'account_lost'; return null; }
+      try { return { b, ...await this._inBinOf(b, b.trash.list(b.bin), true) }; } catch (e) { if (!b.by || s.closed || this.ended || (!b.s.closed && e.code !== 'account_trash')) throw e; no = b.s.closed ? 'account_lost' : e.code; return null; }
     }))).filter(Boolean);
     const items = all.flatMap(({ b, items: l }) => l.map((i) => ({ id: b.mark + i.id, name: show(i.name), from: i.path ? show(paths.split(i.path).dir) : null, at: i.at, own: i.own, type: i.type, size: i.type === 'file' ? i.size : null, ...(bins.length > 1 || no ? { whose: b.by || 'root' } : {}) })));
     if (all.length > 1) items.sort((a, b) => (b.at || 0) - (a.at || 0));
     return { more: all.some((x) => x.more), items, ...(no ? { unread: no } : {}) };
   }
+
+  /**
+   * The bin of an account that others may look into, or where something else lies in its place, is not used. That is not the missing
+   * bin of root, and is said as what it is. `whole`: looking at all of it also fails when the account took the rights from itself.
+   */
+  async _inBinOf(b, p, whole = false) {
+    try { return await p; } catch (e) {
+      if (b.by && !b.s.closed && (e.code === 'no_trash' || (whole && e.code === 'denied'))) throw new SftpError('account_trash');
+      throw e;
+    }
+  }
+
   async binDo(dir, what, ids) {
     this._writing();
     const s = await this._sftp();
@@ -814,19 +826,20 @@ class Workspace {
       let count = 0;
       const failed = [];
       for (const b of bins) {
-        const r = await this._by(b, 'trash_empty', { path: show(b.bin), count: 0 }, async (d) => {
+        // that of the account comes first: is it not in order, nothing at all was emptied
+        const r = await this._inBinOf(b, this._by(b, 'trash_empty', { path: show(b.bin), count: 0 }, async (d) => {
           const x = await b.trash.empty(b.bin, { onEntry: () => { d.count++; } });
           if (x.failed.length) d.left = x.failed.length;
           return x;
-        });
+        }), true);
         count += r.removed;
         failed.push(...r.failed.map((f) => ({ ...f, id: b.mark + f.id })));
       }
       return { count, failed };
     }
     const of = (id) => { const b = bins.find((x) => (x.mark ? id.startsWith(x.mark) : !/^\d+~/.test(id))); if (!b) throw new SftpError(no || 'not_found'); return [b, id.slice(b.mark.length)]; };
-    if (what === 'restore') return this._each(s, ids, (id) => { const [b, i] = of(id); return this._by(b, 'restore', { path: this._inBin(b.bin, i) }, async (d) => { d.path = show(await b.trash.restore(b.bin, i)); }); }, { read: String });
-    if (what === 'remove') return this._each(s, ids, (id) => { const [b, i] = of(id); return this._by(b, 'trash_remove', { path: this._inBin(b.bin, i) }, (d) => b.trash.remove(b.bin, i, () => { d.count = (d.count || 0) + 1; })); }, { read: String, together: TOGETHER });
+    if (what === 'restore') return this._each(s, ids, (id) => { const [b, i] = of(id); return this._inBinOf(b, this._by(b, 'restore', { path: this._inBin(b.bin, i) }, async (d) => { d.path = show(await b.trash.restore(b.bin, i)); })); }, { read: String });
+    if (what === 'remove') return this._each(s, ids, (id) => { const [b, i] = of(id); return this._inBinOf(b, this._by(b, 'trash_remove', { path: this._inBin(b.bin, i) }, (d) => b.trash.remove(b.bin, i, () => { d.count = (d.count || 0) + 1; }))); }, { read: String, together: TOGETHER });
     throw new SftpError('invalid');
   }
   _inBin(bin, i) { return show(paths.join(paths.join(bin, 'files'), paths.nameOfId(i.split('.')[0]))); }
