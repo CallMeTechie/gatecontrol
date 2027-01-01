@@ -766,6 +766,39 @@ function touch(r, now = Date.now()) {
   db().prepare('UPDATE plugin_media SET accessed_at = ? WHERE id = ?').run(new Date(now).toISOString(), r.id);
 }
 
+/** How large the file is there. */
+function sizeThere(r) { return r.remote_size != null ? r.remote_size : (r.stored_form === 'files' ? r.bytes : media().sealedSize(r.bytes)); }
+
+// "a-b plugin/area" → { at, same }: asked again after a while, a folder may have been mounted meanwhile
+const places = new Map();
+const PLACE_KEEP_MS = 60 * 1000;
+/**
+ * Is the folder of an area the same one at two targets, whatever they are called and however they are reached? A small file put there by one of
+ * them is seen by the other, tried both ways (one of them may answer from a list of its own). Throws when it cannot be found out.
+ */
+async function samePlace(a, b, { plugin, area }) {
+  if (a === b) return true;
+  const k = `${Math.min(a, b)}-${Math.max(a, b)} ${rootOf(plugin, area)}`;
+  const was = places.get(k);
+  if (was && Date.now() - was.at < PLACE_KEEP_MS) { if (was.error) throw was.error; return was.same; }
+  const same = await seenByBoth(await driverFor(a), await driverFor(b), rootOf(plugin, area)).catch((error) => { places.set(k, { at: Date.now(), error }); throw error; });
+  if (places.size > 1000) places.clear();
+  places.set(k, { at: Date.now(), same });
+  return same;
+}
+async function seenByBoth(x, y, root) {
+  for (const [d, other] of [[x, y], [y, x]]) {
+    const key = `${root}/${HIDDEN}/check-${crypto.randomBytes(8).toString('hex')}`;
+    const data = crypto.randomBytes(32);
+    try {
+      await d.put(key, { length: data.length, open: () => Readable.from([data]) });
+      const h = await other.head(key);
+      if (h && h.size === data.length) return true;
+    } finally { await d.remove(key).catch(() => { /* a few bytes stay */ }); }
+  }
+  return false;
+}
+
 /**
  * Plaintext bytes start…end of a file without a local copy: a readable file
  * straight from the target; a sealed one by its chunks (a target that reads
@@ -849,7 +882,29 @@ function kick() {
   setImmediate(() => { tick().catch((e) => logger.warn({ err: e.message }, 'plugin media areas: worker failed')); });
 }
 
+/**
+ * The same key of a file at another target: it was moved there. → null: nothing in the way · 'same': both targets are one place, the key is
+ * the file · 'unsure': cannot be found out now, or it is not there as it should be — nothing is deleted
+ */
+async function leftElsewhere(g) {
+  const at = db().prepare('SELECT * FROM plugin_media WHERE target_id = ? AND remote_key = ? LIMIT 1');
+  for (const r of db().prepare('SELECT id FROM storage_targets WHERE id <> ?').all(g.target_id).map((t) => at.get(t.id, g.remote_key)).filter(Boolean)) {
+    if (!healthy(r.target_id) || retiredAt(r.target_id)) return 'unsure';
+    try {
+      if (await samePlace(g.target_id, r.target_id, r)) return 'same';
+      const h = await (await driverFor(r.target_id)).head(r.remote_key);
+      if (!h || h.size !== sizeThere(r)) return 'unsure';
+    } catch (e) {
+      logger.debug({ err: e.message, target: g.target_id }, 'plugin media areas: a deletion waits');
+      return 'unsure';
+    }
+  }
+  return null;
+}
+const retryMs = (attempts) => Math.min(6 * 3600, 60 * 2 ** Math.min(attempts, 9)) * 1000;
+
 async function processGone(deadline) {
+  const later = db().prepare('UPDATE plugin_media_gone SET attempts = ?, next_at = ? WHERE id = ?');
   const due = db().prepare(`SELECT * FROM plugin_media_gone WHERE next_at <= ? AND target_id NOT IN ${RETIRED_SQL} ORDER BY id LIMIT 50`).all(nowIso());
   for (const g of due) {
     if (Date.now() > deadline) return;
@@ -860,15 +915,16 @@ async function processGone(deadline) {
       continue;
     }
     if (!healthy(g.target_id)) continue;
+    const left = await leftElsewhere(g);
+    if (left === 'same') { db().prepare('DELETE FROM plugin_media_gone WHERE id = ?').run(g.id); continue; }
+    if (left === 'unsure') { later.run(g.attempts + 1, new Date(Date.now() + retryMs(g.attempts + 1)).toISOString(), g.id); continue; }
     try {
       const d = await driverFor(g.target_id);
       await d.remove(g.remote_key);
       db().prepare('DELETE FROM plugin_media_gone WHERE id = ?').run(g.id);
       noteSuccess(g.target_id);
     } catch (e) {
-      const attempts = g.attempts + 1;
-      const wait = Math.min(6 * 3600, 60 * 2 ** Math.min(attempts, 9)) * 1000;
-      db().prepare('UPDATE plugin_media_gone SET attempts = ?, next_at = ? WHERE id = ?').run(attempts, new Date(Date.now() + wait).toISOString(), g.id);
+      later.run(g.attempts + 1, new Date(Date.now() + retryMs(g.attempts + 1)).toISOString(), g.id);
       if (isTargetError(e)) noteFailure(g.target_id, e);
     }
   }
@@ -920,6 +976,21 @@ async function transfer(r, want, form) {
     if (!ok.changes) gone(want, wantKey); // deleted meanwhile
     noteSuccess(want);
     return;
+  }
+  // the other target is the same place: it lies there already. Not known (one of them does not answer): copied as usual
+  if (from != null && from !== want && r.stored_form === form && healthy(from) && !retiredAt(from) && await samePlace(from, want, r).catch(() => false) && await settled()) {
+    const ok = db().prepare(`UPDATE plugin_media SET target_id = ?, remote_key = ?, missing_since = NULL, push_error = NULL
+      WHERE id = ? AND target_id IS ? AND remote_key IS ?`).run(want, wantKey, r.id, from, fromKey);
+    if (!ok.changes) gone(want, wantKey); // deleted meanwhile
+    noteSuccess(want);
+    return;
+  }
+  // → is it at its key there now?
+  async function settled() {
+    const h = await d.head(fromKey);
+    if (!h || h.size !== sizeThere(r)) return false;
+    if (fromKey !== wantKey) { if (typeof d.move !== 'function') return false; await d.move(fromKey, wantKey); }
+    return true;
   }
   let cur = r;
   if (cur.local === 0) {
@@ -1108,6 +1179,7 @@ async function evict() {
     WHERE pm.local = 1 AND pm.target_id IS NOT NULL AND pm.missing_since IS NULL AND pm.target_id NOT IN ${AT_RISK_SQL} AND ${IN_PLACE_SQL}
     ORDER BY COALESCE(pm.accessed_at, pm.created_at) ASC LIMIT 1000`).all();
   const drop = db().prepare('UPDATE plugin_media SET local = 0 WHERE id = ?');
+  const dying = new Set(db().prepare('SELECT remote_key FROM plugin_media_gone').all().map((g) => g.remote_key));
   const s = slicer();
   const deadline = Date.now() + TICK_BUDGET_MS;
   const scan = new Set(); // "plugin/area" where a readable file is not on the target: looked at once
@@ -1115,6 +1187,8 @@ async function evict() {
   for (const c of cands) {
     if (used <= limit || Date.now() > deadline) break;
     if (fetching.has(c.id) || atRisk(c.target_id)) continue;
+    // something under its key is still to be deleted at another target: first that, it may be the same place
+    if (dying.has(c.remote_key)) continue;
     await s.pause();
     if (!(await confirmed(c, scan))) continue;
     if (fetching.has(c.id) || atRisk(c.target_id)) continue;
@@ -1140,8 +1214,7 @@ async function confirmed(c, scan, now = Date.now()) {
     if (isTargetError(e)) { noteFailure(c.target_id, e); return false; }
     h = null;
   }
-  const size = c.remote_size != null ? c.remote_size : (c.stored_form === 'files' ? c.bytes : media().sealedSize(c.bytes));
-  if (h && h.size === size) { unconfirmed.delete(c.id); return true; }
+  if (h && h.size === sizeThere(c)) { unconfirmed.delete(c.id); return true; }
   if (unconfirmed.size > 10000) unconfirmed.clear();
   unconfirmed.set(c.id, now);
   logger.warn({ plugin: c.plugin, media: c.id }, 'plugin media areas: the storage target does not have this file — its copy here stays');
@@ -2015,7 +2088,8 @@ module.exports = {
   removeAllOf, usageProvider, exportAreas, importAreas, healthy, noteFailure, noteSuccess,
   _setDriverForTest: (fn) => { driverOverride = fn; drivers.clear(); },
   retire, reactivate, removeForGood, runRemovals, lostFiles, retiredAt, atRisk, targetUsage, unavailable, restore,
-  _resetHealthForTest: () => {
+  samePlace, _resetHealthForTest: () => {
+    places.clear();
     health.clear();
     healthLoaded = true;
     db().prepare('UPDATE storage_targets SET failing_since = NULL, failing_error = NULL, failing_alerted = 0').run();
