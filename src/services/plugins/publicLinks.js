@@ -217,6 +217,13 @@ function iso(ms) { return new Date(ms).toISOString(); }
 /** Has the file used up its downloads? */
 function fileUsedUp(link, f) { return link.max_downloads != null && f.downloads >= link.max_downloads; }
 
+/** The area a folder or upload link was made for, or null: one with the same name that was made later is another one. */
+function areaOf(link) {
+  const a = areas().rowOf(link.plugin, link.area);
+  // (the area's time has no fractions of a second and says no zone: it is UTC)
+  return a && Date.parse(`${String(a.created_at).replace(' ', 'T')}Z`) > Date.parse(link.created_at) ? null : a || null;
+}
+
 /**
  * 'active' | 'revoked' | 'locked' | 'expired' | 'used' (every file used up) |
  * 'gone' (a file was deleted, the link's area is gone).
@@ -225,7 +232,7 @@ function stateOf(link, files, now = Date.now()) {
   if (link.revoked_at) return 'revoked';
   if (link.locked_at) return 'locked';
   if (link.no_expiry ? !unlimitedAllowed(link.plugin) : Date.parse(link.expires_at) <= now) return 'expired';
-  if (link.kind === 'folder' || link.kind === 'upload') return areas().rowOf(link.plugin, link.area) ? 'active' : 'gone';
+  if (link.kind === 'folder' || link.kind === 'upload') return areaOf(link) ? 'active' : 'gone';
   if (files.some((f) => f.bytes == null)) return 'gone';
   if (files.length && files.every((f) => fileUsedUp(link, f))) return 'used';
   return 'active';
@@ -452,6 +459,11 @@ function revokeForMedia(pluginId, mediaIds) {
   const upd = db().prepare(`UPDATE plugin_public_links SET revoked_at = COALESCE(revoked_at, ?)
     WHERE plugin = ? AND token_hash IN (SELECT token_hash FROM plugin_public_link_files WHERE media_id = ?)`);
   for (const id of mediaIds) upd.run(t, pluginId, id);
+}
+
+/** Area `area` is removed (mediaAreas.remove): the links into it end. */
+function revokeForArea(pluginId, area) {
+  db().prepare('UPDATE plugin_public_links SET revoked_at = ? WHERE plugin = ? AND area = ? AND revoked_at IS NULL').run(iso(Date.now()), pluginId, area);
 }
 
 /** The plugin is uninstalled: its links end (rows go, "Alles löschen" or not). */
@@ -868,7 +880,7 @@ module.exports = {
   LinkError, TOKEN_RE, KINDS, MODES, FILES_MAX, FILES_BYTES_MAX, TITLE_MAX, NOTE_MAX, TTL_MAX_MS, PIN_FAILURES_MAX, UNLOCK_COOKIE, RESUME_COOKIE, VISITOR_COOKIE,
   RESUME_WINDOW_MS, SETTING, SETTING_UNLIMITED, FOLDER_ZIP_FILES_MAX,
   declared, allowed, setAllowed, unlimitedAllowed, setUnlimitedAllowed, enabled, publicBase, hashToken, filePath,
-  create, list, get, revoke, events, uploads, revokeForMedia, removeAll,
+  create, list, get, revoke, events, uploads, revokeForMedia, revokeForArea, removeAll,
   resolve, senderName, unlockCookie, unlocked, visitor, shortIp, noteOpen, tryPin, resumeCookie, mayResume, countDownload, noteFolderDownload, fileUsedUp,
   folderPath, listFolder, filesBelow, folderFile, upload, uploadTypeAllowed, visitorUploads,
   sweep, activeCount, stateOf,

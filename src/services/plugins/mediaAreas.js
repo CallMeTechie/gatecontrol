@@ -193,13 +193,16 @@ function ensure(plugin, area, opts = {}) {
   return info(plugin.id, area);
 }
 
-/** gc.media.areas.remove(area) — only an empty area. → true when it existed. */
+/** gc.media.areas.remove(area) — only an empty area; its public links end. → true when it existed. */
 function remove(plugin, area) {
   const a = rowOf(plugin.id, area);
   if (!a) return false;
   if (db().prepare('SELECT 1 FROM plugin_media WHERE plugin = ? AND area = ? LIMIT 1').get(plugin.id, area)) throw new AreaError('not_empty', 'the area still has files');
-  db().prepare('DELETE FROM plugin_media_areas WHERE plugin = ? AND area = ?').run(plugin.id, area);
-  db().prepare('DELETE FROM plugin_media_changes WHERE plugin = ? AND area = ?').run(plugin.id, area);
+  db().transaction(() => {
+    require('./publicLinks').revokeForArea(plugin.id, area);
+    db().prepare('DELETE FROM plugin_media_areas WHERE plugin = ? AND area = ?').run(plugin.id, area);
+    db().prepare('DELETE FROM plugin_media_changes WHERE plugin = ? AND area = ?').run(plugin.id, area);
+  })();
   return true;
 }
 

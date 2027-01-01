@@ -343,7 +343,7 @@ describe('folder links', () => {
     assert.match(r.text, /leer|empty/i);
     assert.equal((await gc('media.areas.remove', 'tmp')).ok, true);
     await pub().get(`/s/${t}`).expect(410);
-    assert.equal((await gc('publicLinks.get', t)).result.state, 'gone');
+    assert.equal((await gc('publicLinks.get', t)).result.state, 'revoked');
   });
 });
 
@@ -512,5 +512,35 @@ describe('shortIp', () => {
     assert.equal(links.shortIp('fe80::1%eth0'), 'fe80:0:0::');
     assert.equal(links.shortIp('not an ip'), null);
     assert.equal(links.shortIp(null), null);
+  });
+});
+
+describe('a link and its area', () => {
+  const state = async (l) => (await gc('publicLinks.get', tokenOf(l.url))).result.state;
+  const ensure = async (area) => { const r = await gc('media.areas.ensure', area, { label: area }); assert.equal(r.ok, true, JSON.stringify(r)); };
+  const open = (l) => pub().get(`/s/${tokenOf(l.url)}`);
+
+  it('ends with it, also when there is one of that name again', async () => {
+    await ensure('runde');
+    await ensure('andere');
+    const [folder, upload, other] = [await create({ kind: 'folder', area: 'runde' }), await create({ kind: 'upload', area: 'runde', path: 'Eingang' }), await create({ kind: 'folder', area: 'andere' })];
+    assert.equal(await state(folder), 'active');
+    assert.equal((await gc('media.areas.remove', 'runde')).result, true);
+    await ensure('runde');
+    assert.deepEqual([await state(folder), await state(upload), await state(other)], ['revoked', 'revoked', 'active']);
+    assert.notEqual((await open(folder)).status, 200);
+    assert.equal((await open(other)).status, 200);
+    assert.equal(await state(await create({ kind: 'folder', area: 'runde' })), 'active');
+  });
+
+  it('an area that was made after the link is another one; the same second counts as before', async () => {
+    await ensure('spaeter');
+    const l = await create({ kind: 'folder', area: 'spaeter' });
+    const made = (sec) => db().prepare("UPDATE plugin_media_areas SET created_at = datetime('now', ?) WHERE plugin = ? AND area = 'spaeter'").run(`${sec} seconds`, PID);
+    made(-5);
+    assert.equal(await state(l), 'active');
+    made(60);
+    assert.equal(await state(l), 'gone');
+    assert.notEqual((await open(l)).status, 200);
   });
 });
