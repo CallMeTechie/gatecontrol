@@ -34,7 +34,8 @@ const OTHER = Object.freeze({
   dialog: ['GET /cloud-accounts/drafts/:id', 'GET /cloud-accounts/folders', 'GET /gateways/:id/netwatch/devices/:deviceId/forget', 'GET /logs/events/export/preview', 'GET /settings/restore/run/:id', 'GET /gateways/:id/from-backup'],
   // the same is in another function; asked for by its key or number, it would answer „is there one with …?“ about hidden text
   // several addresses at once: one step for each, so that the person sees every one of them
-  covered: ['GET /logs/events/item', 'GET /logs/problems/item', 'POST /routes/batch', 'POST /routes/relocate', 'PUT /routes/:id/toggle', 'POST /settings/route-guard/routes/:id/vpn-only', 'PUT /gateways/:id/wlan/devices/:mac/name'],
+  // members of a group of gateways: always the whole list with its order; into a group goes an address by its target
+  covered: ['POST /gateway-pools/:id/members', 'PUT /gateway-pools/:id/members/:peerId', 'DELETE /gateway-pools/:id/members/:peerId', 'DELETE /gateway-pools/:id', 'POST /gateway-pools/:id/migrate-routes', 'GET /logs/events/item', 'GET /logs/problems/item', 'POST /routes/batch', 'POST /routes/relocate', 'PUT /routes/:id/toggle', 'POST /settings/route-guard/routes/:id/vpn-only', 'PUT /gateways/:id/wlan/devices/:mac/name'],
   // GET, but it does something (makes the key pair when there is none): looked at like a change (pending until then)
   acts: ['GET /settings/backup/ssh-key', 'GET /settings/vpn-cert/test', 'GET /tls/preflight/:host', 'GET /peers/:id/support-bundles/:bundleId'],
   // pages of the handbook: long HTML for people

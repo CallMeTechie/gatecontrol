@@ -57,6 +57,7 @@ require('../../src/services/assistant/plans/actions/loginGate').svc.request = as
   if (bent) for (const s of Object.values(live.apps.http.servers)) s.routes.unshift({ match: [{ host: [q.name] }], handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: '10.8.0.2:8080' }] }] });
   return web.serve(live, q, web.fromDb(db()));
 };
+let alone; // the gateway before the second one came
 async function control(b) {
   const s = await stub;
   if (b.init) {
@@ -195,6 +196,25 @@ async function control(b) {
       house: { stage: 'off', vip: '192.168.1.10', members: [house], devices: [{ mac: '02:00:00:00:00:52', ip: '192.168.1.52', name: 'Spielkonsole', via: 'A' }] }, wlanguard: { enabled: true } }), house);
     db().prepare('UPDATE gateway_meta SET alive = 0 WHERE peer_id = ?').run(house);
     ids = { console: Number(game), tv: Number(tv) };
+  }
+  if (b.claude && b.claude.pool) { // a second gateway that takes over, and a newer version of the software
+    const first = db().prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id;
+    require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, l4_routes: -1, gateway_http_targets: -1, gateway_peers: -1, gateway_pools: true, gateway_pools_limit: -1, api_tokens: true, route_auth: true });
+    const second = (await require('../../src/services/gateways').createGateway({ name: 'pi-garten' })).peer.id;
+    const pool = require('../../src/services/gatewayPool');
+    const id = Number(pool.createPool({ name: 'Zuhause', mode: 'failover', failback_cooldown_s: 180 }));
+    [first, second].forEach((x, i) => pool.addMember(id, x, i + 1));
+    db().prepare("INSERT INTO routes (domain, target_ip, target_port, target_kind, target_pool_id, target_lan_host, target_lan_port, enabled, route_type) VALUES ('bilder.example.com', '', 80, 'gateway', ?, '192.168.1.30', 80, 1, 'http')").run(id);
+    alone = db().prepare('SELECT last_health, alive, last_seen_at, peer_id FROM gateway_meta WHERE peer_id = ?').get(first);
+    for (const x of [first, second]) db().prepare('UPDATE gateway_meta SET last_health = ?, alive = 1, last_seen_at = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { gateway_version: '1.30.0', state_dir_writable: true } }), Date.now(), x);
+    require('../../src/services/gatewayRelease').getLatestVersion = () => '1.31.0';
+    ids = { pool: id, second };
+  }
+  if (b.claude && b.claude.pool === false) { // … and as it was before
+    db().prepare("DELETE FROM routes WHERE domain = 'bilder.example.com'").run();
+    db().prepare('DELETE FROM gateway_pools').run();
+    db().prepare("DELETE FROM peers WHERE name = 'pi-garten'").run();
+    db().prepare('UPDATE gateway_meta SET last_health = ?, alive = ?, last_seen_at = ? WHERE peer_id = ?').run(...Object.values(alone));
   }
   if (b.claude && b.claude.hears) { // a device of the person that gets notifications
     const a = require('../../src/services/mcp/store').accesses()[0];

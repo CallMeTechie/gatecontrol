@@ -335,6 +335,12 @@ module.exports = (ctx) => {
         await look('home.house_settings', { gateway: ids.gateway, month_mb: 5000, guests: true }, 'Der Tarif hat jetzt mehr Volumen.', ['Haus-Failover einstellen', '5000 MB', 'für das ganze Heimnetz'], '54-haus');
         await look('home.wlan_guard_switch', { gateway: ids.gateway, on: false }, 'Es kommen zu viele Meldungen.', ['WLAN-Wächter ausschalten', 'meldet das danach niemand mehr'], '55-wlan-waechter');
         await look('home.tv_to_household', { tv: more.tv }, 'Der Fernseher steht im Wohnzimmer.', ['tv-wohnzimmer', 'nicht mehr zu sehen', 'filme.example.com', 'fotos.example.com', 'Wer vor dem Fernseher sitzt', 'nur von Hand'], '48-fernseher');
+        // ── Gateways that take over for each other ──
+        const { ids: group } = await world({ claude: { pool: true } });
+        await look('gateways.update', { id: ids.gateway }, 'Es gibt eine neue Version.', ['Gateway aktualisieren', '1.30.0', '1.31.0', 'pi-garten', 'einige Minuten weg', 'vergibt zu Hause die Adressen', 'das Internet fehlen'], '60-gateway-update');
+        await look('pools.gateways', { pool: group.pool, gateways: `${group.second},${ids.gateway}` }, 'Das neue Gateway ist schneller.', ['Gateways eines Verbunds ändern', 'Arbeitet normalerweise', 'Springt ein', 'Das gilt sofort'], '61-verbund-reihenfolge');
+        await look('pools.dissolve', { name: 'Zuhause', to: group.second }, 'Das alte Gateway kommt weg.', ['Gateway-Verbund auflösen', 'Führt danach über', 'hängt danach an diesem einen Gateway', 'lässt sich nicht zurücknehmen'], '62-verbund-weg');
+        await world({ claude: { pool: false } });
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));

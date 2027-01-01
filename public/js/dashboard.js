@@ -820,7 +820,12 @@
         if (window.showToast) window.showToast(queued ? t('dashboard.gw_update_started') : t('dashboard.gw_update_refused'), queued ? 'success' : 'error');
         run('gateways');
       });
-    }).catch(function (err) { b.disabled = false; console.warn('[dashboard] gateway update failed', err); });
+    }).catch(function (err) {
+      b.disabled = false;
+      // another gateway of the pool is at it: says so
+      if (err && err.data && err.data.code && window.showToast) window.showToast(err.message, 'error');
+      else console.warn('[dashboard] gateway update failed', err);
+    });
   });
 
   // ─── Certificates (tile) ─────────────────────────────────────────────────

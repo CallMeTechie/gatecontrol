@@ -10,7 +10,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden** |
 | D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
 | E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | E1 **vorhanden**: Ablauf, Bestätigungsseite, Protokoll mit „Rückgängig“ und zwei Funktionen (`peers.rename`, `routes.switch`). E2 **vorhanden**: Webadresse anlegen und schließen (`web.js`), „Lieber mit Anmeldung davor“, Domain je Zugang, Bremse (`brake.js`), Migration 188 |
-| F | die übrigen Funktionen, in Gruppen | F1 **vorhanden**: Geräte und Gateways im Alltag (`devices.js`, `gateways.js`). F2 **vorhanden**: Webadressen und Hosts (`addresses.js`, `hosts.js`). F3 **vorhanden**: Wer hineinkommt (`entrance.js`). F4 **vorhanden**: Heimnetz im Alltag (`home.js`). F5 bis F12 geplant |
+| F | die übrigen Funktionen, in Gruppen | F1 **vorhanden**: Geräte und Gateways im Alltag (`devices.js`, `gateways.js`). F2 **vorhanden**: Webadressen und Hosts (`addresses.js`, `hosts.js`). F3 **vorhanden**: Wer hineinkommt (`entrance.js`). F4 **vorhanden**: Heimnetz im Alltag (`home.js`). F5a, F5b **vorhanden**. F6 **vorhanden**: Verbünde und Gateway-Update (`pools.js`, `updates.js`). F5c, F7 bis F12 geplant |
 | G | Persönliches je Art, Zugriff auf Zeit | fertig |
 | H | Funktionen der Plugins | geplant |
 
@@ -287,7 +287,7 @@ Prüfstein und Test: Kommt das Gerät einer anderen Person, ändert sich keine `
 - **Prüfen** geht je Gateway höchstens alle 30 Sekunden, der **Selbsttest** alle 10 Minuten (`too_soon`), egal wie viele Zugänge fragen.
 - **Prüfwert:** `place.deviceSum`, die ganze Zeile des Geräts, sein Teil als Gateway, seine Regeln und Verbünde, ohne Messwerte. Jede Funktion, die ein Gerät nennt, benutzt ihn.
 
-Noch nicht aufrufbar bleiben hier: die Einstellungen der Suche im Heimnetz, Support-Pakete anfordern, die Tag-Liste selbst, gescheiterte Updates verwerfen.
+Noch nicht aufrufbar bleiben hier: die Einstellungen der Suche im Heimnetz, Support-Pakete anfordern, die Tag-Liste selbst.
 
 ### Heimnetz (F4)
 
@@ -362,6 +362,27 @@ Alles fragt immer, auch im Vollzugriff. Ein- und Ausschalten der Adressvergabe u
 - **Ohne „persönlich“** sagt niemand vorab, dass ein Gerät eine Adresse hat oder ein Gerät von Gästen ausgewählt ist: Die Person wird gefragt und liest, dass es so nicht geht.
 - **Geräte** (feste Adresse, Haus-Failover, beobachtet) brauchen „persönlich“. Listen schickt GateControl ganz: Was andere Geräte betrifft, bleibt.
 - **Nur in GateControl selbst:** eigene DNS-Server für die Geräte und die Auswahl der eigenen Funknetze für den Sensor.
+
+### Verbünde und Gateway-Update (F6)
+
+Alles fragt immer, auch im Vollzugriff. Bereich „Geräte und Gateways“.
+
+| Funktion | Rückweg |
+|---|---|
+| `pools.create` (mit Gateways in ihrer Reihenfolge) | auflösen |
+| `pools.settings` (Name, Arbeitsweise, Verteilung, Wartezeit, Hinweis bei Ausfall, ein und aus) | alte Werte |
+| `pools.gateways` (die ganze Liste in ihrer Reihenfolge) | alte Liste |
+| `pools.dissolve` | neu anlegen; keiner, wenn etwas darüber führte oder er aus war |
+| `gateways.update` | keiner; steht allein in seiner Anfrage |
+| `gateways.update_seen` | keiner |
+| `gateways.down_after`, `gateways.port` | alte Werte |
+
+- **Nie zwei zugleich** (`services/gatewayUpdateOrder.js`): Solange ein Gateway desselben Verbunds oder Heimnetzes ein Update macht oder danach noch nicht wieder arbeitet, lehnt `POST /gateways/:id/update` ab (`409 partner_updating`), für Claude und für die Seite. Nach `UPDATE_TIMEOUT_MS` (15 Minuten) zählt es nicht mehr.
+  Geprüft wird beim Vorlegen, direkt vor dem Ausführen und im Endpunkt selbst, auch während er noch auf die Antwort des Gateways wartet.
+- **Die Seite nennt** Version vorher und nachher, wer einspringt, ob das Gateway die Adressen vergibt und ob das Internet zu Hause fehlen kann (`gatewayGoesOn`). Ob ein Gateway gerade erreichbar ist, steht als Hinweis da und gehört nicht zum Prüfwert.
+- **Verbund mit Mitgliedern** entsteht ganz oder gar nicht. Bestätigt ein Gateway die neuen Einstellungen nicht in 10 Sekunden, ist es gespeichert, aber `needs_attention` (`gateway_silent`); zurücknehmen geht.
+- **Weiterleitungen** kommen einzeln in einen Verbund, mit `addresses.*` und `hosts.*` (`group`). Die Sammelaktion `migrate-routes` und die einzelnen Endpunkte für Mitglieder sind `covered`.
+- **Port:** GateControl stellt ihn nur bei sich um.
 
 ### Webadressen und Hosts (F2)
 

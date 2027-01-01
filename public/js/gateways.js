@@ -2027,7 +2027,9 @@
       fetch('/api/v1/gateways/' + encodeURIComponent(id) + '/update', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf } })
         .then(function (r) { return r.json(); })
         .then(function (j) {
-          if (j.reason === 'cooldown') {
+          if (j.ok === false && j.code) { // another one is at it
+            D.alert({ message: j.error, danger: true });
+          } else if (j.reason === 'cooldown') {
             if (typeof window.showToast === 'function') {
               window.showToast(T('gateways.update_cooldown', 'Update auf Cooldown — bitte später erneut versuchen'), 'error');
             }

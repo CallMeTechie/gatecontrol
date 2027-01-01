@@ -343,10 +343,20 @@ router.post('/:id/update', async (req, res) => {
   if (!tel.state_dir_writable) {
     return res.status(409).json({ ok: false, error: 'not_migrated' });
   }
+  // never together with one that takes over for it (services/gatewayUpdateOrder.js)
+  const order = require('../../services/gatewayUpdateOrder');
+  if (order.updating(id)) return res.status(409).json({ ok: false, error: req.t('gateways.update_already'), code: 'updating' });
+  const other = order.busyPartner(id);
+  if (other) return res.status(409).json({ ok: false, error: req.t('gateways.update_partner', { name: other.name }), code: 'partner_updating' });
   const gateways = require('../../services/gateways');
   const requestId = crypto.randomUUID();
   const target = gateways._normalizeTargetVersion(require('../../services/gatewayRelease').getLatestVersion());
-  const r = await gateways.notifySelfUpdate(id, { request_id: requestId, target_version: target });
+  const begun = order.begin(id);
+  let r;
+  try {
+    r = await gateways.notifySelfUpdate(id, { request_id: requestId, target_version: target });
+    if (r && r.ok !== false && r.skipped !== 'cooldown') gateways.markUpdateRequested(id, requestId, target);
+  } finally { begun(); }
   if (r && r.skipped === 'cooldown') {
     return res.json({ ok: true, queued: false, reason: 'cooldown' });
   }
@@ -356,7 +366,6 @@ router.post('/:id/update', async (req, res) => {
     // the full timeout). Surface unreachable immediately; the admin retries.
     return res.json({ ok: true, queued: false, reason: 'unreachable' });
   }
-  gateways.markUpdateRequested(id, requestId, target);
   try { liveState.publishChanges([id]); } catch (err) { logger.debug({ err: err.message, peerId: id }, 'live state publish failed'); }
   require('../../services/activity').log('gateway_update_requested',
     `Gateway ${id} update requested (target ${target || 'latest'})`,

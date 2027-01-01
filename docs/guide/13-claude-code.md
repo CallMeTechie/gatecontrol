@@ -43,7 +43,7 @@ You set for every area what applies:
 | Looking things up | State, lists, logs | Alone, Off |
 | Web addresses, only in the VPN | making and closing them for this computer | Alone, Ask, Off |
 | Opening to the internet | Making, changing, switching and deleting web addresses and hosts; saying who gets in | Ask, Off |
-| Devices and gateways | Changing names, notes, tags and locations, checking gateways, switching devices on and off | Alone, Ask, Off |
+| Devices and gateways | Changing names, notes, tags and locations, checking and updating gateways, setting up groups of gateways, switching devices on and off | Alone, Ask, Off |
 | Home network | Renaming sensors, looking for devices and printers, measuring Zigbee and Wi-Fi, switching functions of a gateway, setting up the DNS filter, address assignment, backup line and Wi-Fi guard | Alone, Ask, Off |
 | Server and protection | Change the DNS servers for all devices, on trial | Ask, Off |
 
@@ -69,6 +69,22 @@ them on.
 If Claude can do more in an area after an update, it asks there again until you
 choose “Alone” anew. If it changes very much in a short time, it asks about
 everything until you confirm something.
+
+### Updating and grouping gateways
+
+On the page “Gateways” a **group of gateways** is called **pool**: when one gateway fails, the
+next one takes over. Claude can make, change and dissolve groups, and update the software of a
+gateway. It **always** asks for that, also when the area is set to “Alone” or you have given it
+access for a while.
+
+- **Update:** the gateway is away for some minutes afterwards. The page tells you before whether
+  the internet may be missing at home, and which gateway takes over meanwhile.
+- **Never two at once:** GateControl updates gateways of the same group or home one after the
+  other. The next one only goes when the first one works again. This also holds when you press
+  “Update” yourself.
+- **Dissolving a group:** web addresses that lead through it depend on a single gateway
+  afterwards. This cannot be taken back.
+- **Port of a gateway:** only change it when it is set the same way at the gateway itself.
 
 ### In the home network
 
