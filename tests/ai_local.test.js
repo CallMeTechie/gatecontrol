@@ -327,6 +327,10 @@ describe('gc.ai with the local AI', () => {
 
   it('"Nur für private Inhalte": Mail local and never to the cloud, other plugins as before', async () => {
     await put(AI + '/local/use', { use: 'private' }).expect(200);
+    // gc.ai.status().recipients: a plugin may only say that nothing leaves the house when that is so
+    const who = (id) => require('../src/services/ai').status(require('../src/services/plugins/registry').get(id)).recipients;
+    assert.deepEqual(who(MAIL), [{ name: null, local: true }]);
+    assert.deepEqual(who(OTHER).map((x) => x.local), [false, true], 'the local AI takes over with the budget used up');
     let r = (await extract(MAIL)).result;
     assert.equal(r.provider, 'local');
     assert.equal(lastRow().route, 'private');
