@@ -20,9 +20,10 @@
 //   run(params, now, ctx)    instead of call, when it takes several steps; ctx.call(route, { params, body }) is an endpoint
 //   clean(params, ctx)       the same in one spelling, throws McpError params. ctx.undo: it leads back, take it as it is
 //   notFrom(params)          numbers of devices nobody may confirm it from: it would cut off their own way back
-//   notes(params, { access, who })  what is true for whoever looks right now, as words of mcp.warn.*; shown, not confirmed
+//   notes(params, { access, who })  what is true for whoever looks right now, as words of mcp.warn.*; shown, not confirmed;
+//                            [word, { values }] when it says something about a value
 //   behindSignIn(params)        the same with a login in front, null when it has one or needs none
-//   reached(params, now, before)  does the place hold what the step wanted? Asked when its answer came too late: without a
+//   reached(params, now, before, { access })  does the place hold what the step wanted? Asked when its answer came too late: without a
 //                            yes nobody can say whose change is there, and it cannot be taken back. Needed with `undo`
 //   slow(params)             it waits for something outside (a certificate): others go on meanwhile, its place stays taken
 //   trial                    a place of netTrial.js (of a gateway: params.gateway says which): it counts for three minutes and goes back unless the person keeps it. Alone in its request
@@ -44,7 +45,7 @@
 const { McpError } = require('../../errors');
 const plain = require('../../plain');
 
-const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'network', 'home', 'filter', 'household', 'uplink', 'dhcp', 'house', 'wlan'];
+const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'entrance', 'network', 'home', 'filter', 'household', 'uplink', 'dhcp', 'house', 'wlan'];
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
 const { shown } = plain;
 

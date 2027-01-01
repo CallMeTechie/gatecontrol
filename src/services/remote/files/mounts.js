@@ -11,7 +11,7 @@ const MAX = 4 * 1024 * 1024;
 
 const unescape = (s) => Buffer.from(s.replace(/\\([0-7]{3})/g, (_, o) => String.fromCharCode(parseInt(o, 8) & 0xff)), 'latin1');
 
-/** → [{ dev, root, at }] in the order they were mounted | null: the device does not tell (no Linux, no /proc). */
+/** → [{ dev, root, at, type }] in the order they were mounted | null: the device does not tell (no Linux, no /proc). */
 async function read(sftp) {
   const parts = [];
   let size = 0;
@@ -24,7 +24,7 @@ async function read(sftp) {
     if (!line) continue;
     const [, , dev, root, at] = line.split(' ');
     // a line nobody understands: better none than half of them
-    try { out.push({ dev, root: unescape(root), at: paths.absolute(unescape(at)) }); } catch { return null; }
+    try { out.push({ dev, root: unescape(root), at: paths.absolute(unescape(at)), type: (/ - (\S+)/.exec(line) || [])[1] || '' }); } catch { return null; }
   }
   return out.length ? out : null;
 }
@@ -64,4 +64,4 @@ function danger(list, p, also) {
 /** Both are reached through the same mount (rename works only within one); null: unknown. */
 const same = (list, a, b) => (list ? holder(list, a) === holder(list, b) : null);
 
-module.exports = { read, below, names, danger, same, FILE };
+module.exports = { read, below, holder, names, danger, same, FILE };

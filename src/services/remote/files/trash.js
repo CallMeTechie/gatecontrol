@@ -218,7 +218,7 @@ class Trash {
     const nm = paths.nameOfId(n);
     if (more.length || !/^(0|[0-9a-f]{16})$/.test(stamp || '')) throw new SftpError('invalid');
     await this._ours(bin);
-    const i = await this._info(bin, nm).catch((e) => { if (e.code === 'not_found') return { stamp: NO_INFO }; throw e; });
+    const i = await this._info(bin, nm).catch((e) => { if (['not_found', 'not_file'].includes(e.code)) return { stamp: NO_INFO }; throw e; });
     if (i.stamp !== stamp) throw new SftpError('not_found');
     return { nm, ...i };
   }
@@ -242,6 +242,8 @@ class Trash {
   }
 
   async _info(bin, nm) {
+    // in the bin of an account lies what it puts there: a pipe would hold up whoever opens it, a link leads somewhere else
+    if ((await this.sftp.lstat(this._infoPath(bin, nm))).type !== 'file') throw new SftpError('not_file');
     const h = await this.sftp.openFile(this._infoPath(bin, nm), 'read');
     let raw;
     let mtime;
