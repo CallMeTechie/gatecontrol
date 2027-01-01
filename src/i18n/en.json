@@ -11562,6 +11562,7 @@
   "mcp.fn.home.tv_to_household": "Make a TV a household device",
   "mcp.fn.home.tv_sign_out": "End a sign-in on a TV",
   "mcp.warn.gateway_offline_other": "Another gateway of this home network is offline right now. It takes the change over only when it is back.",
+  "mcp.err.home_differs": "The gateways of this home network are just being made alike. Try again in a few minutes.",
   "mcp.ui.reason.home_differs": "The gateways of this home network are just being made alike. Try again in a few minutes.",
   "mcp.warn.dns_quad9_blocks": "Quad9 also blocks known malicious sites, Cloudflare does not.",
   "mcp.warn.dns_own_blocks": "What your own server has blocked may be open afterwards.",

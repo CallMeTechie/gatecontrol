@@ -245,11 +245,13 @@ describe('profiles', () => {
     t.mock.method(require('../src/services/homeNetwork'), 'homeOf', () => [first, other]);
     dns.createProfile(gw, KIDS);
     dns.setGeneral(gw, { enabled: true });
+    const done = await yes(await change('home.dns_exceptions', { add: 'vorher.example.com' }));
     const waiting = await change('home.dns_exceptions', { add: 'a.example.com' });
     const was = { ...dns.get(other), profiles: [dns.get(other).profiles[0]] };
     w.db.prepare('UPDATE gateway_dns SET settings = ? WHERE peer_id = ?').run(JSON.stringify(was), other);
     const before = [dns.get(first), dns.get(other)];
     assert.equal((await yes(waiting)).state, 'changed');
+    assert.equal((await undo(done)).error, 'home_differs');
     for (const [f, p] of [['home.dns_switch', { on: false }], ['home.dns_settings', { provider: 'cloudflare' }], ['home.dns_exceptions', { add: 'b.example.com' }], ['home.dns_standard', { block: 'none' }],
       ['home.profile_add', { profile: 'Neu' }], ['home.profile_change', { profile: 'Kinder', block: 'none' }], ['home.profile_delete', { profile: 'Kinder' }]]) assert.equal((await change(f, p)).error, 'home_differs', f);
     assert.deepEqual([dns.get(first), dns.get(other)], before);

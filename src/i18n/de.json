@@ -11562,6 +11562,7 @@
   "mcp.fn.home.tv_to_household": "Einen Fernseher zum Haushaltsgerät machen",
   "mcp.fn.home.tv_sign_out": "Anmeldung an einem Fernseher beenden",
   "mcp.warn.gateway_offline_other": "Ein anderes Gateway dieses Heimnetzes ist gerade offline. Es übernimmt die Änderung erst, wenn es wieder da ist.",
+  "mcp.err.home_differs": "Die Gateways dieses Heimnetzes werden gerade angeglichen. Versuch es in ein paar Minuten noch einmal.",
   "mcp.ui.reason.home_differs": "Die Gateways dieses Heimnetzes werden gerade angeglichen. Versuch es in ein paar Minuten noch einmal.",
   "mcp.warn.dns_quad9_blocks": "Quad9 sperrt zusätzlich bekannte Schadseiten, Cloudflare nicht.",
   "mcp.warn.dns_own_blocks": "Was dein eigener Server gesperrt hat, ist danach vielleicht offen.",
