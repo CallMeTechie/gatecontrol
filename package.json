@@ -1,6 +1,6 @@
 {
   "name": "gatecontrol",
-  "version": "1.406.0",
+  "version": "1.407.0",
   "description": "Unified WireGuard VPN + Caddy Reverse Proxy Management",
   "main": "src/server.js",
   "scripts": {

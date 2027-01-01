@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.407.0] — 2027-01-01
+
+### Features
+- Apps erfahren, welche Installation sie vor sich haben (#801)
+
+---
+
 ## [1.406.0] — 2027-01-01
 
 ### Features
