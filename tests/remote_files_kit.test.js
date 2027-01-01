@@ -78,6 +78,32 @@ describe('file area: kit', () => {
 
 describe('file area: page', () => {
   const js = read('public/js/remote-files.js');
+  it('every error the area can throw reaches the page under its own name, and every one of those has a text', async () => {
+    const { handlers } = require('../src/routes/remoteFiles');
+    const { SftpError } = require('../src/services/remote/files/sftp');
+    const dir = path.join(__dirname, '..', 'src', 'services', 'remote', 'files');
+    const codes = new Set(['account_none', 'limit', 'offline']);
+    for (const f of fs.readdirSync(dir)) {
+      const js = fs.readFileSync(path.join(dir, f), 'utf8');
+      // new SftpError(a ? 'x' : 'y'): only what it may be, not what is compared
+      for (const m of js.matchAll(/new SftpError\(([^;]*?)\)/g)) for (const c of m[1].replace(/[!=]== '\w+'/g, '').matchAll(/'([a-z_]+)'/g)) codes.add(c[1]);
+    }
+    codes.delete('subsys'); // a way to open a channel, compared in open.js
+    for (const known of K.KNOWN) if (known !== 'payload_too_large') codes.add(known); // that one is the body parser's
+    assert.ok(codes.size > 60, String(codes.size));
+    let code;
+    const w = { person: 1, as: () => w, turn: (fn) => fn(), rename: async () => { throw new SftpError(code); } };
+    const h = handlers({ workspaceOf: () => w, personOf: () => 1, csrf: (req, res, next) => next() });
+    const app = require('express')();
+    app.use(require('express').json());
+    app.post('/do', h.act);
+    for (code of codes) {
+      const r = await require('supertest')(app).post('/do').send({ op: 'rename', dir: 'Lw', id: 'eA', name: 'y' });
+      assert.deepEqual([r.body, r.status === STATUS.get(code), r.status < 600 && r.status !== 500], [{ ok: false, error: code }, true, true], code);
+    }
+    for (const c of ['account_lost', 'account_unclear', 'account_none', 'limit', 'offline']) assert.notEqual(K.errorKey(c), 'err_other', c);
+  });
+
   it('every text is there in both languages, none is left over', () => {
     const partial = [...read('templates/aurora/partials/remote-files-texts.njk').matchAll(/^ {2}(\w+): t\('remote\.files\.(\w+)'\)/gm)].map((m) => { assert.equal(m[1], m[2]); return m[1]; });
     const used = new Set([...js.matchAll(/\bT\('(\w+)'/g), ...js.matchAll(/, '([a-z_]+)', '', function|, '([a-z_]+)', ' is-red'/g)].flatMap((m) => m.slice(1).filter(Boolean)));
@@ -86,7 +112,7 @@ describe('file area: page', () => {
     for (const k of ['found', 'seen', 'time']) used.add('find_over_' + k);
     for (const k of ['deleted', 'put_away']) { used.add(k + '_one'); used.add(k + '_other'); }
     for (const k of K.KNOWN) used.add('err_' + k);
-    for (const k of ['err_other', 'name_slash', 'name_dots', 'name_long', 'name_empty', 'up_wait', 'up_done', 'up_stopped', 'hidden_show', 'hidden_hide', 'only_hidden', 'empty', 'sort_up', 'sort_down', 'denied_title', 'fault_title', 'root_over_title', 'signed_in', 'signed_root', 'err_denied_root', 'err_no_trash_root', 'link_gone', 'cancel', 'close',
+    for (const k of ['err_other', 'name_slash', 'name_dots', 'name_long', 'name_empty', 'up_wait', 'up_done', 'up_stopped', 'hidden_show', 'hidden_hide', 'only_hidden', 'empty', 'sort_up', 'sort_down', 'denied_title', 'fault_title', 'root_over_title', 'signed_in', 'signed_root', 'err_denied_root', 'err_no_trash_root', 'err_account_lost_root', 'link_gone', 'cancel', 'close',
       ...['name', 'mtime', 'size', 'owner'].flatMap((c) => ['col_' + c, 'sort_' + c])]) used.add(k);
     used.delete('name_'); used.delete('sort_'); used.delete('col_'); used.delete('up_'); used.delete('find_over_');
     assert.deepEqual([...used].filter((k) => !partial.includes(k)), [], 'missing in the partial');

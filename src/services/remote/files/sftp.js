@@ -293,7 +293,7 @@ class Sftp {
     // no answer in time: the connection is as good as gone (nothing else says which request hangs)
     const over = () => this._fail(new SftpError('timeout'));
     if (!this._idle) this._idle = setTimeout(over, this.timeoutMs);
-    this._pending.set(id, { ...q, timer: setTimeout(over, this.timeoutMs * TOTAL) });
+    this._pending.set(id, { ...q, timer: setTimeout(over, this.onceMs || this.timeoutMs * TOTAL) });
     this._send(Buffer.concat([Buffer.from([q.type]), u32(id), ...q.parts]));
   }
 

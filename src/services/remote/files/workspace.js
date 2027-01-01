@@ -24,6 +24,7 @@ const { openPlain, openRoot } = require('./open');
 const tries = require('./tries');
 const owners = require('./owners');
 const { wayFor } = require('./way');
+const { Accounts } = require('./account');
 const { Trash } = require('./trash');
 const { Upload, download } = require('./transfer');
 const { Job, numbered } = require('./copy');
@@ -59,6 +60,7 @@ const limits = { mend: [300, 1000, 3000, 10000, 30000, 60000, 60000, 60000], gra
 // its parts go as well
 const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
+const ALL_BY_ACCOUNT = false; // steps 3 and 4 (docs „Mit den Rechten des Kontos ändern“)
 const KNOWN_MS = 30 * 1000; // /etc/passwd and the like, read as root (_wayFor)
 const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'special', 'login', 'is_link', 'no_rights', 'into_itself', 'same_place', 'too_many', 'changed', 'no_place', 'not_file']);
 
@@ -151,6 +153,7 @@ class Workspace {
     this.aborter.abort(new SftpError('ended'));
     for (const go of this.waiting.splice(0)) go();
     this._end([this.leaving, this.root && this.root.ending], () => {
+      if (this.accounts) this.accounts.end('ended');
       if (this.sftp) this.sftp.close('ended');
       if (this.client) { try { this.client.end(); } catch { /* closed */ } }
     });
@@ -320,6 +323,7 @@ class Workspace {
     // signed in as root: the same care as „Als Administrator“
     this.trash = new Trash(sftp, { home, uid, root: uid === 0, system: this.system, still: () => this._still() });
     this.sftp = sftp;
+    if (uid === 0) await this._withAccounts(client, sftp, { direct: true });
     // what a copy that broke off left: the old one back before anybody looks. Then its part goes, which can take long
     sftp.onClosed(() => this._mend());
     await atMost(limits.grace, Promise.all([...this.uploads.values()].filter((u) => (u.orphan || u.old) && !u.leaving).map(async (u) => {
@@ -375,7 +379,13 @@ class Workspace {
    * A second channel through sudo on the same connection; without a password only when sudo wants none. Errors: those
    * of openRoot, "password_wrong" with err.left (tries that remain), "sudo_wait" with err.wait (minutes).
    */
-  async rootOn(password = null) {
+  async rootOn(given = null) {
+    // as bytes, so that it can be overwritten once the last channel has started
+    const password = typeof given === 'string' ? Buffer.from(given) : given;
+    try { return await this._rootOn(password); } finally { if (Buffer.isBuffer(password)) password.fill(0); }
+  }
+
+  async _rootOn(password) {
     if (!this.sudo) throw new SftpError('sudo_off');
     if (this.rising) throw new SftpError('busy');
     let root = null;
@@ -417,7 +427,10 @@ class Workspace {
     const { sftp } = await openRoot(this.client, { password });
     try {
       const own = await this.sftp.stat(this.home);
-      return new RootArea(this, sftp, { uid: own.uid, gid: own.gid }, await owners.names(sftp));
+      const root = new RootArea(this, sftp, { uid: own.uid, gid: own.gid }, await owners.names(sftp));
+      await root._withAccounts(this.client, sftp);
+      if (!root.accounts.usable || !password) await root.accounts.spare(null); else await root.accounts.spare(password);
+      return root;
     } catch (e) { sftp.close(); throw e; }
   }
 
@@ -495,8 +508,12 @@ class Workspace {
     const name = paths.nameOfId(id);
     const p = paths.join(pathOfId(dir), name);
     const text = (m) => (Number.isInteger(m) && m >= 0 && m <= 0o7777 ? m.toString(8).padStart(3, '0') : null);
-    const r = await this._change(s, 'chmod', { path: show(p), mode: text(mode), was: text(seen) }, async () => rights.change(s, p, {
-      mode, seen, ...await this._me(s), homes: [this.home, ...(this.area ? [this.area.home] : [])], also: this.system, closed: (d) => this.trash.isPrivate(d), agreed: { system: confirm === name.toString('utf8'), special, login },
+    await here(s, [pathOfId(dir)]);
+    const a = await s.lstat(p);
+    let d = await this._doer(s, pathOfId(dir), a);
+    if (d.by && a.uid !== d.who.uid) d = { s, trash: this.trash }; // only who owns it may
+    const r = await this._by(d, 'chmod', { path: show(p), mode: text(mode), was: text(seen) }, async () => rights.change(d.s, p, {
+      mode, seen, ...(d.by ? { uid: d.who.uid, root: false } : await this._me(s)), homes: [this.home, ...(this.area ? [this.area.home] : []), ...(d.by ? [d.who.home] : [])], also: this.system, closed: (q) => d.trash.isPrivate(q), agreed: { system: confirm === name.toString('utf8'), special, login },
     }));
     return { mode: r.mode };
   }
@@ -537,10 +554,55 @@ class Workspace {
   /** As root: who changes something in the folder, for the page to say → { way, as? } (way.js); an account always does it itself. */
   async _wayIn(s, path) {
     if (!this.trash.root) return {};
-    const { way, who } = await this._wayFor(s, path);
+    // it cannot be told: looking goes on, only changing something will be refused
+    const { way, who } = await this._wayFor(s, path).catch((e) => { if (e.code !== 'account_unclear') throw e; return { way: 'move' }; });
+    // uploading and copying are still root's: only when all is the account's the page may say so
+    if (way === 'account' && !ALL_BY_ACCOUNT) return { way: 'move' };
     return { way, ...(way === 'account' || way === 'lost' ? { as: show(Buffer.from(who.name)) } : {}) };
   }
-  /** Channels with the rights of an account (account.js Accounts): `accounts`, once there are any. */
+  /** As root: channels with the rights of the accounts whose folders are changed (account.js). Who is lost stays it. */
+  _withAccounts(client, sftp, { direct = false } = {}) {
+    const { gone } = this.accounts || {};
+    if (this.accounts) this.accounts.end();
+    this.accounts = new Accounts(client, sftp, { direct, gone, onLost: (who) => { if (!this.ended && !this.closing) this.audit('account_lost', { by: show(Buffer.from(who.name)) }); } });
+    this.trashes = new Map();
+    // without /proc nobody could prove who a channel is: then there is none
+    return owners.whoami(sftp).then((me) => this.accounts.able(me === 0), () => {});
+  }
+
+  /**
+   * Who does it in the real folder `dir` → { s, trash, by? }. As root in the folder of an account: that account, over its own
+   * channel. entry: what lies there under the name, as root sees it: a folder that is not the account's it cannot move.
+   */
+  async _doer(s, dir, entry = null, decided = null) {
+    const root = { s, trash: this.trash };
+    if (!this.trash.root) return root;
+    const { way, who } = await (decided || this._wayFor(s, dir));
+    if (way === 'lost') throw new SftpError('account_lost');
+    if (way !== 'account' || (entry && entry.type === 'dir' && entry.uid !== who.uid)) return root;
+    // none to be had, before any account was named: the device cannot, and nothing has begun
+    return this._as(who).catch((e) => { if (e.code === 'account_none') return root; throw e; });
+  }
+
+  async _as(who) {
+    const s = await this.accounts.get(who);
+    const by = show(Buffer.from(who.name));
+    if (!this.trashes.has(who.uid)) {
+      const trash = new Trash(s, { home: who.home, uid: who.uid, system: this.system, still: () => this._still() });
+      this.trashes.set(who.uid, trash);
+      if (this.write) this._sweepBin(trash, trash.homeBin, { by }); // what lies in its bin longer than 30 days goes as well
+    }
+    return { s, trash: this.trashes.get(who.uid), by, who };
+  }
+  /** Something the account of `d` did: it is said whose word that is, and when its channel is gone, that nobody goes on for it. */
+  async _by(d, action, details, fn) {
+    if (!d.by) return this._change(d.s, action, details, fn);
+    try { return await this._change(d.s, action, { ...details, by: d.by }, fn); } catch (e) {
+      if (d.s.closed && !this.ended && !this.closing) throw new SftpError('account_lost');
+      throw e;
+    }
+  }
+
   _wayFor(s, path) {
     const a = this.accounts;
     return wayFor(path, {
@@ -562,7 +624,9 @@ class Workspace {
     const s = await this._sftp();
     const at = pathOfId(dir);
     let root = 0;
-    const p = await this._change(s, 'mkdir', { path: show(paths.join(at, name)) }, async () => folder.create(s, at, name, { owner: await this._newOwner(s, at, 'folder'), trash: this.trash, onRoot: () => { root++; } }));
+    await here(s, [at]);
+    const d = await this._doer(s, at);
+    const p = await this._by(d, 'mkdir', { path: show(paths.join(at, name)) }, async () => folder.create(d.s, at, name, { owner: d.by ? null : await this._newOwner(s, at, 'folder'), trash: d.trash, onRoot: () => { root++; } }));
     return { id: paths.idOf(paths.split(p).name), ...(root ? { root } : {}) };
   }
 
@@ -582,7 +646,12 @@ class Workspace {
       // a link to a folder is not followed: the files would land somewhere else than shown
       if (a && a.type !== 'dir') throw new SftpError('exists');
       // „whose the folder is“: of the one it is made in, which may be somebody else's than the one above
-      if (!a) { const into = at; await this._change(s, 'mkdir', { path: show(p) }, async () => folder.create(s, into, n, { owner: await this._newOwner(s, into, owner), trash: this.trash, onRoot: () => { root++; } })); }
+      if (!a) {
+        const into = at;
+        // what is to belong to root or to the person's own account is not for the account of the folder to make
+        const d = owner === undefined || owner === 'folder' ? await this._doer(s, into) : { s, trash: this.trash };
+        await this._by(d, 'mkdir', { path: show(p) }, async () => folder.create(d.s, into, n, { owner: d.by ? null : await this._newOwner(s, into, owner), trash: d.trash, onRoot: () => { root++; } }));
+      }
       at = p;
     }
     return { dir: paths.idOf(at), ...(root ? { root } : {}) };
@@ -593,8 +662,10 @@ class Workspace {
     this._writing();
     const s = await this._sftp();
     const from = paths.join(pathOfId(dir), paths.nameOfId(id));
-    const to = await this._change(s, 'rename', { path: show(from), to: show(paths.join(paths.split(from).dir, name)) },
-      () => folder.rename(s, from, name, { system: confirm === paths.nameOfId(id).toString('utf8'), also: this.system, trash: this.trash }));
+    await here(s, [paths.split(from).dir]);
+    const d = await this._doer(s, paths.split(from).dir, await s.lstat(from));
+    const to = await this._by(d, 'rename', { path: show(from), to: show(paths.join(paths.split(from).dir, name)) },
+      () => folder.rename(d.s, from, name, { system: confirm === paths.nameOfId(id).toString('utf8'), also: this.system, trash: d.trash }));
     this._forget(paths.join(paths.split(to).dir, paths.nameOfId(id)));
     return { id: paths.idOf(paths.split(to).name) };
   }
@@ -636,23 +707,27 @@ class Workspace {
     this._writing();
     const s = await this._sftp();
     const at = pathOfId(dir);
-    const shared = forever && await this.trash.shared(at);
+    const way = this.trash.root ? this._wayFor(s, at) : null; // once for all of them
+    if (way) way.catch(() => {});
+    const shared = new Map(); // by whom → may somebody else exchange something there
+    const isShared = (d) => { const k = d.by || ''; if (!shared.has(k)) shared.set(k, d.trash.shared(at)); return shared.get(k); };
     const kept = [];
     const r = await this._each(s, ids, async (name) => {
       const p = paths.join(at, name);
       await here(s, [at]);
       const system = ids.length === 1 && confirm === name.toString('utf8');
       const a = await s.lstat(p);
+      const d = await this._doer(s, at, a, way);
       const what = { path: show(p), ...(a.type === 'file' ? { size: a.size } : { type: a.type }) };
-      if (!forever || shared) {
+      if (!forever || await isShared(d)) {
         try {
-          await this._change(s, 'trash', what, () => this.trash.put(p, { system }));
+          await this._by(d, 'trash', what, () => d.trash.put(p, { system }));
           this._forget(p, true);
           if (forever) kept.push(paths.idOf(name));
           return;
-        } catch (e) { if (!forever || e.code !== 'no_trash' || this.trash.root) throw e; } // no bin: for good, as it was asked
+        } catch (e) { if (!forever || e.code !== 'no_trash' || d.trash.root) throw e; } // no bin: for good, as it was asked
       }
-      await this._change(s, 'delete', what, (d) => this.trash.deleteForever(p, { system, onMoved: () => { d.moved = true; }, onGone: () => { d.count = (d.count || 0) + 1; } }));
+      await this._by(d, 'delete', what, (x) => d.trash.deleteForever(p, { system, onMoved: () => { x.moved = true; }, onGone: () => { x.count = (x.count || 0) + 1; } }));
       this._forget(p, true);
     }, { together: TOGETHER });
     return kept.length ? { ...r, kept } : r;
@@ -699,36 +774,80 @@ class Workspace {
   async _bin(s, dir) { return this.trash.binOf((await s.realpath(pathOfId(dir))).raw); }
 
   /** Does what is deleted here go into a bin? The page says it before. */
+  /** forever: where there is no bin the page may ask whether to delete for good; root never does (trash.js deleteForever). */
   async hasBin(dir) {
     this._writing();
     const s = await this._sftp();
-    return { bin: !!(await this.trash.workplace((await s.realpath(pathOfId(dir))).raw)) };
+    const at = (await s.realpath(pathOfId(dir))).raw;
+    const d = await this._doer(s, at);
+    return { bin: !!(await d.trash.workplace(at)), forever: !d.trash.root, ...(d.by ? { whose: d.by } : {}) };
   }
-
+  /**
+   * The bins for a folder → [{ s, trash, bin, mark, by? }]: the own one; as root in the folder of an account that of the account as well, with
+   * `mark` before the ids of what lies in it (no sign of an id is in it). no: that one cannot be had now, its error.
+   */
+  async _bins(s, dir) {
+    const at = (await s.realpath(pathOfId(dir))).raw;
+    const own = { s, trash: this.trash, bin: await this.trash.binOf(at), mark: '' };
+    let no = null; // why the bin of the account cannot be looked at: looking at the rest goes on
+    const d = await this._doer(s, at).catch((e) => { if (!['account_lost', 'account_unclear'].includes(e.code)) throw e; no = e.code; return own; });
+    return d.by ? [{ ...d, bin: await d.trash.binOf(at), mark: `${d.who.uid}~` }, own] : [Object.assign(own, { no })];
+  }
   async bin(dir) {
     const s = await this._sftp();
-    const { items, more } = await this.trash.list(await this._bin(s, dir));
-    return { more, items: items.map((i) => ({ id: i.id, name: show(i.name), from: i.path ? show(paths.split(i.path).dir) : null, at: i.at, own: i.own, type: i.type, size: i.type === 'file' ? i.size : null })) };
+    const bins = await this._bins(s, dir);
+    let { no = null } = bins[0];
+    const all = (await Promise.all(bins.map(async (b) => {
+      try { return { b, ...await this._inBinOf(b, b.trash.list(b.bin), true) }; } catch (e) { if (!b.by || s.closed || this.ended || (!b.s.closed && e.code !== 'account_trash')) throw e; no = b.s.closed ? 'account_lost' : e.code; return null; }
+    }))).filter(Boolean);
+    const items = all.flatMap(({ b, items: l }) => l.map((i) => ({ id: b.mark + i.id, name: show(i.name), from: i.path ? show(paths.split(i.path).dir) : null, at: i.at, own: i.own, type: i.type, size: i.type === 'file' ? i.size : null, ...(bins.length > 1 || no ? { whose: b.by || 'root' } : {}) })));
+    if (all.length > 1) items.sort((a, b) => (b.at || 0) - (a.at || 0));
+    return { more: all.some((x) => x.more), items, ...(no ? { unread: no } : {}) };
   }
 
-  /** what: 'restore' | 'remove' (ids) | 'empty' */
+  /**
+   * The bin of an account that others may look into, or where something else lies in its place, is not used. That is not the missing
+   * bin of root, and is said as what it is. `whole`: looking at all of it also fails when the account took the rights from itself.
+   */
+  async _inBinOf(b, p, whole = false) {
+    try { return await p; } catch (e) {
+      if (b.by && !b.s.closed && (e.code === 'no_trash' || (whole && e.code === 'denied'))) throw new SftpError('account_trash');
+      throw e;
+    }
+  }
+
   async binDo(dir, what, ids) {
     this._writing();
     const s = await this._sftp();
-    const bin = await this._bin(s, dir);
+    const bins = await this._bins(s, dir);
+    const [{ no }] = bins;
     if (what === 'empty') {
-      return this._change(s, 'trash_empty', { path: show(bin), count: 0 }, async (d) => {
-        const { removed, failed } = await this.trash.empty(bin, { onEntry: () => { d.count++; } });
-        if (failed.length) d.left = failed.length;
-        return { count: removed, failed };
-      });
+      if (no) throw new SftpError(no); // one of the two would be left, and „empty“ would not be true
+      let count = 0;
+      const failed = [];
+      for (const b of bins) {
+        // that of the account comes first: is it not in order, nothing at all was emptied
+        const r = await this._inBinOf(b, this._by(b, 'trash_empty', { path: show(b.bin), count: 0 }, async (d) => {
+          const x = await b.trash.empty(b.bin, { onEntry: () => { d.count++; } });
+          if (x.failed.length) d.left = x.failed.length;
+          return x;
+        }), true);
+        count += r.removed;
+        failed.push(...r.failed.map((f) => ({ ...f, id: b.mark + f.id })));
+      }
+      return { count, failed };
     }
-    if (what === 'restore') return this._each(s, ids, (i) => this._change(s, 'restore', { path: this._inBin(bin, i) }, async (d) => { d.path = show(await this.trash.restore(bin, i)); }), { read: String });
-    if (what === 'remove') return this._each(s, ids, (i) => this._change(s, 'trash_remove', { path: this._inBin(bin, i) }, (d) => this.trash.remove(bin, i, () => { d.count = (d.count || 0) + 1; })), { read: String, together: TOGETHER });
+    const of = (id) => { const b = bins.find((x) => (x.mark ? id.startsWith(x.mark) : !/^\d+~/.test(id))); if (!b) throw new SftpError(no || 'not_found'); return [b, id.slice(b.mark.length)]; };
+    if (what === 'restore') return this._each(s, ids, (id) => { const [b, i] = of(id); return this._inBinOf(b, this._by(b, 'restore', { path: this._inBin(b.bin, i) }, async (d) => { d.path = show(await b.trash.restore(b.bin, i)); })); }, { read: String });
+    if (what === 'remove') return this._each(s, ids, (id) => { const [b, i] = of(id); return this._inBinOf(b, this._by(b, 'trash_remove', { path: this._inBin(b.bin, i) }, (d) => b.trash.remove(b.bin, i, () => { d.count = (d.count || 0) + 1; }))); }, { read: String, together: TOGETHER });
     throw new SftpError('invalid');
   }
-
   _inBin(bin, i) { return show(paths.join(paths.join(bin, 'files'), paths.nameOfId(i.split('.')[0]))); }
+
+  async _sweepBin(trash, bin, more = {}) {
+    let count = 0;
+    try { await trash.sweep(bin, { onEntry: () => { count++; } }); } catch { /* next time */ } finally { if (count) this.audit('trash_sweep', { path: show(bin), count, ...more }); }
+  }
 
   /** Entries older than 30 days go, once per opened area; what goes wrong here disturbs nobody. */
   async sweep(dir) {
@@ -736,8 +855,7 @@ class Workspace {
     this.swept = true;
     try {
       const bin = await this._bin(await this._sftp(), dir);
-      let count = 0;
-      try { await this.trash.sweep(bin, { onEntry: () => { count++; } }); } finally { if (count) this.audit('trash_sweep', { path: show(bin), count }); }
+      await this._sweepBin(this.trash, bin);
     } catch { /* next time */ }
   }
 
@@ -1002,7 +1120,7 @@ class Workspace {
  */
 class RootArea extends Workspace {
   constructor(area, sftp, own, names) {
-    super({ person: area.person, connect: async () => { throw new SftpError('root_over'); }, account: area.account, write: area.write, system: area.system, replaced: area.replaced, audit: (a, d) => area.audit(a, { ...d, as: 'root' }) });
+    super({ person: area.person, connect: async () => { throw new SftpError('root_over'); }, account: area.account, write: area.write, system: area.system, replaced: area.replaced, audit: (a, d) => area.audit(a, d.by ? d : { ...d, as: 'root' }) });
     Object.assign(this, { area, sftp, own, names, home: paths.absolute(area.rootHome) });
     this.trash = new Trash(sftp, { home: this.home, root: true, uid: 0, system: this.system, still: () => this._still() });
   }
@@ -1023,8 +1141,10 @@ class RootArea extends Workspace {
     this.ended = reason;
     this.why = why;
     this.aborter.abort(new SftpError(reason));
+    if (this.accounts && waited) this.accounts.end(reason);
     if (waited) this.sftp.close(reason);
     this._end([], () => {
+      if (this.accounts) this.accounts.end(reason);
       this.sftp.close(reason);
       if (this.told) this.area.audit('sudo_off', { account: this.account, reason: why });
     });
