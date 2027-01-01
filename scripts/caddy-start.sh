@@ -26,7 +26,8 @@ fi
 NOTE="${GC_RUN_DIR:-/tmp}/caddy-start"
 tries=0; last=0
 [ -f "$NOTE" ] && read -r tries last _ < "$NOTE"
-case "$tries$last" in ''|*[!0-9]*) tries=0; last=0 ;; esac
+case "$tries" in ''|*[!0-9]*) tries=0 ;; esac
+case "$last" in ''|*[!0-9]*) tries=0; last=0 ;; esac
 now=$(date +%s)
 taken=""
 if [ "$last" -gt 0 ] && [ $((now - last)) -lt 10 ]; then

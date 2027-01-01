@@ -68,8 +68,11 @@ describe('caddy-start.sh', () => {
     fs.writeFileSync(note(), `7 ${Math.floor(Date.now() / 1000) - 60} \n`);
     assert.equal(waited(await start(file)), 0);
     assert.match(fs.readFileSync(note(), 'utf8'), /^0 \d+ /);
-    fs.writeFileSync(note(), 'kaputt\n');
-    assert.equal(waited(await start(file)), 0, 'a broken note');
+    for (const broken of ['kaputt\n', '3\n', '', `x ${Math.floor(Date.now() / 1000) - 60}\n`]) {
+      fs.writeFileSync(note(), broken);
+      const out = await start(file);
+      assert.deepEqual([waited(out), /number|unexpected/i.test(out)], [0, false], `a broken note: ${broken}`);
+    }
   });
   it('a taken port: says which, how to find out who has it, and waits half a minute at most', async () => {
     const s = await opened('127.0.0.1');
