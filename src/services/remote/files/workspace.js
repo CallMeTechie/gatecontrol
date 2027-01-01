@@ -60,7 +60,6 @@ const limits = { mend: [300, 1000, 3000, 10000, 30000, 60000, 60000, 60000], gra
 // its parts go as well
 const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
-const ALL_BY_ACCOUNT = false; // steps 3 and 4 (docs „Mit den Rechten des Kontos ändern“)
 const OPENED_MAX = 1000; // texts opened as root (_wasOpened)
 const KNOWN_MS = 30 * 1000; // /etc/passwd and the like, read as root (_wayFor)
 const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'special', 'login', 'is_link', 'no_rights', 'into_itself', 'same_place', 'too_many', 'changed', 'no_place', 'not_file']);
@@ -559,8 +558,6 @@ class Workspace {
     if (!this.trash.root) return {};
     // it cannot be told: looking goes on, only changing something will be refused
     const { way, who } = await this._wayFor(s, path).catch((e) => { if (e.code !== 'account_unclear') throw e; return { way: 'move' }; });
-    // uploading and copying are still root's: only when all is the account's the page may say so
-    if (way === 'account' && !ALL_BY_ACCOUNT) return { way: 'move' };
     return { way, ...(way === 'account' || way === 'lost' ? { as: show(Buffer.from(who.name)) } : {}) };
   }
   /** As root: channels with the rights of the accounts whose folders are changed (account.js). Who is lost stays it. */
@@ -897,6 +894,19 @@ class Workspace {
   // the account connects again by itself (_mend)
   async _gapIn() { return false; }
   /**
+   * Who takes the entry `a` out of the folder `dir`, and reads it → like _doer; foreign: it is in the folder of an account and not
+   * the account's to take. Only read (`takes` is false), a lost channel is no hindrance: looking goes on.
+   */
+  async _taker(s, dir, a, takes) {
+    const root = { s, trash: this.trash };
+    if (!this.trash.root) return root;
+    const d = await this._doer(s, dir).catch((e) => { if (takes || !['account_lost', 'account_unclear'].includes(e.code)) throw e; return root; });
+    return d.who && a.type === 'dir' && a.uid !== d.who.uid ? { ...root, foreign: true } : d;
+  }
+  /** What belongs to the account of the folder is read by it: a file that hangs holds up its channel and not that of root. */
+  _readerOf(d, e, s) { return d.who && e.uid === d.who.uid ? d.s : s; }
+
+  /**
    * As root a text comes back from the editor, and what lies at its path may be another file by then, put there to get at the text.
    * So it is remembered here whose it was; the page is not asked. rights given: another opening. → the Set of all of them | undefined
    */
@@ -1009,7 +1019,7 @@ class Workspace {
     return by.who && [old && old.uid, model && model.uid, ...was].every((x) => x == null || x === by.who.uid) ? by : root;
   }
   /** Its part goes, over the channel it was made with: root does not touch it by its path in the folder of an account. */
-  async _cancel(u, s) { return u.cancel((await this._channelOf(u, s)).s); }
+  async _cancel(u, s) { const by = await this._channelOf(u, s); return u.cancel(by.s, by.trash); }
   /** The channel an upload was begun over, or the one of now that has its place; "account_lost": nobody goes on for an account. */
   async _channelOf(u, s) { return u.who ? this._as(u.who) : { s, trash: this.trash }; }
 
@@ -1143,16 +1153,35 @@ class Workspace {
     try {
       const s = await this._sftp();
       return await this._outgoing('download', t.name, { zip: true, count: t.zip.files, ...(t.count > 1 ? { chosen: t.count } : {}), ...(t.count > 1 && t.links.length ? { links: t.links.slice(0, 20).map((x) => x.to), ...(t.links.length > 20 ? { more_links: t.links.length - 20 } : {}) } : {}) }, async () => {
-        const body = zip.pack(s, t.zip, { lang: t.lang, still: () => this._still() });
+        const body = zip.pack(s, t.zip, { lang: t.lang, still: () => this._still(), reader: this._readers(s) });
         return { size: 0, path: t.path, body, close: async () => { await body.return(); } };
       });
     } finally { t.drop(); }
   }
 
+  /** For a ZIP: who reads the file `e` of it → Sftp. Asked once for each folder. */
+  _readers(s) {
+    if (!this.trash.root) return null;
+    const of = new Map();
+    return async (e) => {
+      const { dir } = paths.split(e.src);
+      const k = dir.toString('latin1');
+      if (!of.has(k)) of.set(k, this._taker(s, dir, { type: 'file' }, false));
+      return this._readerOf(await of.get(k), e, s);
+    };
+  }
+
   /** → { name, size, body, close } — the end of body (or close) writes the log: whole or broken. */
   async download(dir, id, action = 'download') {
     const name = paths.nameOfId(id);
-    return this._outgoing(action, name, {}, async () => download(await this._sftp(), paths.join(pathOfId(dir), name)));
+    const more = {};
+    return this._outgoing(action, name, more, async () => {
+      const s = await this._sftp();
+      const real = (await s.realpath(paths.join(pathOfId(dir), name))).raw; // a link: what it leads to
+      const d = await this._reader(s, real);
+      if (d.by) more.by = d.by;
+      try { return await download(d.s, real); } catch (e) { if (this._lostIn(d)) throw new SftpError('account_lost'); throw e; }
+    });
   }
 
   /** make() → { size (0: not known), path, body, close }; more: goes into the log as well. */

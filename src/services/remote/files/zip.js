@@ -26,8 +26,8 @@ const BIG = 0xfffffffe; // from here on the numbers need ZIP64
 const NOTES = 1000; // lines
 const SQUEEZED = /\.(zip|gz|tgz|bz2|xz|zst|7z|rar|jar|docx|xlsx|pptx|odt|apk|deb|rpm|png|jpe?g|gif|webp|avif|heic|mp[34]|m4[av]|mov|mkv|webm|ogg|opus|flac|woff2?|pdf)$/i;
 const WORDS = {
-  de: { note: 'Nicht enthalten.txt', title: 'Diese Einträge sind nicht im ZIP:', link: 'Verknüpfung', denied: 'keine Leserechte', not_found: 'inzwischen weg', not_file: 'keine normale Datei', changed: 'währenddessen geändert', no_size: 'nennt keine Größe und ist zu lang', more: (n) => `… und ${n} weitere` },
-  en: { note: 'Not included.txt', title: 'These entries are not in the ZIP:', link: 'link', denied: 'no permission to read', not_found: 'gone meanwhile', not_file: 'not a regular file', changed: 'changed meanwhile', no_size: 'names no size and is too long', more: (n) => `… and ${n} more` },
+  de: { note: 'Nicht enthalten.txt', title: 'Diese Einträge sind nicht im ZIP:', link: 'Verknüpfung', denied: 'keine Leserechte', not_found: 'inzwischen weg', not_file: 'keine normale Datei', changed: 'währenddessen geändert', no_size: 'nennt keine Größe und ist zu lang', lost: 'Verbindung mit den Rechten des Kontos abgebrochen', more: (n) => `… und ${n} weitere` },
+  en: { note: 'Not included.txt', title: 'These entries are not in the ZIP:', link: 'link', denied: 'no permission to read', not_found: 'gone meanwhile', not_file: 'not a regular file', changed: 'changed meanwhile', no_size: 'names no size and is too long', lost: 'connection with the rights of the account broke off', more: (n) => `… and ${n} more` },
 };
 
 /** One name as it stands in the ZIP: nothing a system takes for a separator, a drive, a stream or a mark of the writing direction. */
@@ -144,8 +144,8 @@ async function* squeezed(source, level) {
   try { for await (const c of z) yield c; await done; } finally { z.destroy(); }
 }
 
-/** The ZIP of a plan → generator of Buffers. big: from here on ZIP64 (both limits: tests). */
-async function* pack(s, { list, left }, { lang = 'de', still = () => {}, big = BIG, max = SIZE_MAX } = {}) {
+/** The ZIP of a plan → generator of Buffers. reader(e): the channel a file is read over, when it is not `s`. big: from here on ZIP64 (both limits: tests). */
+async function* pack(s, { list, left }, { lang = 'de', still = () => {}, big = BIG, max = SIZE_MAX, reader = null } = {}) {
   const cap = (n) => (n > big ? 0xffffffff : n);
   const words = WORDS[lang] || WORDS.de;
   const out = left.slice();
@@ -190,21 +190,23 @@ async function* pack(s, { list, left }, { lang = 'de', still = () => {}, big = B
   }
 
   // a few files ahead of the one that is packed: small ones whole, of larger ones the open handle
-  const open = new Set();
-  const shut = async (h) => { if (open.delete(h)) await s.closeHandle(h).catch(() => {}); };
+  const open = new Set(); // { h, c: its channel }
+  const shut = async (o) => { if (open.delete(o)) await o.c.closeHandle(o.h).catch(() => {}); };
   async function fetch(e) {
     if (e.dir) return { e };
     let h = null;
+    let c = s;
     try {
+      if (reader) c = await reader(e);
       // the very file that was looked at: whoever may write there can put a link in its place
-      const same = await openSame(s, e.src, e);
-      ({ h } = same);
+      const same = await openSame(c, e.src, e);
+      h = { h: same.h, c };
       open.add(h);
       const a = same.attrs;
       if (a.size > SMALL) return { e, a, h };
       const parts = [];
       let n = 0;
-      for await (const d of s.contents(h, { window: 3 })) { parts.push(d); n += d.length; if (!a.size && n > LITTLE) break; }
+      for await (const d of c.contents(h.h, { window: 3 })) { parts.push(d); n += d.length; if (!a.size && n > LITTLE) break; }
       if (!a.size && n > LITTLE) { await shut(h); return { e, why: 'no_size' }; } // cut off it would look complete
       const all = Buffer.concat(parts);
       if (all.length < a.size) throw new SftpError('short');
@@ -212,13 +214,14 @@ async function* pack(s, { list, left }, { lang = 'de', still = () => {}, big = B
       return { e, a, data: a.size ? all.subarray(0, a.size) : all }; // a log that grows meanwhile: as far as it was
     } catch (x) {
       if (h) await shut(h);
-      if (skips(s, x)) return { e, why: x.code };
+      if (c !== s && c.closed && !s.closed) return { e, why: 'lost' }; // the account of this file gave nothing more
+      if (skips(c, x)) return { e, why: x.code };
       throw x;
     }
   }
   async function* upTo(h, size) {
     let n = 0;
-    for await (const d of s.contents(h)) {
+    for await (const d of h.c.contents(h.h)) {
       const some = d.subarray(0, size - n);
       n += some.length;
       if (some.length) yield some;
