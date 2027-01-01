@@ -24,7 +24,6 @@ const mounts = require('./mounts');
 const { Staged, narrowed } = require('./staged');
 const { openSame } = require('./same');
 const { here } = require('./move');
-const owners = require('./owners');
 const { SftpError } = require('./sftp');
 
 const RESERVE = 16 * 1024 * 1024; // stays free on the device
@@ -396,14 +395,12 @@ class Job {
     const from = src.who ? src.who.uid : 0;
     // of others, or only looking as if: that is no doubt about what lies in folders of root, and always one about those of an account
     if (src.who ? !all.every((e) => e.uid === from || e.uid === dst.who.uid) : all.some((e) => e.tight)) return false;
-    const groups = new Map();
-    const alone = (gid) => { if (!groups.has(gid)) groups.set(gid, owners.alone(s, gid, from)); return groups.get(gid); };
-    const closed = async (x, sticky = false) => x.type === 'dir' && (x.uid === 0 || x.uid === from)
-      && (!(x.mode & 0o022) || (sticky && !!(x.mode & 0o1000)) || (!!from && !(x.mode & 0o002) && await alone(x.gid)));
-    if (!(await closed(await s.lstat(this.from)))) return false;
-    for (let at = paths.split(this.from); at; at = paths.split(at.dir)) if (!(await closed(await s.lstat(at.dir), true))) return false;
-    for (const e of all) if (e.type === 'dir' && !(await closed(e))) return false;
-    return true;
+    // a group that may write counts as somebody, also when nobody else is in it: SFTP shows no additional rights (ACL), and with those
+    // the rights of the group are the most anybody of them may do
+    const closed = (x, sticky = false) => x.type === 'dir' && (x.uid === 0 || x.uid === from) && (!(x.mode & 0o022) || (sticky && !!(x.mode & 0o1000)));
+    if (!closed(await s.lstat(this.from))) return false;
+    for (let at = paths.split(this.from); at; at = paths.split(at.dir)) if (!closed(await s.lstat(at.dir), true)) return false;
+    return all.every((e) => e.type !== 'dir' || closed(e));
   }
 
   /**

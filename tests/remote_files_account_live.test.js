@@ -799,11 +799,36 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         for (const q of [t, z]) fs.rmSync(q, { recursive: true, force: true });
       });
 
+      it('additional rights (ACL) nobody sees over SFTP: who may write only by them gets no copy either of what he moved in there', async () => {
+        const c = scene('6 the home');
+        const o = scene('6 in a closed home');
+        const { gcwtom: tom } = world.id;
+        const as = (cmd) => spawnSync('setpriv', [`--reuid=${tom.uid}`, `--regid=${tom.gid}`, '--clear-groups', '/bin/sh', '-c', cmd], { encoding: 'utf8' });
+        // system.posix_acl_access: version 2, then [tag, rights, id]: owner rwx, tom rwx, group r-x, mask rwx, others r-x
+        const NONE = 0xffffffff;
+        const acl = Buffer.concat([Buffer.from([2, 0, 0, 0]), ...[[1, 7, NONE], [2, 7, tom.uid], [4, 5, NONE], [16, 7, NONE], [32, 5, NONE]].map(([t, r, q]) => { const b = Buffer.alloc(8); b.writeUInt16LE(t, 0); b.writeUInt16LE(r, 2); b.writeUInt32LE(q, 4); return b; })]).toString('hex');
+        const d = path.join(c.dir, 'gemeinsam');
+        const g = path.join(d, 'bilder');
+        for (const move of [false, true]) {
+          for (const q of [d, g]) { fs.mkdirSync(q); fs.chownSync(q, c.owner.uid, c.owner.gid); fs.chmodSync(q, 0o755); }
+          fs.writeFileSync(path.join(d, 'privat'), 'GEHEIM', { mode: 0o600 }); fs.chownSync(path.join(d, 'privat'), c.owner.uid, c.owner.gid);
+          for (const q of [d, g]) { const r = spawnSync('python3', ['-c', "import os,sys;os.setxattr(sys.argv[1],'system.posix_acl_access',bytes.fromhex(sys.argv[2]))", q, acl], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); }
+          assert.notEqual(as(`cat "${d}/privat"`).status, 0);
+          assert.equal(as(`mv "${d}/privat" "${g}/bild.jpg"`).status, 0, 'the additional rights work');
+          assert.deepEqual(own(g), [c.owner.uid, c.owner.gid, '775'], 'and look like those of its own group');
+          await ok(paste(d, 'bilder', o.dir, { move }));
+          const f = path.join(o.dir, 'bilder', 'bild.jpg');
+          assert.deepEqual(own(f), [c.owner.uid, c.owner.gid, '600']);
+          assert.notEqual(as(`cat "${f}"`).status, 0);
+          for (const q of [d, path.join(o.dir, 'bilder')]) fs.rmSync(q, { recursive: true, force: true });
+        }
+      });
+
       it('only the account and root can change the folders it comes from: then the copy belongs to the one it goes to', async () => {
         const c = scene('6 the home');
         const o = scene('6 in a closed home');
         const d = path.join(c.dir, 'mappe');
-        for (const [mode, gid, will] of [[0o755, c.owner.gid, o.owner.uid], [0o775, c.owner.gid, o.owner.uid], [0o775, world.id.gcwtom.gid, c.owner.uid], [0o757, c.owner.gid, c.owner.uid]]) {
+        for (const [mode, gid, will] of [[0o755, c.owner.gid, o.owner.uid], [0o775, c.owner.gid, c.owner.uid], [0o775, world.id.gcwtom.gid, c.owner.uid], [0o757, c.owner.gid, c.owner.uid]]) {
           fs.mkdirSync(d); put({ ...c, dir: d }, 'f'); fs.chownSync(d, c.owner.uid, gid); fs.chmodSync(d, mode);
           await ok(paste(c.dir, 'mappe', o.dir));
           assert.equal(own(path.join(o.dir, 'mappe', 'f'))[0], will, `${mode.toString(8)} ${gid}`);

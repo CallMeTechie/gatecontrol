@@ -755,7 +755,7 @@ das erste Mal gebraucht wird.
   Gibt es am Ziel kein solches Konto, bleibt der Besitzer wie bisher.
 - **Nur was niemand untergeschoben haben kann** (`_mayOwn`): Dem Konto am Ziel gehört eine Kopie nur, wenn alles darin schon ihm gehört, oder wenn sicher ist, von wem es
   kommt. Dafür darf den Ursprungsordner, jeden kopierten Ordner darin und den Weg dorthin niemand ändern können außer root und dem Konto des Ursprungsordners (eine
-  Gruppe, in der nur dieses Konto ist, zählt nicht als andere), und alles muss einem der beiden Konten gehören oder aus Ordnern kommen, die nur root ändert. Sonst
+  Gruppe mit Schreibrecht zählt immer als andere, auch wenn nur dieses Konto darin ist, siehe Zusatzrechte), und alles muss einem der beiden Konten gehören oder aus Ordnern kommen, die nur root ändert. Sonst
   könnte jemand in einen offenen Ordner eine fremde verschlossene Datei schieben oder einen Link legen und bekäme mit der Kopie ihren Inhalt. Alles andere legt
   root an, und jeder Besitzer bleibt.
 - **Warum Herunterladen und ZIP das nicht brauchen:** Ihr Inhalt geht nur an die Person, auf dem Gerät entsteht keine Datei, die ein Konto lesen könnte.
@@ -782,7 +782,8 @@ das erste Mal gebraucht wird.
 - **Verschieben zwischen Konten,** auch zwischen root und einem Konto: immer Kopieren über GateControl, danach kommt das Original in den Papierkorb seiner Seite.
   Die Kopie gehört dem Konto am Ziel. Das sagt die Seite vorher.
 - **Neues, das root oder einem dritten Konto gehören soll,** in einem Ordner nach Zeile 6: Weg über `move()` mit `give`, wie heute.
-- **Zusatzrechte (ACL)** zeigt SFTP nicht. Käme ein Konto nur ihretwegen durch, gilt Zeile 4.
+- **Zusatzrechte (ACL)** zeigt SFTP nicht. Käme ein Konto nur ihretwegen durch, gilt Zeile 4. Dürfen andere über sie schreiben, sieht es aus wie ein Schreibrecht der
+  eigenen Gruppe. Darum reicht „allein in der Gruppe“ nie, wenn Inhalte an ein anderes Konto gehen (`_mayOwn`). In eine Kopie gehen Zusatzrechte nicht mit.
 
 ### Ende, Protokoll, Tests
 
