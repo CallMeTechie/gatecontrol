@@ -2522,6 +2522,9 @@ function _resetBudgetsForTest() {
 // `withWidget: true` (list / get, since 1.181.0) adds each action's widget
 // values (widgetView) — what a rule needs to compare a device value; `get`
 // asks only the named plugin's hook and answers that one action or null.
+// An action that is only under way answers `pending: true` and a `runId`;
+// gc.actions.report({ runId, result, message? }) of the plugin that runs it
+// says later how it ended (since 1.391.0, actionResults.js).
 
 const ACTIONS_PER_MINUTE = 60;
 const ACTIONS_WINDOW_MS = 60000;
@@ -2572,6 +2575,9 @@ function automationViewer(plugin, args, interactive = false) {
     lang: lang || (LANGS.has(own) ? own : 'de'),
   };
 }
+
+/** The viewer of an earlier run, for its result (actionResults.js); throws for an account that is gone or disabled. */
+function actionViewer(plugin, userId, interactive) { return automationViewer(plugin, { userId }, interactive); }
 
 /** Count one run against the calling plugin's budget per minute. */
 function actionsBudget(plugin) {
@@ -2705,6 +2711,7 @@ async function actionsGet(plugin, args) {
  * ERR_INVALID_STATE | ERR_STATE_UNKNOWN | ERR_PLUGIN_FAILED | ERR_TIMEOUT
  * (did not run; + error 'not_found'|'invalid_state'|'state_unknown'|
  * 'plugin_error'|'timeout') or ERR_ACTION_FAILED (ran, the plugin said no).
+ * pending: true (only then there): under way, not done; + runId when the result will come (hook actionResult).
  */
 async function actionsRun(plugin, args) {
   needActions(plugin);
@@ -2716,30 +2723,52 @@ async function actionsRun(plugin, args) {
   const interactive = interactiveOf(plugin, args);
   const { user, lang } = automationViewer(plugin, args, interactive);
   actionsBudget(plugin);
+  const results = require('./actionResults');
+  let resolved = null; // the plugin that answers, also for the id of one it replaced
+  try { resolved = require('./registry').resolve(target); } catch { /* unknown: the run answers not_found */ }
+  const runId = results.begin(resolved ? resolved.id : target);
   let r;
-  try { r = await quickActions.run(target, actionId, user, lang, { state: want }); } catch { r = { status: 502, body: { ok: false, error: 'plugin_error' } }; }
+  try { r = await quickActions.run(target, actionId, user, lang, { state: want, runId }); } catch { r = { status: 502, body: { ok: false, error: 'plugin_error' } }; }
+  const pending = r.status === 200 && r.body.pending === true;
+  let open = false;
+  try { open = results.answered(runId, { pending, caller: plugin.id, action: actionId, userId: user.id, interactive }); } catch (e) { logger.warn({ plugin: plugin.id, target, err: e.message }, 'quick action: open run not kept'); }
   const ok = r.status === 200 && r.body.ok === true;
   let out;
   if (r.status === 200) {
     const result = { message: r.body.message, state: r.body.state, unchanged: r.body.unchanged === true };
-    out = { ok: r.body.ok, ...result, result, ...(ok ? {} : { code: 'ERR_ACTION_FAILED' }) };
+    out = { ok: r.body.ok, ...result, result, ...(ok ? {} : { code: 'ERR_ACTION_FAILED' }), ...(pending ? { pending: true } : {}), ...(open ? { runId } : {}) };
   } else {
     const error = r.body.error;
     out = { ok: false, message: null, state: null, unchanged: false, error, code: RUN_CODES.get(error) || 'ERR_PLUGIN_FAILED' };
   }
   try {
-    require('../activity').log('plugin_automation', `Quick action "${actionId}" of plugin "${target}" run for user "${user.name}" via plugin "${plugin.id}"${interactive ? ' (interactive)' : ''} (${ok ? 'ok' : 'failed'})`, {
+    require('../activity').log('plugin_automation', `Quick action "${actionId}" of plugin "${target}" run for user "${user.name}" via plugin "${plugin.id}"${interactive ? ' (interactive)' : ''} (${ok ? (pending ? 'pending' : 'ok') : 'failed'})`, {
       source: 'plugin', severity: ok ? 'info' : 'warning',
       details: {
         plugin: plugin.id, via: plugin.id, target, action: actionId, userId: user.id, ok,
         ...(interactive ? { interactive: true } : {}),
         ...(quickActions.TOGGLE_STATES.has(want) ? { state: want } : {}),
         ...(out.unchanged ? { unchanged: true } : {}),
+        ...(pending ? { pending: true } : {}),
         ...(out.error ? { error: out.error } : {}),
       },
     });
   } catch { /* the run happened; the log is best-effort */ }
   return out;
+}
+
+/**
+ * gc.actions.report → { accepted }: how a run that answered `pending` ended. Any plugin that offers quick actions; false for
+ * a run that is not its own, is over, was reported already or never was — without saying which.
+ */
+function actionsReport(plugin, args) {
+  need(plugin.manifest.permissions && plugin.manifest.permissions.portal, 'ERR_ACTIONS_DENIED', 'this plugin offers no quick actions (permissions.portal)');
+  const results = require('./actionResults');
+  need(args && typeof args === 'object', 'ERR_INVALID', 'invalid arguments');
+  need(typeof args.runId === 'string' && results.RUN_ID_RE.test(args.runId), 'ERR_INVALID', 'invalid runId');
+  need(typeof args.result === 'string' && results.RESULTS.has(args.result), 'ERR_INVALID', "result must be 'ok', 'failed' or 'unknown'");
+  need(args.message === undefined || args.message === null || typeof args.message === 'string', 'ERR_INVALID', 'message must be a text');
+  return { accepted: results.report(plugin.id, args) };
 }
 
 function _resetActionsBudgetForTest() {
@@ -2883,6 +2912,7 @@ async function handle(plugin, api, args, ctx) {
     case 'actions.list': return actionsList(plugin, args);
     case 'actions.get': return actionsGet(plugin, args);
     case 'actions.run': return actionsRun(plugin, args);
+    case 'actions.report': return actionsReport(plugin, args);
     case 'notify': return notify(plugin, await notifyImageFromMedia(plugin, args));
     case 'notify.routes.get': return notifyRoutes(plugin, 'get', args);
     case 'notify.routes.set': return notifyRoutes(plugin, 'set', args);
@@ -3034,5 +3064,5 @@ async function handle(plugin, api, args, ctx) {
 module.exports = {
   handle, closeSockets, HostApiError, ACTIONS_PER_MINUTE, CHAT_PER_HOUR, CHAT_PER_USER_HOUR, SERVICES_PER_HOUR, SERVICE_JSON_MAX, SERVICE_PAYLOAD_MAX,
   DATA_PER_HOUR, HANDOVER_PER_HOUR, callTimeout, aiCallTimeout, handOverAllowed,
-  flushChatSummary, _resetActionsBudgetForTest, _resetBudgetsForTest, _lookup: null, _udpTargets: null, _serviceTimeoutMs: null,
+  flushChatSummary, actionViewer, _resetActionsBudgetForTest, _resetBudgetsForTest, _lookup: null, _udpTargets: null, _serviceTimeoutMs: null,
 };
