@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.395.0] — 2027-01-01
+
+### Features
+- Claude Code stellt Werbefilter und Haushalts-Fernseher ein (#766)
+
+---
+
 ## [1.394.2] — 2027-01-01
 
 ### Fixes
