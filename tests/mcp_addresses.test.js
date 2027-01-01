@@ -77,6 +77,7 @@ after(() => { require('../src/services/mcp').halt(); w.teardown(); });
 beforeEach(() => {
   // more decisions than a person makes in this time
   for (const { sid } of w.db.prepare('SELECT sid FROM sessions').all()) require('../src/middleware/rateLimit').mcpDecisionLimiter.resetKey(`mcp-decision:${kim.id}:${sid}`);
+  require('../src/middleware/rateLimit').mcpLimiter.resetKey(`mcp:${HOME}`);
   for (const t of ['mcp_requests', 'mcp_web', 'mcp_actions', 'routes', 'service_bundles', 'domains']) w.db.prepare(`DELETE FROM ${t}`).run();
   zone = Number(w.db.prepare("INSERT INTO domains (domain, status, gateway_kind, gateway_peer_id, default_external_enabled) VALUES ('example.com', 'verified', 'gateway', ?, 0)").run(gw).lastInsertRowid);
   w.store.setAccess(access.id, { enabled: true, areas: require('../src/services/mcp/stage').defaults() });
@@ -698,10 +699,92 @@ describe('the web server does not take it over', () => {
   });
 });
 
-it('nothing of it ever runs alone but in full access, and „Allein“ of the other areas stays what it was', () => {
+describe('access for a while', () => {
+  let grants;
+  const fresh = () => { for (const t of ['mcp_requests', 'mcp_actions']) w.db.prepare(`DELETE FROM ${t}`).run(); };
+  const own = (address, more = {}) => gc('gc_web_address', { address, port: 3000, visible: 'vpn', request_key: `key-${String(++n).padStart(8, '0')}`, ...more });
+  const on = (id, yesNo) => { fresh(); return change('routes.switch', { id, on: yesNo }); };
+  beforeEach(() => {
+    grants = require('../src/services/mcp/grants');
+    grants.endAll('person');
+    w.db.prepare('DELETE FROM mcp_freed_names').run();
+    w.db.prepare('UPDATE mcp_accesses SET web_domain = ?, brake_at = NULL').run('werkstatt.example.com');
+    w.store.setAccess(access.id, { enabled: true, areas: { ...require('../src/services/mcp/stage').defaults(), vpn_own: 'ask' } });
+    grants.start(w.store.access(access.id), 'full', 60);
+  });
+  after(() => { grants.endAll('person'); w.db.prepare('UPDATE mcp_accesses SET web_domain = NULL').run(); });
+
+  it('only what Claude itself made for this computer runs without a question', async () => {
+    const made = await own('vorschau.werkstatt.example.com');
+    assert.equal(made.state, 'done', JSON.stringify(made));
+    const { id } = made.steps[0].result;
+    assert.equal((await on(id, false)).state, 'done');
+    assert.equal((await on(id, true)).state, 'done');
+    // somebody switched it off: that is their word
+    await require('../src/services/routes').toggle(id);
+    assert.equal(row(id).enabled, 0);
+    assert.equal((await on(id, true)).state, 'waiting', 'switched off by a person');
+  });
+
+  it('every other address asks, whatever is done with it', async () => {
+    const olga = await w.person('olga');
+    const phone = w.peer('handy-olga', '10.8.0.70', olga.id);
+    const list = {
+      'on the internet, off': ['routes.switch', { id: route('offen.example.com', { external_enabled: 1 }), on: false }],
+      'hers, in the VPN': ['routes.switch', { id: route('innen.example.com'), on: false }],
+      'of somebody else': ['routes.switch', { id: route('olga.example.com', { peer_id: phone, target_ip: '10.8.0.70' }), on: false }],
+      'to the router': ['routes.switch', { id: route('router.example.com', behind({ target_lan_host: '192.168.1.1', enabled: 0 })), on: true }],
+      'to this computer, but made by a person': ['routes.switch', { id: route('hand.example.com', { peer_id: pc, target_ip: HOME }), on: false }],
+      'pointed to this computer': ['routes.point', { id: route('nas.example.com'), device: pc, port: 8080 }],
+      'pointed elsewhere': ['routes.point', { id: route('nas2.example.com'), device: tv, port: 80 }],
+      renamed: ['routes.rename', { id: route('bank.example.com'), address: 'alt.example.com' }],
+      'made for the person': ['routes.add', { address: 'neu.example.com', device: nas, port: 5000, visible: 'vpn' }],
+      'made for this computer, not below her domain': ['routes.add', { address: 'neu2.example.com', device: pc, port: 5000, visible: 'vpn' }],
+      opened: ['routes.visible', { id: route('zu.example.com'), visible: 'internet' }],
+      deleted: ['routes.delete', { id: route('weg.example.com') }],
+    };
+    for (const [what, [f, p]] of Object.entries(list)) { fresh(); const r = await change(f, p); assert.equal(r.state, 'waiting', `${what}: ${JSON.stringify(r)}`); }
+  });
+
+  it('a name that was something else, or is no plain word, asks: also with „Allein“ alone', async () => {
+    const routes = require('../src/services/routes');
+    const was = route('bank.werkstatt.example.com');
+    const moved = route('konto.werkstatt.example.com');
+    await routes.remove(was);
+    w.db.prepare("UPDATE routes SET domain = 'anders.example.com' WHERE id = ?").run(moved);
+    for (const full of [true, false]) {
+      if (!full) { grants.endAll('person'); w.store.setAccess(access.id, { enabled: true, areas: require('../src/services/mcp/stage').defaults() }); }
+      for (const [name, warning] of [['bank', 'name_was_other'], ['konto', 'name_was_other'], ['geheimnis-kontostand-1234', 'name_not_plain'], ['a1b2c3d4e5', 'name_not_plain'], ['das-ist-ein-ganzer-satz', 'name_not_plain'], ['x.y.z', 'name_not_plain'], ['aabbccddeeffgghhiijjkk', 'name_not_plain']]) {
+        fresh();
+        const r = await own(`${name}.werkstatt.example.com`);
+        assert.ok((await page(r)).warnings.includes(warning), `${name} ${full}`);
+      }
+      fresh();
+      assert.equal((await own(`${full ? 'eins' : 'zwei'}.werkstatt.example.com`)).state, 'done');
+      fresh();
+      assert.equal((await own(`drei.${full ? 'eins' : 'zwei'}-neu.werkstatt.example.com`)).state, 'done', 'two labels');
+    }
+    // its own names it may use again
+    fresh(); w.store.setAccess(access.id, { enabled: true, areas: require('../src/services/mcp/stage').defaults() });
+    await change('routes.close', { address: 'zwei.werkstatt.example.com' });
+    fresh();
+    assert.equal((await own('zwei.werkstatt.example.com')).state, 'done');
+  });
+
+  it('whether an address of somebody else answers is not to be had, with a question neither', async () => {
+    const olga = await w.person('olga2');
+    const phone = w.peer('handy-olga2', '10.8.0.71', olga.id);
+    const id = route('olga2.example.com', { peer_id: phone, target_ip: '10.8.0.71', monitoring_enabled: 1, monitoring_status: 'up' });
+    fresh();
+    assert.equal((await change('routes.check', { id })).error, 'not_shown');
+  });
+});
+
+it('nothing of it ever runs alone without a setting, and „Allein“ of the other areas stays what it was', () => {
   const { all } = require('../src/services/mcp/catalog/changes');
   const mine = [...all().values()].filter((f) => f.area === 'outward');
   assert.equal(mine.length, 33);
-  assert.deepEqual(mine.filter((f) => f.always === false).map((f) => f.id).sort(), ['routes.check', 'routes.check_name', 'routes.switch']);
+  assert.deepEqual(mine.filter((f) => f.always === false).map((f) => f.id).sort(), ['routes.check', 'routes.check_name']);
+  assert.deepEqual(mine.filter((f) => f.timed).map((f) => f.id), ['routes.switch'], 'during access for a while: its own');
   for (const l of ['de', 'en']) for (const f of mine) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.fn.${f.id}`], `${l} ${f.id}`);
 });

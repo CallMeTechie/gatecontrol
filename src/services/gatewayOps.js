@@ -67,6 +67,8 @@ async function homeHourly() {
 function reconcileHomes() {
   try { require('./netwatch').reconcileHomes(); } catch (err) { logger.warn({ err: err.message }, 'network devices of the home networks not merged'); }
   try { require('./homeDns').reconcileHomes(); } catch (err) { logger.warn({ err: err.message }, 'DNS settings of the home networks not compared'); }
+  // after that: what was made alike agrees from now on, what was not is asked
+  try { require('./homeChoice').refresh(); } catch (err) { logger.warn({ err: err.message }, 'home choice not looked at'); }
 }
 
 function start() {

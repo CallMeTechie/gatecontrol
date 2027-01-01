@@ -96,7 +96,7 @@ function paramsOf(s) {
   return JSON.parse(s.secret ? decrypt(s.params) : s.params);
 }
 
-const COLUMNS = new Set(['decided_at', 'decided_by', 'decided_name', 'method', 'via', 'code', 'started_at', 'ended_at']);
+const COLUMNS = new Set(['decided_at', 'decided_by', 'decided_name', 'method', 'via', 'code', 'started_at', 'ended_at', 'minutes', 'grant_id']);
 function move(id, from, to, fields = {}) {
   const keys = Object.keys(fields);
   for (const k of keys) if (!COLUMNS.has(k)) throw new Error(`request column ${k}`);

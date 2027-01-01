@@ -82,7 +82,7 @@ const ROUTE_FOR_EVENT = {
   gateway_update: 'gateways', gateway_flap: 'gateways',
   gateway_state: 'gateways', peer_connection: 'vpn', peer_lifecycle: 'vpn', peer_expired: 'vpn', peer_access_ended: 'vpn',
   route_state: 'services', route_lifecycle: 'services', route_list: 'services',
-  netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways',
+  netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways', home_choice: 'gateways',
   wlan_attack: 'gateways', wlan_outage: 'gateways',
   uplink_state: 'gateways', uplink_backup: 'gateways',
   dhcp_alarm: 'gateways', dhcp_warn: 'gateways', dhcp_state: 'gateways', dhcp_ha: 'gateways',
@@ -154,6 +154,7 @@ function coreContext(type, details) {
   // the notice of its kind (details.dhcpKey)
   // „Haus-Failover“: one notice per home network for the way (LTE / wieder normal), the router address, the volume
   else if ((type === 'house_lte' || type === 'house_normal') && num(d.home)) collapseKey = `house:${num(d.home)}`;
+  else if (type === 'home_choice' && num(d.home)) collapseKey = `home-choice:${num(d.home)}`;
   else if (type === 'house_router' && num(d.home)) collapseKey = `house-router:${num(d.home)}`;
   else if (type === 'house_volume' && num(d.home)) collapseKey = `house-volume:${num(d.home)}`;
   // „Zigbee-Funk“: per gateway and kind (devices, deCONZ / power, channel)
@@ -459,7 +460,7 @@ function emitActivity(type, message, opts = {}) {
   }, { rule, route: only ? { users: only } : { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
 }
 
-const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high', mcp_access_on: 'high', mcp_access_off: 'high', mcp_factor_new_passkey: 'high', mcp_factor_new_totp: 'high', mcp_factor_stays: 'high' });
+const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high', mcp_access_on: 'high', mcp_access_off: 'high', mcp_factor_new_passkey: 'high', mcp_factor_new_totp: 'high', mcp_factor_stays: 'high', mcp_full_on: 'high', mcp_full_still: 'normal', mcp_full_ended: 'normal', mcp_full_brake: 'high' });
 /**
  * A notice of the access for Claude Code (services/mcp/notices.js, docs/feature-mcp.md), to one person. It is in no
  * catalogue and has no rule: whoever could switch it off would let Claude work unseen. So it also passes by a
@@ -468,8 +469,8 @@ const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_faile
  * (reject, „that was not me“), confirming is never one. The text names nothing.
  * → { id, devices } or null for an unknown type
  */
-function emitMcp(type, { userId, requestId, accessId, factor, when, ttlS = null }) {
-  const about = type.startsWith('mcp_factor_') ? /^(?:passkey|totp):\d{1,14}$/.test(String(factor || '')) && `mcp-factor:${factor}` : type.startsWith('mcp_access_') ? num(accessId) && `mcp-access:${accessId}` : MCP_REQUEST_RE.test(String(requestId || '')) && `mcp-request:${requestId}`;
+function emitMcp(type, { userId, requestId, accessId, grantId, n = 0, factor, when, ttlS = null }) {
+  const about = type.startsWith('mcp_factor_') ? /^(?:passkey|totp):\d{1,14}$/.test(String(factor || '')) && `mcp-factor:${factor}` : type.startsWith('mcp_full_') ? num(grantId) && `mcp-full:${grantId}` : type.startsWith('mcp_access_') ? num(accessId) && `mcp-access:${accessId}` : MCP_REQUEST_RE.test(String(requestId || '')) && `mcp-request:${requestId}`;
   if (!Object.hasOwn(MCP_NOTES, type) || !num(userId) || !about) return null;
   // it goes to one person: in their language
   const lang = text.userLang(num(userId));
@@ -480,9 +481,10 @@ function emitMcp(type, { userId, requestId, accessId, factor, when, ttlS = null 
     if (type !== 'mcp_factor_stays') actions.push({ id: 'mcp_factor_not_me', label: text.t(lang, 'push.action.not_me'), type: 'callback' });
     actions.push({ id: 'mcp_factor_look', label: text.t(lang, 'push.action.sign_in_settings'), type: 'open_portal', target: '/portal/sign-in-settings' });
   }
+  if (['mcp_full_on', 'mcp_full_still'].includes(type)) actions.push({ id: 'mcp_full_end', label: text.t(lang, 'push.action.mcp_full_end'), type: 'callback' });
   return publish({
     eventId: 'mcp_request', eventType: type, topic: 'admin_notice', source: 'system', priority: MCP_NOTES[type],
-    title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`, when ? { when: when(lang) } : undefined)), collapseKey: about, ttlS,
+    title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`, when ? { when: when(lang) } : type === 'mcp_full_still' ? { n: String(n) } : undefined)), collapseKey: about, ttlS,
     data: sanitize.data({ route: 'inbox', ...(actions.length ? { actions } : {}) }, { core: true }).data, target: { users: [num(userId)] },
   }, { route: { users: [num(userId)], unmutable: true } });
 }
@@ -827,7 +829,7 @@ function wlanUpdate(collapseKey, push) {
 // uplink:<home>); a second gateway switching updates it in place (updateOpen); "wieder normal" ends it
 // like a recovery (rule.recovery, silent by default).
 
-const UPLINK_EVENTS = new Set(['uplink_state', 'uplink_backup', 'dhcp_alarm', 'dhcp_warn', 'dhcp_state', 'dhcp_ha', 'house_state', 'house_router', 'house_volume']);
+const UPLINK_EVENTS = new Set(['home_choice', 'uplink_state', 'uplink_backup', 'dhcp_alarm', 'dhcp_warn', 'dhcp_state', 'dhcp_ha', 'house_state', 'house_router', 'house_volume']);
 
 function uplinkData(lang, p, peerId, recovery, opts = {}) {
   const data = { route: 'gateways' };
@@ -851,7 +853,7 @@ function uplinkNotice({ type, ev, rule, ctx, lang, title, body, details }) {
   }
   return publish({
     eventId: ev.eventId, eventType: type, topic: ev.topic, source: 'system', priority: rule.priority,
-    title: t, body: b, data: uplinkData(lang, p, ctx.peerId, false), collapseKey: ctx.collapseKey,
+    title: t, body: b, data: uplinkData(lang, p, ctx.peerId, false, type === 'home_choice' ? { portal: `/gateways#gw/${ctx.peerId}/dns` } : {}), collapseKey: ctx.collapseKey,
     target: { recipients: rule.recipients },
   }, { rule, route: { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
 }

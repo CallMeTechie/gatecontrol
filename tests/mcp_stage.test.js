@@ -58,21 +58,26 @@ describe('stage of a function', () => {
     assert.equal(s.stageOf({ effect: 'read' }, all('alone')), 'alone');
   });
 
-  it('what everybody can reach is never done alone but in full access', () => {
+  it('what everybody can reach always asks, also during access for a while', () => {
     assert.deepEqual(s.AREAS.outward[0], ['ask', 'off']);
-    assert.equal(s.stageOf({ effect: 'outward', always: false }, all('alone')), 'ask');
-    assert.equal(s.stageOf({ effect: 'outward', always: false }, all('alone'), true), 'alone');
+    for (const full of [false, true]) for (const more of [{}, { timed: true }]) assert.equal(s.stageOf({ effect: 'outward', area: 'outward', always: false, ...more }, all('alone'), full), 'ask');
   });
 
-  it('full access lifts the question, but never the fixed exceptions', () => {
-    const d = s.defaults();
-    for (const effect of ['change', 'hard', 'outward']) {
-      assert.equal(s.stageOf({ effect, area: 'devices', always: false }, d, true), 'alone');
-      assert.equal(s.stageOf({ effect, area: 'devices', always: true }, d, true), 'ask');
+  it('access for a while lifts the question for everyday changes, and nothing else', () => {
+    const d = { ...s.defaults(), personal: 'ask', server: 'ask' };
+    for (const area of ['devices', 'home', 'plugins', 'outward', 'vpn_own']) {
+      assert.equal(s.stageOf({ effect: 'change', area, always: false }, d, true), 'alone', area);
+      assert.equal(s.stageOf({ effect: 'change', area, timed: true }, d, true), 'alone', area);
+      for (const more of [{ always: true }, { always: true, timed: true }, { always: undefined }, { timed: 'yes' }, { always: false, deletes: true }, { timed: true, deletes: true }]) assert.equal(s.stageOf({ effect: 'change', area, ...more }, d, true), 'ask', `${area} ${JSON.stringify(more)}`);
+      assert.equal(s.stageOf({ effect: 'change', area, timed: true }, d), 'ask', 'nothing without it');
+      assert.equal(s.stageOf({ effect: 'hard', area, always: false, timed: true }, d, true), 'ask');
+      assert.equal(s.stageOf({ effect: 'change', area, always: false }, { ...d, [area]: 'off' }, true), 'refuse');
     }
-    for (const effect of s.NEVER_ALONE) assert.equal(s.stageOf({ effect, area: 'devices', always: false }, all('ask'), true), 'ask');
-    for (const area of ['people', 'personal']) assert.equal(s.stageOf({ effect: 'change', area, always: false }, all('ask'), true), 'ask');
-    assert.equal(s.stageOf({ effect: 'change', area: 'maintenance', always: false }, all('ask')), 'ask');
+    for (const effect of s.NEVER_ALONE) assert.equal(s.stageOf({ effect, area: 'devices', always: false, timed: true }, d, true), 'ask');
+    for (const area of ['people', 'personal', 'server', 'maintenance']) assert.equal(s.stageOf({ effect: 'change', area, always: false, timed: true }, d, true), 'ask', area);
+    // what runs alone by a setting does so as well, closing its own address for example
+    assert.equal(s.stageOf({ effect: 'vpn_own', always: false, deletes: true }, d, true), 'alone');
+    assert.equal(s.stageOf({ effect: 'vpn_own', always: false, deletes: true }, { ...d, vpn_own: 'ask' }, true), 'ask');
   });
 
   it('every mark on an entry and every stricter setting only makes it stricter', () => {

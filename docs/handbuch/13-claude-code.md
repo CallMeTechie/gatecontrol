@@ -99,8 +99,9 @@ Wird etwas lockerer, steht auf der Seite, was danach nicht mehr gesperrt ist, be
 Wochentag und Uhrzeit. Lies das genau, wenn Kinder betroffen sind. Wechselst du von Quad9 zu
 Cloudflare, sperrt der Anbieter selbst keine bekannten Schadseiten mehr.
 
-Hast du mehrere Gateways zu Hause, gilt der Filter für alle. Sind sie gerade verschieden
-eingestellt, ändert Claude nichts und versucht es später noch einmal.
+Hast du mehrere Gateways zu Hause, gilt der Filter für alle. Sind sie verschieden
+eingestellt, ändert Claude nichts. Wähle dann zuerst selbst im Reiter „DNS-Filter“ eines der
+Gateways, welcher Filter gilt. Diese Wahl kann Claude dir nicht abnehmen.
 
 #### Fernseher
 
@@ -285,7 +286,7 @@ Zwei Ausnahmen gibt es:
 #### Claude sagt, es kann gerade nichts ändern
 
 - **Gateways werden angeglichen:** Deine Gateways zu Hause haben verschiedene Werbefilter.
-  Warte ein paar Minuten.
+  Fragt der Reiter „DNS-Filter“, welcher gilt, wähle dort. Sonst warte ein paar Minuten.
 - **Andere Probe läuft:** Beende sie zuerst mit „Passt so“ oder „Jetzt zurückstellen“.
 - **Gateway läuft über die Notleitung:** Warte, bis der Hauptanschluss wieder läuft.
 

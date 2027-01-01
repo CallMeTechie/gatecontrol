@@ -6,7 +6,7 @@
 const { getDb } = require('../../../../db/connection');
 const { McpError } = require('../../errors');
 const names = require('../../names');
-const { no, mayKnow, mayLook } = require('./homekit');
+const { no, stays, mayLook } = require('./homekit');
 const { MAX, looser } = require('./looser');
 
 const service = () => require('../../../household');
@@ -85,7 +85,9 @@ module.exports = {
     call: (p) => ({ params: { id: p.tv } }), out: () => ({ household: true }),
   },
   'home.tv_sign_out': {
-    route: 'DELETE /settings/household/sessions/:id', area: 'home', effect: 'hard', right: 'personal', clean: mayKnow,
+    route: 'DELETE /settings/household/sessions/:id', area: 'home', effect: 'hard',
+    // whether somebody else is signed in right now is in every answer, and no allowance covers that: who is at home
+    closed: true, right: 'home', clean: stays,
     de: 'Anmeldung an einem Fernseher beenden', en: 'End a sign-in on a TV', params: { tv: TV },
     state({ tv }) {
       const d = all().find((x) => x.id === tv);

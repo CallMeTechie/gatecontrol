@@ -15,6 +15,7 @@ const functions = require('./functions');
 const stage = require('./stage');
 const notices = require('./notices');
 const brake = require('./brake');
+const grants = require('./grants');
 const place = require('./catalog/changes/place');
 const { McpError } = require('./errors');
 const { BlockList, isIP } = require('node:net');
@@ -28,7 +29,7 @@ const MAX_OPEN = 5;
 const REJECT_SAME = 3; // of one function at one target, in an hour
 const REJECT_ALL = 5;  // of anything
 // never beside something else in one request: they must not hide
-const APART = Object.freeze(['identity', 'outward']);
+const APART = Object.freeze(['identity', 'outward', 'personal']);
 const HOUR = 3600000;
 const REASON_MAX = 200;
 const KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -71,8 +72,8 @@ async function prepared(access, step, requestId = null, undo = false) {
     logger.error({ err: e.message, function: fn.id }, 'mcp: function lays out what cannot be compared');
     throw new McpError('failed', { function: fn.id });
   }
-  // the entry can only be loosened by itself, one case only be made stricter
-  return { fn: { ...fn, effect: r.effect || fn.effect, ...(r.always === true ? { always: true } : {}) }, undo: r.undo || null, claims: r.claims || [], single: r.single === true, function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
+  // the entry can only be loosened by itself, one case only be made stricter. `timed`: both have to say so
+  return { fn: { ...fn, effect: r.effect || fn.effect, ...(r.always === true ? { always: true } : {}), timed: !!fn.timed && r.timed === true && r.always !== true }, undo: r.undo || null, claims: r.claims || [], single: r.single === true, function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
 }
 
 /** Works the access, and does nothing more urgent forbid it? */
@@ -87,7 +88,7 @@ function problemOf(r, access) {
   return access && access.owner_user_id === r.owner_user_id && accesses.admin(r.owner_user_id) ? null : 'owner';
 }
 /** The stage of a function for a request. The person confirms each of her own, whatever an area says; locked stays locked. */
-const stageFor = (r, fn, access) => (r.by_person ? (fn.locked ? 'refuse' : 'ask') : stage.stageOf(fn, accesses.areasOf(access)));
+const stageFor = (r, fn, access) => (r.by_person ? (fn.locked ? 'refuse' : 'ask') : stage.stageOf(fn, accesses.areasOf(access), grants.full(access.id)));
 
 /**
  * Claude proposes. body: { steps: [{ function, params }], reason?, request_key } → the request's row: already approved
@@ -116,13 +117,14 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   tidy(now);
   const access = store.access(accessId);
   if (!byPerson) need(access);
+  const full = byPerson ? null : grants.live(accessId, grants.FULL);
   const content = store.contentOf(steps);
   const known = store.byKey(accessId, b.request_key);
   if (known) { if (known.content === content) return known; throw new McpError('key_reused'); }
   const live = store.liveOf(accessId).filter((x) => x.id !== instead);
   const twin = live.find((r) => r.content === content && r.undo_of === undoOf && !r.by_person === !byPerson);
   if (twin) return twin;
-  let may = byPerson ? (steps.some((s) => s.fn.locked) ? 'refuse' : 'ask') : stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
+  let may = byPerson ? (steps.some((s) => s.fn.locked) ? 'refuse' : 'ask') : stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access), !!full);
   if (may === 'refuse') throw new McpError('refused');
   const mixed = steps.filter((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect));
   // the way back opens what was open before, beside the rest of the same request: always confirmed, the opening comes first
@@ -138,6 +140,8 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   const braked = may === 'alone' && brake.over(access, steps.map((s) => s.fn), now);
   if (braked) {
     may = 'ask';
+    // working on its own is over, not only paused: the person decides anew
+    grants.endAll('brake', { accessId, kind: grants.FULL });
     if (brake.pull(access, now)) notices.log('mcp_brake', 'Claude Code changed very much in a short time and asks until the person has confirmed something', { accessId, userId: access.owner_user_id }, { source: 'claude', severity: 'warning' });
   }
   if (may === 'ask' && !byPerson) {
@@ -147,7 +151,7 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   // everything speaks for the new one: only now the old one goes
   if (instead !== null && !stepAside(instead, now)) throw closed(row(instead));
   const r = store.addRequest({ access, stage: may, state: may === 'alone' ? 'approved' : 'open', reason, requestKey: b.request_key, undoOf, byPerson, catalogVersion: functions.VERSION, expiresAt: now + VALID_MS }, steps, now);
-  if (may === 'alone') { brake.note(access, steps.map((s) => s.fn), now); store.move(r.id, 'approved', 'approved', { via: 'rule', decided_at: now }); schedule(r.id); } else if (!byPerson) tell(accessId); // she is looking at it already
+  if (may === 'alone') { brake.note(access, steps.map((s) => s.fn), now); store.move(r.id, 'approved', 'approved', { via: 'rule', decided_at: now, ...(full ? { grant_id: full.id } : {}) }); schedule(r.id); } else if (!byPerson) tell(accessId); // she is looking at it already
   return store.request(r.id);
 }
 
@@ -210,7 +214,14 @@ async function notesOf(r, who) {
   }
   return [...new Map(out.map((x) => [JSON.stringify(x), Array.isArray(x) ? { word: x[0], params: x[1] } : x])).values()];
 }
-const purposeOf = (r) => `mcp:approve:${r.id}:${r.digest}`;
+/** minutes: what the person chose where a request gives something for a while. They confirm that as well. */
+const purposeOf = (r, minutes) => `mcp:approve:${r.id}:${r.digest}${minutes === null ? '' : `:${minutes}`}`;
+function minutesOf(r, body) {
+  const needs = store.steps(r.id).some((s) => (functions.get(s.function) || {}).minutes);
+  const v = body ? body.minutes : undefined;
+  if (needs ? !grants.MINUTES.includes(v) : v !== undefined) throw new McpError('invalid', { field: 'minutes' });
+  return needs ? v : null;
+}
 
 const CONFIRM = Object.freeze({ failed: 'confirm_failed', expired: 'confirm_expired', locked: 'confirm_locked' });
 const unavailable = (userId) => { const m = reauth.methodsFor(userId); return new McpError('confirm_unavailable', { methods: { passkey: m.passkey, totp: m.totp, password: false, none: true, ...(m.waiting ? { waiting: m.waiting } : {}) } }); };
@@ -239,18 +250,19 @@ async function confirmed(who, purpose, body) {
   throw new McpError(CONFIRM[r.code] || 'confirm_failed', r.reason ? { reason: r.reason } : {});
 }
 
-const beginApprove = (id, body, who) => begin(who, purposeOf(checkApprove(id, body && body.digest, who)));
+const beginApprove = (id, body, who) => { const r = checkApprove(id, body && body.digest, who); return begin(who, purposeOf(r, minutesOf(r, body))); };
 
 async function approve(id, body, who) {
   // twice: before the confirmation, so that it is not used up for nothing, and after it in one go with the change
-  const purpose = purposeOf(checkApprove(id, body && body.digest, who));
-  const method = await confirmed(who, purpose, body.confirmation);
+  const first = checkApprove(id, body && body.digest, who);
+  const minutes = minutesOf(first, body);
+  const method = await confirmed(who, purposeOf(first, minutes), body.confirmation);
   const r = checkApprove(id, body.digest, who);
   const person = accesses.admin(who.userId);
-  if (!store.move(id, 'open', 'approved', { decided_at: Date.now(), decided_by: person.id, decided_name: person.name, method, via: 'portal' })) throw closed(row(id));
+  if (!store.move(id, 'open', 'approved', { decided_at: Date.now(), decided_by: person.id, decided_name: person.name, method, via: 'portal', ...(minutes === null ? {} : { minutes }) })) throw closed(row(id));
   if (!r.by_person) brake.release(r.access_id);
   settled(r);
-  notices.log('mcp_request_approved', `Request of Claude Code approved by ${person.username}`, { requestId: id, accessId: r.access_id, userId: person.id, method, digest: r.digest, functions: store.steps(id).map((s) => s.function) }, { ip: who.ip });
+  notices.log('mcp_request_approved', `Request of Claude Code approved by ${person.username}`, { requestId: id, accessId: r.access_id, userId: person.id, method, digest: r.digest, ...(minutes === null ? {} : { minutes }), functions: store.steps(id).map((s) => s.function) }, { ip: who.ip });
   schedule(id);
 }
 
@@ -428,12 +440,37 @@ async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
     let now = null;
     try { now = await (before ? place.asOf(version, look) : look()); is = store.canonical(now); } catch { is = null; }
     // the gateways of a home are not alike (changes/filter.js): nothing is done until they are, whoever changed what
-    if (now && now.differs === true) throw new McpError('home_differs', { step: s.n });
+    if (now && now.differs === true) throw new McpError(now.home && require('../homeChoice').open(now.home[0]) ? 'home_choice' : 'home_differs', { step: s.n });
     // the update may be the reason as well: nobody is told that somebody changed something
     if (is !== s.after) throw new McpError(before ? 'cannot_compare' : 'changed_since', { step: s.n });
   }
   return propose(accessId, { steps: steps.map((s) => ({ function: s.function, params: s.params })), reason, request_key: `undo-${require('node:crypto').randomBytes(12).toString('hex')}` }, Date.now(), { undoOf: id, byPerson });
 }
+
+/**
+ * Several at once, the newest first: each finds the place as the one after it left it. The person confirmed the list
+ * (index.js undoFull); each is a request of its own all the same. What cannot be taken back, or would open something to the
+ * internet, stays for her to look at by itself. → how many went back
+ */
+async function undoList(accessId, ids, who, method) {
+  const person = accesses.admin(who.userId);
+  let n = 0;
+  for (const id of ids) {
+    try {
+      const r = await undo(accessId, id, { byPerson: true });
+      if (r.state !== 'open') continue;
+      if (store.steps(r.id).some((s) => s.effect === 'outward')) { cancelOne(r.id); continue; }
+      checkApprove(r.id, r.digest, who);
+      if (!store.move(r.id, 'open', 'approved', { decided_at: Date.now(), decided_by: person.id, decided_name: person.name, method, via: 'portal' })) continue;
+      notices.log('mcp_request_approved', `Request of Claude Code approved by ${person.username}`, { requestId: r.id, accessId, userId: person.id, method, digest: r.digest, functions: store.steps(r.id).map((s) => s.function) }, { ip: who.ip });
+      await schedule(r.id);
+      for (let i = 0; i < 600 && store.LIVE.includes(store.request(r.id).state); i += 1) await new Promise((ok) => { setTimeout(ok, 300); });
+      if (store.request(r.id).state === 'done') n += 1;
+    } catch (e) { if (!(e instanceof McpError)) logger.warn({ err: e.message, requestId: id }, 'mcp: not taken back'); }
+  }
+  return n;
+}
+function cancelOne(id) { if (store.move(id, 'open', 'canceled', { code: 'refused', ended_at: Date.now() })) store.skipRest(id); }
 
 /** The same request with a login in front of what it opens, null when that cannot be had here. → steps */
 async function behindSignIn(r) {
@@ -539,4 +576,4 @@ function dropAll(code) {
   }
 }
 
-module.exports = { trialOf, waitsForTrial, fromItself, notesOf, VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, behindSignIn, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };
+module.exports = { trialOf, waitsForTrial, fromItself, notesOf, VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoList, undoable, behindSignIn, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };
