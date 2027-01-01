@@ -112,6 +112,22 @@ describe('something personal', () => {
     for (const l of ['de', 'en']) for (const k of KINDS) for (const x of ['', '.sees', '.also', '.not']) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.word.personal.${k}${x}`]);
   });
 
+  it('a changing function needs a right that exists, by its name of today, and is never personal itself', () => {
+    const { all, rights } = require('../src/services/mcp/catalog/changes');
+    const { KINDS } = require('../src/services/mcp/personal');
+    const some = [...all().values()].filter((e) => e.right || e.aloneWith);
+    assert.ok(some.length >= 4);
+    for (const e of all().values()) {
+      for (const k of ['right', 'aloneWith']) if (k in e) assert.ok(KINDS.includes(e[k]), `${e.id} ${k} ${e[k]}`);
+      assert.ok(e.area !== 'personal' && e.effect !== 'personal', e.id);
+    }
+    for (const k of ['right', 'aloneWith']) {
+      for (const bad of ['personal', 'household', 'full', 'Home', '', null, undefined, true, ['home']]) assert.throws(() => rights('x.y', { area: 'home', effect: 'change', [k]: bad }), /right that is not there/, `${k} ${bad}`);
+      rights('x.y', { area: 'home', effect: 'change', [k]: 'home' });
+    }
+    for (const bad of [{ area: 'personal', effect: 'change' }, { area: 'home', effect: 'personal' }]) assert.throws(() => rights('x.y', bad), /not personal/);
+  });
+
   it('during access for a while it is asked for all the same', async () => {
     see('full');
     assert.equal((await look('logs.activity')).state, 'waiting');

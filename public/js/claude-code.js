@@ -358,7 +358,7 @@
       out.push(card(h(many ? T('mcp.ui.may_of', { account: a.account }) : T('mcp.ui.may')), ...areas.flatMap((x) => [two(el('b', { text: L[`mcp.area.${x.id}`] }), L[`mcp.area.${x.id}.sub`],
         el('div', { class: 'clc-seg', role: 'group', 'aria-label': L[`mcp.area.${x.id}`] }, x.usable.map((m) => el('button', { type: 'button', 'aria-pressed': a.areas[x.id] === m ? 'true' : 'false', text: T(`mcp.ui.mode.${m}`), on: { click: () => { if (a.areas[x.id] !== m) change(a, { areas: { [x.id]: m } }); } } })))),
       x.id === 'vpn_own' && a.areas.vpn_own !== 'off' ? domainRow(a, own) : null])));
-      a.renewed.forEach((x) => out.push(note(T('mcp.ui.renewed', { area: L[`mcp.area.${x}`] }))));
+      a.renewed.forEach((x) => out.push(note([T('mcp.ui.renewed', { area: L[`mcp.area.${x}`] }), T('mcp.ui.renewed_new', { what: a.added[x].map((f) => L[`mcp.fn.${f}`]).filter(Boolean).join(', ') })].join(' '))));
       if (a.braked) out.push(note(T('mcp.ui.braked')));
       out.push(note(T(areas.some((x) => x.id !== 'read' && a.areas[x.id] !== 'off') ? 'mcp.ui.asks_for' : 'mcp.ui.only_looks')));
     }

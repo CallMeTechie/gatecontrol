@@ -760,7 +760,7 @@ router.get('/users/:id/devices/:peerId', apiLimiter, requireAuth, (req, res) => 
 
 // Access for Claude Code on one computer (docs/feature-mcp.md „Oberfläche“). It leads to confirmations, so no page may
 // show it inside itself. /claude-code is the way there from the menu: straight on with one computer, else a choice.
-const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.', 'mcp.ask.', 'mcp.line.', 'mcp.word.', 'mcp.warn.', 'mcp.did.'];
+const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.', 'mcp.ask.', 'mcp.line.', 'mcp.word.', 'mcp.warn.', 'mcp.did.', 'mcp.fn.'];
 function claudePage(req, res, peer, request = null) {
   const csp = res.getHeader('Content-Security-Policy');
   if (typeof csp === 'string') res.setHeader('Content-Security-Policy', csp.replace(/frame-ancestors [^;]*/, "frame-ancestors 'none'"));

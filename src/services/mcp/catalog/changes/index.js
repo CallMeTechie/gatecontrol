@@ -153,6 +153,13 @@ function functionOf(id, e) {
   });
 }
 
+/** Throws for an entry with a right nobody can give (a name from before, a slip): it would be closed for good, or open. */
+function rights(id, e) {
+  const { KINDS } = require('../../personal');
+  for (const k of ['right', 'aloneWith']) if (Object.hasOwn(e, k) && !KINDS.includes(e[k])) throw new Error(`mcp catalogue: ${id} needs a right that is not there: ${e[k]}`);
+  if (e.area === 'personal' || e.effect === 'personal') throw new Error(`mcp catalogue: ${id} changes something, so it is not personal`);
+}
+
 let built = null;
 function all() {
   if (built) return built;
@@ -161,6 +168,7 @@ function all() {
     for (const [id, e] of Object.entries(require(`./${f}`))) {
       if (out.has(id)) throw new Error(`mcp catalogue: ${id} is there twice`);
       if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(id) || !/^(?:POST|PUT|PATCH|DELETE) \/[\w./:-]+$/.test(e.route) || !e.de || !e.en || !e.area || !e.effect || (e.always === false && !e.why)) throw new Error(`mcp catalogue: ${id} is incomplete`);
+      rights(id, e);
       out.set(id, functionOf(id, e));
     }
   }
@@ -169,4 +177,4 @@ function all() {
 }
 const get = (id) => (typeof id === 'string' ? all().get(id) || null : null);
 
-module.exports = { kept, free, all, get, functionOf, parse, schemaOf, shown };
+module.exports = { rights, kept, free, all, get, functionOf, parse, schemaOf, shown };

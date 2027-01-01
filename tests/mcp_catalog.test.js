@@ -431,12 +431,14 @@ describe('looking something up', () => {
     const ute = await w.person('ute');
     const look = async (id, params) => (await read.run(catalog.get(id), params, { accessId: 1, userId: ute.id })).result;
     // a closed list: what is not on it is closed, whatever it is called
+    const { LOG_TELLS } = require('../src/services/mcp/catalog/fields');
+    assert.ok(LOG_TELLS.length && LOG_TELLS.every((x) => !LOG_OPEN.includes(x)));
     assert.ok(LOG_OPEN.every((x) => !/mail|messenger|vault|notizen|drive|gatedrop|schule|familie|alltag/.test(x)));
     require('../src/services/license')._overrideForTest({ api_tokens: true, vpn_peers: -1, gateway_peers: 40 });
     const gateway = (await require('../src/services/gateways').createGateway({ name: 'haus-protokoll' })).peer.id;
     const edge = require('../src/services/edge/store');
     edge.addLog(gateway, null, 'system', 'info', 'disconnected');
-    const closed = ['gatecontrol-mail', 'gatecontrol-vault', 'gatecontrol-hello2', 'fremd'];
+    const closed = ['gatecontrol-door', 'gatecontrol-synology', 'gatecontrol-mail', 'gatecontrol-vault', 'gatecontrol-hello2', 'fremd'];
     const registry = require('../src/services/plugins/registry');
     for (const id of [...closed, 'gatecontrol-dns']) {
       if (!registry.get(id)) { const c = w.db.prepare('PRAGMA table_info(plugins)').all().filter((x) => x.notnull && x.dflt_value === null && !x.pk); w.db.prepare(`INSERT INTO plugins (id${c.map((x) => `, ${x.name}`).join('')}) VALUES (?${', ?'.repeat(c.length)})`).run(id, ...c.map((x) => (/INT/i.test(x.type) ? 1 : (/manifest|json|permissions/i.test(x.name) ? '{}' : '1.0.0')))); }

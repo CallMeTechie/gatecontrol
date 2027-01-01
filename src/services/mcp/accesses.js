@@ -89,10 +89,13 @@ function problemOf(a) {
 }
 
 /** Areas set to „alone“ in which Claude can do more than when the person confirmed it: it asks there again. */
-function renewed(a) {
+function renewed(a) { return Object.keys(added(a)); }
+/** … and which functions those are. → { area: [id] } */
+function added(a) {
   const areas = stage.readAreas(a.areas);
   const known = store.parse(a.alone) || {};
-  return Object.keys(areas).filter((x) => x !== 'read' && areas[x] === 'alone' && !require('./functions').loosened(x).every((f) => Array.isArray(known[x]) && known[x].includes(f)));
+  return Object.fromEntries(Object.keys(areas).filter((x) => x !== 'read' && areas[x] === 'alone')
+    .map((x) => [x, require('./functions').loosened(x).filter((f) => !(Array.isArray(known[x]) && known[x].includes(f))).map((f) => f.split('@')[0])]).filter(([, l]) => l.length));
 }
 /** The areas of an access as they count. */
 const areasOf = (a) => ({ ...stage.readAreas(a.areas), ...Object.fromEntries(renewed(a).map((x) => [x, 'ask'])) });
@@ -145,7 +148,7 @@ function view(a, userId) {
   const p = peer(a.peer_id);
   const owner = a.owner_user_id == null ? null : getDb().prepare('SELECT username, display_name FROM users WHERE id = ?').get(a.owner_user_id);
   return {
-    id: a.id, peerId: a.peer_id, computer: p ? p.name : null, account: a.account, enabled: a.enabled === 1, problem: problemOf(a), areas: areasOf(a), renewed: renewed(a), webDomain: a.web_domain || null, addresses: require('./web').openFor(a.id).map(({ address, endsAt }) => ({ address, endsAt })), braked: a.brake_at ? new Date(a.brake_at).toISOString() : null, ...require('./grants').view(a.id),
+    id: a.id, peerId: a.peer_id, computer: p ? p.name : null, account: a.account, enabled: a.enabled === 1, problem: problemOf(a), areas: areasOf(a), renewed: renewed(a), added: added(a), webDomain: a.web_domain || null, addresses: require('./web').openFor(a.id).map(({ address, endsAt }) => ({ address, endsAt })), braked: a.brake_at ? new Date(a.brake_at).toISOString() : null, ...require('./grants').view(a.id),
     owner: owner ? { name: owner.display_name || owner.username, self: a.owner_user_id === userId } : null,
     createdAt: new Date(a.created_at).toISOString(), lastUsedAt: a.last_used_at ? new Date(a.last_used_at).toISOString() : null,
   };

@@ -87,7 +87,7 @@ und nur mit einem Faktor, der schon zählt.
 | `people` | Personen und Anmeldung | fragen, aus | fragen |
 | `personal` | Persönliches, je Art und auf Zeit (siehe „Persönliches“) | fragen, aus | **aus** |
 
-**„Allein“ gilt nur für das, was es beim Bestätigen gab.** Der Zugang merkt sich je Bereich die Funktionen, für die „Allein“ bestätigt wurde (`alone`, `functions.loosened`). Kommt eine dazu oder kann eine mehr als vorher (`rev`), geht der **ganze Bereich** auf „Fragen“ zurück, bis die Person „Allein“ neu bestätigt; die Seite nennt den Grund.
+**„Allein“ gilt nur für das, was es beim Bestätigen gab.** Der Zugang merkt sich je Bereich die Funktionen, für die „Allein“ bestätigt wurde (`alone`, `functions.loosened`). Kommt eine dazu oder kann eine mehr als vorher (`rev`), geht der **ganze Bereich** auf „Fragen“ zurück, bis die Person „Allein“ neu bestätigt; die Seite nennt den Grund und was neu dabei ist (`added`).
 `read` ist ausgenommen, es ändert nichts. `tests/mcp_web.test.js` vergleicht mit `tests/fixtures/mcp-alone.json` und schlägt bei jeder neuen Funktion in einem solchen Bereich an: Dann sind die Liste, der Satz auf der Seite und, wenn eine vorhandene mehr kann, ihr `rev` zu ändern.
 
 „Allein“ bei `devices`, `home` und `plugins` gilt **nur** für Funktionen, die das Verzeichnis ausdrücklich gelockert hat (siehe „Stufe einer Funktion“). Einschalten braucht eine Bestätigung und zeigt vorher, was das heißt.
@@ -247,7 +247,7 @@ Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
 - **`personal`** ist, was jemand getan hat und wann oder wo jemand war: Aktivitätsprotokoll, Zugriffe auf Webadressen auch über die Web-Firewall, Anmeldungen und Sperren, Geräte im Heimnetz, DNS-Anfragen, Datenverkehr im Verlauf und je Gerät,
   Standorte, Mitteilungen und ihre Empfänger, gesperrte Adressen, Nutzung der KI, Diagnosepakete, Kamerabilder, E-Mails, Chats, Tresor. Dazu **Rohtext fremder Programme**: Protokolle der Plugins, Ausgabe eines gescheiterten Gateway-Updates.
   Was davon auf Zeit zu sehen ist und wie es zugeschnitten ist, steht unter „Persönliches“. **Protokolle von Plugins**, auf dem Server und auf Gateways, zeigen ihren Text nur bei
-  denen auf der festen Liste `LOG_OPEN` (`catalog/fields.js`), deren Quelltext dafür durchgesehen ist; jedes andere, auch jedes neue, nur Zeit und Stufe (`text_of_plugin`).
+  denen auf der festen Liste `LOG_OPEN` (`catalog/fields.js`), deren Quelltext dafür durchgesehen ist. Durchgesehen und trotzdem zu (`LOG_TELLS`): Tür, Fernzugriff, Fahrzeuge, Smarthome, Synology, denn dort sagt schon die Art der Zeile, dass jemand kam, ging, fuhr, half oder etwas ausgelöst hat; jedes andere, auch jedes neue, nur Zeit und Stufe (`text_of_plugin`).
 - **`read`** ist, was es gibt, wie es eingestellt ist und ob es geht. Bei gewöhnlichen VPN-Geräten steht dort nur online ja oder nein, Zeitpunkte und Mengen nur bei Gateways. **Prüfstein und Test:** Meldet sich jemand an, ruft etwas auf, kommt nach Hause
   oder benutzt sein Gerät, ändert sich keine einzige `read`-Antwort, auch keine Zahl und kein Name eines verborgenen Feldes. Das ist auch der Grund, warum `read` keine Zähler über Persönliches kennt: Mit `from` und `to` ließe sich daraus ein Zeitpunkt lesen.
 - Protokolle mit `read` sind nur **Warnungen und Fehler** des Server-Protokolls und von den Plugins nur, dass, wann und mit welchem bekannten Fehler etwas war, nicht der Text. Zeilen, die von einer Person erzählen (Konto, Token, Adresse, Gerät außer Gateways), fehlen ganz,
@@ -463,7 +463,7 @@ Was persönlich ist, fragt Claude **einzeln je Art** an, und die Person erlaubt 
 - **Im Zweifel fehlt es:** Zugriffe aus dem Internet und aus dem Netz hinter einem Gateway, Geräte ohne Person, Einträge ohne erkennbare Person, Mitteilungen von Plugins. Ein neuer Eintrag im Aktivitätsprotokoll fehlt, bis ihn jemand in `NOBODYS` einträgt.
 - **Ein Gerät gehört ihr erst, seit es ihr gehört** (`mcp_device_since`, Trigger bei neuer Person oder neuer Adresse). Was davor war, fehlt. Für alles von vor Migration 195 gilt deren Zeitpunkt.
 - **Nie, mit keiner Erlaubnis** (`not_given`, ohne `kind` im Verzeichnis): Profile, Anmeldungen und Standorte von Personen, Werbefilter mit Abfragen je Gerät, WLAN-Wächter, gefundene Dienste im Heimnetz, Sperren, Diagnosepakete, Verlauf des Virenscans. Mails, Chats, Tresor, Dateien und Notizen stehen gar nicht im Verzeichnis.
-- Ändernde Funktionen, die verraten, wer zu Hause ist (`right: 'home'`), brauchen beim Anlegen die laufende Art `home` (`personal_first`).
+- Ändernde Funktionen, die verraten, wer zu Hause ist (`right: 'home'`), brauchen beim Anlegen die laufende Art `home` (`personal_first`). `right` und `aloneWith` nennen immer eine Art; ein anderer Name ist ein Fehler im Verzeichnis und hält den Start der Funktionen an.
 - **In Protokollen** steht nur Art, Dauer, Ende und wie oft nachgesehen wurde, nie Parameter oder Inhalt, auch nicht bei einem Fehler.
 
 ### Wann es endet

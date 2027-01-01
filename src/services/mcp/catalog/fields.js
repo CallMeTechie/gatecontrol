@@ -15,8 +15,10 @@ const PERIOD = Object.freeze(['24h', '7d', '30d']);
  * one is closed, a new one too, until somebody has looked: what goes wrong is logged with its own words, and with mails,
  * chats, notes, documents or a school that may quote a piece of them.
  */
-const LOG_OPEN = Object.freeze(['dns', 'door', 'hello', 'medien', 'print', 'proxmox', 'raumklima', 'remote', 'skoda', 'smarthome', 'synology'].map((x) => `gatecontrol-${x}`));
+const LOG_OPEN = Object.freeze(['dns', 'hello', 'medien', 'print', 'proxmox', 'raumklima'].map((x) => `gatecontrol-${x}`));
+/** Looked at and left out, although their lines are only codes: a lock, a trip, a remote session, an alarm or „requested by …“ says who came, went or helped. */
+const LOG_TELLS = Object.freeze(['door', 'remote', 'skoda', 'smarthome', 'synology'].map((x) => `gatecontrol-${x}`));
 /** A line of a plugin's log: that it was, when and how serious, and its text only from those. */
 const pluginLine = (x, id) => (LOG_OPEN.includes(id) ? x : { ...x, message: undefined, text_of_plugin: true });
 
-module.exports = { LOG_OPEN, pluginLine, f, all, map, PERIOD };
+module.exports = { LOG_OPEN, LOG_TELLS, pluginLine, f, all, map, PERIOD };
