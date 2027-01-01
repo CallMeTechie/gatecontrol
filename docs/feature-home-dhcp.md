@@ -257,6 +257,8 @@ Haus-Failover und Werbefilter, wenn sie dort an sind
 (`src/services/gatewayGoesOn.js`, auch für `peers.switch` von Claude Code). Nach dem
 Löschen steht „Prüfe, wer im Heimnetz Adressen vergibt“ in der Problemliste, wenn
 ein anderes Gateway im Heimnetz bleibt und der Heimrouter es nicht schon tut.
+Der Eintrag endet, wenn ein Gateway dort Adressen vergibt, wenn ein Selbsttest danach
+den Heimrouter findet, mit „Erledigt“ (steht im Aktivitätsprotokoll) oder nach einer Woche.
 
 ### Nicht doppelt vergeben
 

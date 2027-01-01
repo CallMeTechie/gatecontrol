@@ -393,7 +393,7 @@ describe('the gateway that hands out the addresses is deleted', () => {
   let home;
   const join = (...list) => { home = list; homeNetwork.homeOf = (id) => (home.includes(Number(id)) ? home.slice() : [Number(id)]); homeNetwork.gatewayHomes = () => [home]; homeNetwork.homeMap = () => new Map(home.map((x) => [x, home])); };
 
-  it('said before, with what is lost; afterwards a warning until the self-test of another one finds a server', async () => {
+  it('said before, with what is lost; afterwards a warning until the self-test of another one finds the home router', async () => {
     join(A.peer.id, B.peer.id, C.peer.id);
     for (const [g, ip] of [[A, IP.A], [B, IP.B], [C, IP.C]]) setTelemetry(g, tel(ip));
     await on(A.peer.id, { reservations: [{ mac: '00:00:5e:00:53:99', ip: '198.51.100.60' }] });
@@ -426,9 +426,9 @@ describe('the gateway that hands out the addresses is deleted', () => {
     assert.equal(await config(B), undefined, 'and none any more');
     const [p] = await problems();
     assert.deepEqual([p.severity, p.gateway.name, p.href], ['warning', 'NAS eins', `/gateways#gw/${B.peer.id}/lte`]);
-    // a self-test from before says nothing, one from after does
+    // a self-test from before says nothing, one from after does; the server it finds may be the deleted gateway itself
     const router = [{ router: true, vendor: null }];
-    for (const [at, list, n] of [[Date.now() - 1000, router, 1], [Date.now() + 3600000, [], 1], [Date.now() + 3600000, router, 0]]) { servers(C, IP.C, at, list); assert.equal((await problems()).length, n); }
+    for (const [at, list, n] of [[Date.now() - 1000, router, 1], [Date.now() + 3600000, [], 1], [Date.now() + 3600000, [{ router: false, vendor: null }], 1], [Date.now() + 3600000, router, 0]]) { servers(C, IP.C, at, list); assert.equal((await problems()).length, n); }
     setTelemetry(C, tel(IP.C));
     assert.equal(dhcp.nobody(Date.now() + 8 * 86400000).length, 0, 'not for ever');
   });
@@ -438,6 +438,8 @@ describe('the gateway that hands out the addresses is deleted', () => {
     assert.equal((await agent.post('/api/v1/system/notices/dhcp-nobody/dismiss').set('X-CSRF-Token', csrf).send({ id: 1 })).status, 404);
     await agent.post('/api/v1/system/notices/dhcp-nobody/dismiss').set('X-CSRF-Token', csrf).send({ id: p.notice }).expect(200);
     assert.deepEqual(await problems(), []);
+    const said = db.prepare("SELECT source, details FROM activity_log WHERE event_type = 'dhcp_nobody_done'").all().map((x) => [x.source, JSON.parse(x.details)]);
+    assert.deepEqual(said, [['admin', { name: 'NAS eins', userId: db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id }]]);
     await on(B.peer.id);
     await remove(B.peer.id);
     join(C.peer.id);
@@ -466,5 +468,26 @@ describe('the gateway that hands out the addresses is deleted', () => {
     const batch = await agent.post('/api/v1/peers/batch').set('X-CSRF-Token', csrf).send({ action: 'delete', ids: [C.peer.id, D.peer.id] });
     assert.equal(batch.status, 200);
     assert.deepEqual(await problems(), []);
+  });
+
+  it('two homes at once: each has its own entry, and a newer look at the home counts more than an older self-test', async () => {
+    db.prepare("DELETE FROM settings WHERE key = 'dhcp_nobody'").run();
+    require('../src/services/license')._overrideForTest({ gateway_peers: 20 });
+    const make = async (name, ip) => { const g = await gateways().createGateway({ name }); setTelemetry(g, tel(ip)); return g; };
+    const [a, a2, b, b2] = [await make('Haus eins', '198.51.100.30'), await make('Haus eins Pi', '198.51.100.31'), await make('Haus zwei', '198.51.100.40'), await make('Haus zwei Pi', '198.51.100.41')];
+    const homes = (...list) => { homeNetwork.homeOf = (id) => list.find((x) => x.includes(Number(id))) || [Number(id)]; homeNetwork.gatewayHomes = () => list; homeNetwork.homeMap = () => new Map(list.flatMap((h) => h.map((x) => [x, h]))); };
+    homes([a.peer.id, a2.peer.id], [b.peer.id, b2.peer.id]);
+    await on(a.peer.id);
+    await on(b.peer.id);
+    // the router was on at the self-test; looked at again since: nobody beside itself
+    const at = Date.now() + 1000;
+    setTelemetry(a, tel('198.51.100.30', { platformCheckRun: { at }, platformCheck: { ...tel('198.51.100.30').platformCheck, dhcpServers: { ok: true, servers: [{ router: true, vendor: null }], count: 1 } } },
+      { mode: 'on', state: 'running', foreign: { seen: false, alarm: false, count: 0, at: null, checkedAt: at + 1000, servers: [] } }));
+    await agent.post('/api/v1/peers/batch').set('X-CSRF-Token', csrf).send({ action: 'delete', ids: [a.peer.id, b.peer.id] }).expect(200);
+    homes([a2.peer.id], [b2.peer.id]);
+    const list = await problems();
+    assert.deepEqual(list.map((x) => x.gateway.name).sort(), ['Haus eins', 'Haus zwei']);
+    await agent.post('/api/v1/system/notices/dhcp-nobody/dismiss').set('X-CSRF-Token', csrf).send({ id: list.find((x) => x.gateway.name === 'Haus eins').notice }).expect(200);
+    assert.deepEqual((await problems()).map((x) => x.gateway.name), ['Haus zwei']);
   });
 });

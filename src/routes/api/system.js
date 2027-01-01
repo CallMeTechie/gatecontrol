@@ -165,7 +165,7 @@ router.post('/notices/child-vpn/dismiss', (req, res) => {
 // The gateway that handed out the addresses at home was deleted (services/homeDhcp.js nobody()): „Erledigt“.
 router.post('/notices/dhcp-nobody/dismiss', (req, res) => {
   if (!personId(req)) return res.status(403).json({ ok: false, error: 'session required', code: 'SESSION_REQUIRED' });
-  if (!require('../../services/homeDhcp').nobodyDone(Number(req.body && req.body.id))) return res.status(404).json({ ok: false, error: 'no such notice', code: 'NOT_FOUND' });
+  if (!require('../../services/homeDhcp').nobodyDone(req.body && req.body.id, { userId: personId(req), ip: req.ip })) return res.status(404).json({ ok: false, error: 'no such notice', code: 'NOT_FOUND' });
   return res.json({ ok: true });
 });
 

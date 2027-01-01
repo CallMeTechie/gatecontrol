@@ -817,20 +817,19 @@ function activateBackup(primaryId, meta = {}, now = Date.now()) {
 
 const NOBODY_KEY = 'dhcp_nobody';
 const NOBODY_MS = 7 * 24 * 3600 * 1000;
-const SETTLE_MS = 10 * 60 * 1000; // a partner goes on until it has fetched its new config
-/** When did it run its self-test, and how many servers did it find (the home router among them)? */
+/** When did it run its self-test, and did it find the home router handing out addresses? */
 function serversSeen(peerId) {
   const t = telemetryOf(peerId);
   const c = t.platformCheck && t.platformCheck.dhcpServers;
   const list = c && Array.isArray(c.servers) ? c.servers : [];
-  return { at: (t.platformCheckRun && Number(t.platformCheckRun.at)) || 0, count: c ? Number(c.count) || list.length : 0, router: list.some((x) => x && x.router === true) };
+  return { at: (t.platformCheckRun && Number(t.platformCheckRun.at)) || 0, router: list.some((x) => x && x.router === true) };
 }
 /** Does the home router hand out addresses again, by what this gateway last found beside itself? */
 function routerDoes(peerId, d) {
   const st = statusOf(telemetryOf(peerId));
   if (st && st.foreign && st.foreign.seen && (st.foreign.servers || []).some((x) => x.router)) return true;
   const seen = serversSeen(peerId);
-  return seen.router && seen.at >= d.stageAt;
+  return seen.router && seen.at >= d.stageAt && seen.at > ((st && st.foreign && st.foreign.checkedAt) || 0); // it has not looked again since
 }
 /**
  * What ends with these gateways (looked up, nothing changed) → [{ id, name, reservations, partners: [name], house, rest: [id], net, router }]:
@@ -847,14 +846,14 @@ function endsWith(ids) {
       rest: homeIds(id).filter((x) => !gone.includes(x)), net: { subnet: d.net.subnet, router: d.net.router }, router: routerDoes(id, d) };
   }).filter(Boolean);
 }
-const noted = () => { const v = json(require('./settings').get(NOBODY_KEY, ''), []); return Array.isArray(v) ? v.filter((x) => x && typeof x.name === 'string' && Number.isFinite(x.at) && Array.isArray(x.rest) && x.net) : []; };
+const noted = () => { const v = json(require('./settings').get(NOBODY_KEY, ''), []); return Array.isArray(v) ? v.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string' && Number.isFinite(x.at) && Array.isArray(x.rest) && x.net) : []; };
 const note = (list) => require('./settings').set(NOBODY_KEY, JSON.stringify(list.slice(-10)));
 /** They were deleted (endsWith() from before). Written down only where another gateway can still tell how it goes on. Best effort. */
 function noteEnded(list, now = Date.now()) {
   if (!list.length) return;
   try {
     const open = list.filter((x) => x.rest.length && !x.router);
-    if (open.length) note([...noted().filter((x) => !list.some((y) => x.rest.includes(y.id))), ...open.map(({ name, rest, net }) => ({ name, rest, net, at: now }))]);
+    if (open.length) note([...noted().filter((x) => !list.some((y) => x.rest.includes(y.id))), ...open.map(({ id, name, rest, net }) => ({ id: `${now}-${id}`, name, rest, net, at: now }))]);
     for (const id of new Set(list.flatMap((x) => x.rest))) { try { require('./gatewayFeatures').notifyGateway(id); } catch { /* next poll */ } }
   } catch (e) { logger.warn({ err: e.message }, 'dhcp: not noted that nobody may hand out the addresses'); }
 }
@@ -866,14 +865,21 @@ function doneThere(x) {
 }
 /**
  * Homes where perhaps nobody hands out addresses since their gateway was deleted → [{ id, name, since, gateway: id }]. Over when a
- * gateway does it, when the self-test of one found a server since, when somebody says so, or after a week.
+ * gateway does it, when the self-test of one found the home router since (another server may be the deleted one itself), when somebody says so, or after a week.
  */
 function nobody(now = Date.now()) {
-  return noted().filter((x) => now - x.at < NOBODY_MS && x.rest.some((id) => gatewayName(id)) && !doneThere(x) && !x.rest.some((id) => { const c = serversSeen(id); return c.at > x.at + SETTLE_MS && c.count > 0; }))
-    .map((x) => ({ id: x.at, name: x.name, since: iso(x.at), gateway: x.rest.find((id) => gatewayName(id)) }));
+  return noted().filter((x) => now - x.at < NOBODY_MS && x.rest.some((id) => gatewayName(id)) && !doneThere(x) && !x.rest.some((id) => { const c = serversSeen(id); return c.at > x.at && c.router; }))
+    .map((x) => ({ id: x.id, name: x.name, since: iso(x.at), gateway: x.rest.find((id) => gatewayName(id)) }));
 }
 /** „Erledigt“ → was there one? */
-function nobodyDone(id) { const all = noted(); const rest = all.filter((x) => x.at !== id); if (rest.length === all.length) return false; note(rest); return true; }
+function nobodyDone(id, { userId = null, ip = null } = {}) {
+  const all = noted();
+  const x = all.find((y) => y.id === id);
+  if (!x) return false;
+  note(all.filter((y) => y !== x));
+  require('./activity').log('dhcp_nobody_done', `Who hands out the addresses after gateway "${x.name}" was deleted: done`, { source: 'admin', ipAddress: ip, severity: 'info', details: { name: x.name, userId } });
+  return true;
+}
 
 // ─── Suggestions (assistant step 2 and 3) ──────────────────────────────
 
