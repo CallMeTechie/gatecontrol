@@ -235,7 +235,10 @@
       const bad = K.checkForm(f);
       if (bad) { msg.hidden = false; msg.textContent = t(bad.key); const n = document.getElementById('gwu-f-' + bad.field); if (n) n.focus(); return Promise.resolve(); }
       msg.hidden = true;
-      return put(id, { router: String(f.router).trim(), prefix: Number(f.prefix), address: String(f.address || '').trim(), testIntervalMin: Number(f.testIntervalMin), limitMb: Number(f.limitMb) }, t('gwu.form.saved'));
+      const used = K.usedUp(d, f.limitMb);
+      const go = () => put(id, { router: String(f.router).trim(), prefix: Number(f.prefix), address: String(f.address || '').trim(), testIntervalMin: Number(f.testIntervalMin), limitMb: Number(f.limitMb) }, t('gwu.form.saved'));
+      if (used === null) return go();
+      return D.confirm({ title: t('gwu.form.used_up_title'), message: t(used.now ? 'gwu.form.used_up' : 'gwu.form.used_up_later', { used: K.fmtBytes(used.used, LANG), limit: f.limitMb + ' MB' }), okLabel: t('gwu.form.save'), danger: true }).then((yes) => (yes ? go() : null));
     });
     const reset = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-fk': 'gwu-reset', text: t('gwu.form.reset') });
     reset.addEventListener('click', () => { e.form = null; draw(); });

@@ -164,16 +164,14 @@ describe('gateway-dhcp.js: texts, safety, page', () => {
     for (const m of ['auto', 'router', 'custom']) keys.add('gdh.form.dns_' + m);
     for (const k of ['started', 'stopped', 'reconfigured', 'failed', 'invalid', 'foreign', 'foreign_clear', 'no_static', 'refused']) keys.add('gdh.log.' + k);
     for (const k of ['pending_', 'why.', 'sync.', 'n.trouble_', 'backup.why_', 'role.', 'member_']) keys.delete('gdh.ha.' + k.replace(/[._]$/, ''));
-    const STATUS = require('../src/services/homeDhcp');
-    assert.ok(STATUS.DhcpError);
     const missing = [...keys].filter((k) => !de[k] || !en[k]);
     assert.deepEqual(missing, []);
     const deK = Object.keys(de).filter((k) => k.startsWith('gdh.'));
     const enK = Object.keys(en).filter((k) => k.startsWith('gdh.'));
     assert.deepEqual(deK, enK);
     // every error code of the admin API has a text
-    const route = read('src/routes/api/gatewayDhcp.js');
-    const codes = [...route.match(/const STATUS = \{([\s\S]*?)\};/)[1].matchAll(/([a-z_]+):/g)].map((m) => m[1]).filter((c) => c !== 'not_found');
+    const codes = Object.keys(require('../src/services/homeDhcp').HTTP_STATUS).filter((c) => c !== 'not_found');
+    assert.ok(codes.length > 30);
     assert.deepEqual(codes.filter((c) => !de['gdh.err.' + c] || !en['gdh.err.' + c]), []);
     // the notifications have their texts, none with an address
     for (const k of ['dhcp_foreign', 'dhcp_down', 'dhcp_ok', 'dhcp_no_static', 'dhcp_invalid', 'dhcp_started', 'dhcp_stopped']) assert.ok(de['push.type.' + k] && en['push.type.' + k], k);
@@ -197,5 +195,12 @@ describe('gateway-dhcp.js: texts, safety, page', () => {
     const HB = require('../public/js/handbook');
     assert.ok(HB.url('feat.dhcp', 'de').endsWith('09-adressvergabe-dhcp.md'));
     assert.ok(HB.url('feat.dhcp', 'en').endsWith('09-address-assignment-dhcp.md'));
+  });
+});
+
+describe('a reservation for an address another device has', () => {
+  it('names it; a reservation that was there already does not count', () => {
+    const view = { settings: { reservations: [{ mac: 'a', ip: '192.0.2.5' }] }, leases: { list: [{ ip: '192.0.2.5', mac: 'x' }, { ip: '192.0.2.6', mac: 'y', name: 'Kamera' }, { ip: '192.0.2.7', mac: 'z', expires: '2020-01-01T00:00:00Z' }] } };
+    assert.deepEqual(K.usedByOthers(view, [{ mac: 'a', ip: '192.0.2.5' }, { mac: 'b', ip: '192.0.2.6' }, { mac: 'y', ip: '192.0.2.6' }, { mac: 'c', ip: '192.0.2.7' }]), [{ ip: '192.0.2.6', name: 'Kamera' }]);
   });
 });
