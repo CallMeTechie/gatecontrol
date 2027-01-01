@@ -574,6 +574,20 @@ const pluginPageLimiter = rateLimit({
   },
 });
 
+// The pages of the administration (/dashboard, /peers, /settings/…): a budget of their own per account, so that the polling of
+// open tabs never takes the pages away. Without a session there is only the way to the login, which is not counted.
+const adminPageLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => config.auth.rateLimitApi * 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => !(req.session && req.session.userId),
+  keyGenerator: (req) => `admin-page:${req.session.userId}`,
+  handler: (req, res) => {
+    res.status(429).type('text/plain').send(req.t ? req.t('error.rate_limit.api') : 'rate_limited');
+  },
+});
+
 // Every request of a signed-in session reads the user, the sidebar counts and
 // badges from the database (middleware/locals.js injectLocals). One budget
 // per user over all of them, far above what pages, dashboards and plugin
@@ -591,7 +605,7 @@ const sessionLocalsLimiter = rateLimit({
   },
 });
 
-module.exports = { agentScriptLimiter, sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
+module.exports = { agentScriptLimiter, adminPageLimiter, sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
   eventStreamLimiter, portalApiLimiter, portalPageLimiter, remoteFilesLimiter, remoteFilesAppLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
   pushStreamLimiter, pushTestLimiter, notifySendLimiter, integrationAuthLimiter, integrationLimiter };
 

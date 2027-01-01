@@ -3,7 +3,7 @@
 const { Router } = require('express');
 const { requireAuth, requireAdmin, guestOnly } = require('../middleware/auth');
 const { csrfProtection } = require('../middleware/csrf');
-const { loginLimiter, passkeyLoginLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter } = require('../middleware/rateLimit');
+const { adminPageLimiter, loginLimiter, passkeyLoginLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter } = require('../middleware/rateLimit');
 const config = require('../../config/default');
 const { hasFeature } = require('../services/license');
 const { stringsWithPrefix } = require('../middleware/i18n');
@@ -495,7 +495,7 @@ function portalLink() {
 }
 
 pages.forEach(({ path, template, nav, titleKey, member }) => {
-  router.get(path, apiLimiter, requireAuth, (req, res) => {
+  router.get(path, adminPageLimiter, requireAuth, (req, res) => {
     const activeNav = nav || template;
     const extraLocals = {};
     const isAdmin = !!(res.locals.user && res.locals.user.role === 'admin');

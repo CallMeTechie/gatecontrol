@@ -186,6 +186,9 @@ describe('fetching and replacing', () => {
     const loose = tokens.create({ name: 'loose', scopes: ['client'] }, '127.0.0.1').rawToken;
     assert.equal((await fetchKey(loose).expect(403)).body.code, 'no_device');
     assert.equal((await get(`${P}/permissions`, loose).expect(200)).body.serviceKey, false);
+    const con10er = device();
+    db.prepare("UPDATE api_tokens SET installation_id = 'inst-1' WHERE id = ?").run(con10er.tokenId);
+    assert.equal((await fetchKey(con10er.raw).expect(403)).body.code, 'no_device');
     await fetchKey(tokens.create({ name: 'r', scopes: ['read-only'], peerId: d.peerId }, '127.0.0.1').rawToken).expect(403);
     await supertest(app).post(`${P}/service-key`).expect(401);
     const r = await fetchKey(d.raw).expect(200);
