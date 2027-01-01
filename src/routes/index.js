@@ -1,7 +1,7 @@
 'use strict';
 
 const { Router } = require('express');
-const { requireAuth, requireAdmin, guestOnly } = require('../middleware/auth');
+const { requireAuth, requireAdmin, guestOnly, safeClaudeLink } = require('../middleware/auth');
 const { csrfProtection } = require('../middleware/csrf');
 const { adminPageLimiter, loginLimiter, passkeyLoginLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter } = require('../middleware/rateLimit');
 const config = require('../../config/default');
@@ -758,43 +758,51 @@ router.get('/users/:id/devices/:peerId', apiLimiter, requireAuth, (req, res) => 
   });
 });
 
-// Access for Claude Code on one computer (docs/feature-mcp.md „Oberfläche“). It leads to confirmations, so no page may
-// show it inside itself. /claude-code is the way there from the menu: straight on with one computer, else a choice.
+// MCP access: one computer, one request, access for a while (docs/feature-mcp.md „Oberfläche“), below its section of the
+// settings. It leads to confirmations, so no page may show it inside itself.
+const MCP_HOME = '/settings/mcp';
 const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.', 'mcp.ask.', 'mcp.line.', 'mcp.word.', 'mcp.warn.', 'mcp.did.', 'mcp.fn.'];
-function claudePage(req, res, peer, request = null, time = null) {
+function claudePage(req, res, { peer = null, request = null, time = null }) {
   const csp = res.getHeader('Content-Security-Policy');
   if (typeof csp === 'string') res.setHeader('Content-Security-Policy', csp.replace(/frame-ancestors [^;]*/, "frame-ancestors 'none'"));
   res.setHeader('X-Frame-Options', 'DENY');
   return res.render(`${res.locals.theme}/pages/claude-code.njk`, {
-    title: 'Claude Code', activeNav: 'claude', claudePeer: peer, claudeRequest: request, claudeTimePage: time,
-    claudeComputers: peer || request || time ? [] : require('../services/mcp').computers(),
+    title: `${res.locals.t('nav.settings')} / ${res.locals.t('st.nav.mcp')}`, activeNav: 'settings', claudePeer: peer, claudeRequest: request, claudeTimePage: time,
     claudeI18n: JSON.stringify(stringsWithPrefix(req.language || res.locals.language, CLAUDE_I18N_PREFIXES)).replace(/</g, '\\u003c'),
   });
 }
-router.get('/peers/:id/claude', apiLimiter, requireAuth, (req, res) => {
+router.get(`${MCP_HOME}/computers/:id`, apiLimiter, requireAuth, (req, res) => {
   if (!adminOrRedirect(req, res)) return undefined;
   const id = positiveId(req.params.id);
   const peer = id && require('../services/mcp/accesses').peer(id);
-  return peer ? claudePage(req, res, { id: peer.id, name: peer.name }) : res.redirect('/peers');
-});
-router.get('/claude-code', apiLimiter, requireAuth, (req, res) => {
-  if (!adminOrRedirect(req, res)) return undefined;
-  const all = require('../services/mcp').computers();
-  return all.length === 1 ? res.redirect(`/peers/${all[0].id}/claude`) : claudePage(req, res, null);
+  return peer ? claudePage(req, res, { peer: { id: peer.id, name: peer.name } }) : res.redirect(MCP_HOME);
 });
 
 /** One request of Claude Code: what it wants to change, to confirm or to refuse. The page says itself when there is none. */
-router.get('/claude-code/:request', apiLimiter, requireAuth, (req, res) => {
+router.get(`${MCP_HOME}/requests/:request`, apiLimiter, requireAuth, (req, res) => {
   if (!adminOrRedirect(req, res)) return undefined;
-  return require('../services/mcp/store').isRequestId(req.params.request) ? claudePage(req, res, null, req.params.request) : res.redirect('/claude-code');
+  return require('../services/mcp/store').isRequestId(req.params.request) ? claudePage(req, res, { request: req.params.request }) : res.redirect(MCP_HOME);
 });
 
 /** Access for a while: switching it on (start), and what it changed (changes). */
-router.get('/claude-code/access/:id/:what', apiLimiter, requireAuth, (req, res) => {
+router.get(`${MCP_HOME}/access/:id/:what`, apiLimiter, requireAuth, (req, res) => {
   if (!adminOrRedirect(req, res)) return undefined;
   const id = positiveId(req.params.id);
   const ok = id && ['start', 'changes'].includes(req.params.what) && require('../services/mcp/store').access(id);
-  return ok ? claudePage(req, res, null, null, { id, what: req.params.what }) : res.redirect('/claude-code');
+  return ok ? claudePage(req, res, { time: { id, what: req.params.what } }) : res.redirect(MCP_HOME);
+});
+
+// The addresses from before, in older notices, bookmarks and logs: put together anew from their checked parts. The browser
+// keeps what stands behind „#“ (the log of an access).
+router.get('/peers/:id/claude', apiLimiter, requireAuth, (req, res) => {
+  const id = positiveId(req.params.id);
+  return res.redirect(id ? `${MCP_HOME}/computers/${id}` : MCP_HOME);
+});
+router.get('/claude-code', apiLimiter, requireAuth, (req, res) => res.redirect(MCP_HOME));
+router.get('/claude-code/:request', apiLimiter, requireAuth, (req, res) => res.redirect(safeClaudeLink(`/claude-code/${req.params.request}`) || MCP_HOME));
+router.get('/claude-code/access/:id/:what', apiLimiter, requireAuth, (req, res) => {
+  const id = positiveId(req.params.id);
+  return res.redirect(id && ['start', 'changes'].includes(req.params.what) ? `${MCP_HOME}/access/${id}/${req.params.what}` : MCP_HOME);
 });
 
 // The browser session page of an old Remote Desktops route: the plugin „Fernzugriff“ opens its sessions

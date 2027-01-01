@@ -169,6 +169,7 @@
   monitoring: 'M3 20h18M6 16l4-5 3 3 5-7',
   geoip: 'M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11zM12 10v.5',
   portal: 'M3 9l9-6 9 6v11H3zM9 20v-6h6v6',
+  mcp: 'M4 4h16v16H4zM7 9l3 3-3 3M13 15h4',
   plugins: 'M14 4h-4v3H7v4h3v3h4v-3h3V7h-3zM5 20h14',
   ki: 'M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8zM18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z',
   'ki-assistent': 'M4 5h16v11H9l-5 4zM9 10.5h.01M12 10.5h.01M15 10.5h.01',
@@ -190,7 +191,7 @@
   { id: 'clients', items: [['gruppen', ''], ['richtlinien', ''], ['splittunnel', 'split_tunnel_preset'], ['clientupdates', '']] },
   { id: 'notify', items: [['email', ''], ['benachrichtigungen', ''], ['webhooks', 'webhooks']] },
   { id: 'observe', items: [['monitoring', '']] },
-  { id: 'integrations', items: [['geoip', ''], ['portal', '']] },
+  { id: 'integrations', items: [['mcp', ''], ['geoip', ''], ['portal', '']] },
   { id: 'extensions', items: [['plugins', ''], ['ki', ''], ['ki-assistent', '']] },
   { id: 'maintenance', items: [['backup', ''], ['updates', ''], ['lizenz', ''], ['gefahr', '']] }
 ] %}
@@ -226,7 +227,7 @@
             {{ ic(IC[it[0]], 18) }}
             <span class="stx-sl-l">{{ t('st.nav.' + it[0]) }}</span>
             {%- if it[1] %}<span class="st-pro stx-pro">{{ PRO }}</span>{% endif %}
-            <span class="stx-dot" data-dot{{ '' if (it[0] == 'plugins' and pluginBadge > 0) else ' hidden' }}><span class="st-sr">{{ t('st.attention') }}</span></span>
+            <span class="stx-dot" data-dot{{ '' if (it[0] == 'plugins' and pluginBadge > 0) or (it[0] == 'mcp' and mcpOpen > 0) else ' hidden' }}><span class="st-sr">{{ t('st.attention') }}</span></span>
             <span class="stx-state" data-state-of="{{ it[0] }}"></span>
             <span class="stx-chev">{{ ic(IC.next, 14) }}</span>
           </a></li>
@@ -1164,6 +1165,21 @@
   </section>
 </section>
 
+{# ══ Integrationen · MCP-Zugang (docs/feature-mcp.md, public/js/settings-mcp.js) ═══ #}
+<section class="st-section"{{ secAttrs('mcp') }}>
+  {% call pageHead('mcp', t('st.nav.mcp'), t('st.desc.mcp')) %}{% endcall %}
+  {% if not has('api_tokens') %}{{ lockNote('api_tokens') }}{% endif %}
+  <p class="stx-box" data-tone="warn" id="st-mcp-stopped" role="status" hidden>{{ t('st.mcp.stopped') }}</p>
+  <section class="pgx-card stx-card stx-att-card" aria-labelledby="st-c-mcpopen" id="st-mcp-open" hidden>
+    {% call cardHead('st-c-mcpopen', t('st.mcp.open_title'), t('st.mcp.open_desc')) %}{% endcall %}
+    <ul class="stx-rows" id="st-mcp-requests"></ul>
+  </section>
+  <section class="pgx-card stx-card" aria-labelledby="st-c-mcp">
+    {% call cardHead('st-c-mcp', t('st.mcp.title'), t('st.mcp.title_desc')) %}{% endcall %}
+    <ul class="stx-rows" id="st-mcp-list" aria-live="polite"><li class="st-empty">{{ t('common.loading') }}</li></ul>
+  </section>
+</section>
+
 {# ══ Integrationen · Geo-IP ═══════════════════════════════════════════ #}
 <section class="st-section"{{ secAttrs('geoip') }}>
   {% call pageHead('geoip', t('st.nav.geoip'), t('st.desc.geoip')) %}
@@ -1634,6 +1650,7 @@ chmod +x update.sh</pre>
 <script src="/js/settings-scan.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-ssh-kit.js?v={{ appVersion }}"></script>
 <script src="/js/settings-gateway-ssh.js?v={{ appVersion }}"></script>
+<script src="/js/settings-mcp.js?v={{ appVersion }}"></script>
 <script src="/js/webauthn.js?v={{ appVersion }}"></script>
 <script src="/js/settings.js?v={{ appVersion }}"></script>
 {% endblock %}

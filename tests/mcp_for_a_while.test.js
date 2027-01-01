@@ -514,14 +514,14 @@ describe('access for a while', () => {
     const band = async (who, path) => /id="claude-band"[^>]*data-running="([^"]*)"/.exec((await who.get(path)).text)?.[1];
     assert.equal(await band(kim, '/dashboard'), '[]');
     see('full');
-    for (const path of ['/dashboard', '/peers', '/settings', `/peers/${pc}/claude`]) assert.match(await band(kim, path), /werkstatt/, path);
+    for (const path of ['/dashboard', '/peers', '/settings', `/settings/mcp/computers/${pc}`]) assert.match(await band(kim, path), /werkstatt/, path);
     assert.match(await band(lisa, '/dashboard'), /werkstatt/);
     assert.equal(await band(nora, '/profile'), undefined);
     assert.equal((await nora.get('/api/v1/mcp/full')).status, 403);
     const r = (await lisa.get('/api/v1/mcp/full').expect(200)).body.running;
     assert.deepEqual([r.length, r[0].computer, r[0].secondsLeft > 3500 && r[0].secondsLeft <= 3600], [1, 'werkstatt', true]);
-    for (const [path, ok] of [[`/claude-code/access/${access.id}/start`, 200], [`/claude-code/access/${access.id}/changes`, 200], [`/claude-code/access/${access.id}/other`, 302], ['/claude-code/access/9999/start', 302]]) assert.equal((await kim.get(path)).status, ok, path);
-    assert.match((await kim.get(`/claude-code/access/${access.id}/start`)).headers['content-security-policy'], /frame-ancestors 'none'/);
+    for (const [path, ok] of [[`/settings/mcp/access/${access.id}/start`, 200], [`/settings/mcp/access/${access.id}/changes`, 200], [`/settings/mcp/access/${access.id}/other`, 302], ['/settings/mcp/access/9999/start', 302]]) assert.equal((await kim.get(path)).status, ok, path);
+    assert.match((await kim.get(`/settings/mcp/access/${access.id}/start`)).headers['content-security-policy'], /frame-ancestors 'none'/);
   });
 
   it('very many changes in a short time end it, she hears of it, and it asks', async () => {

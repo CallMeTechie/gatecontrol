@@ -33,7 +33,7 @@ before(async () => {
 after(() => { try { fs.rmSync(autoUpdate.STATE_FILE, { force: true }); } catch { /* gone */ } teardown(); });
 
 const SECTIONS = ['domains', 'netzwerk', 'daten', 'anmeldung', 'geraete', 'gruppen', 'richtlinien', 'splittunnel', 'clientupdates',
-  'email', 'benachrichtigungen', 'webhooks', 'monitoring', 'geoip', 'portal', 'ki', 'ki-assistent', 'backup', 'updates', 'lizenz', 'gefahr'];
+  'email', 'benachrichtigungen', 'webhooks', 'monitoring', 'mcp', 'geoip', 'portal', 'ki', 'ki-assistent', 'backup', 'updates', 'lizenz', 'gefahr'];
 
 function visibleSections(html) {
   return [...html.matchAll(/<section class="st-section(?: [a-z-]+)?" data-section="([a-z-]+)"[^>]*>/g)]
@@ -157,7 +157,7 @@ describe('start page: GET /api/v1/settings/overview', () => {
     assert.ok(d.tiles.domains && d.tiles.backup && d.tiles.license);
     assert.ok(Array.isArray(d.attention));
     for (const id of ['domains', 'netzwerk', 'daten', 'anmeldung', 'geraete', 'gruppen', 'splittunnel', 'clientupdates', 'email',
-      'benachrichtigungen', 'webhooks', 'monitoring', 'geoip', 'portal', 'plugins', 'ki', 'ki-assistent', 'backup', 'updates', 'lizenz']) {
+      'benachrichtigungen', 'webhooks', 'monitoring', 'mcp', 'geoip', 'portal', 'plugins', 'ki', 'ki-assistent', 'backup', 'updates', 'lizenz']) {
       assert.ok(d.states[id] && /^st\.state\.[a-z_]+$/.test(d.states[id].key), id);
     }
   });
