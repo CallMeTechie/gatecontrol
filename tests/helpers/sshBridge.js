@@ -13,8 +13,8 @@ function hostKey() {
   for (;;) { const k = utils.generateKeyPairSync('ed25519').private; if (!(utils.parseKey(k) instanceof Error)) return k; }
 }
 
-/** opts.wrap(cmd) → [file, args] | default /bin/sh -c; opts.env; opts.subsystem: true | false | (channel) => void */
-async function start({ wrap = (cmd) => ['/bin/sh', ['-c', cmd]], env = process.env, cwd = '/', subsystem = true } = {}) {
+/** opts.wrap(cmd) → [file, args] | default /bin/sh -c; opts.env; opts.subsystem: true | false | (channel) => void; opts.refuse: 'session' (none is opened) | 'exec' (nothing starts in it) */
+async function start({ wrap = (cmd) => ['/bin/sh', ['-c', cmd]], env = process.env, cwd = '/', subsystem = true, refuse = null } = {}) {
   const log = { execs: [], children: new Set() };
   const run = (file, args, ch) => {
     const c = spawn(file, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -32,13 +32,14 @@ async function start({ wrap = (cmd) => ['/bin/sh', ['-c', cmd]], env = process.e
     c.on('error', () => {});
     c.setNoDelay(true); // like sshd: else small packets wait 40 ms for each other
     c.on('authentication', (x) => x.accept());
-    c.on('session', (ok) => {
+    c.on('session', (ok, never) => {
+      if (refuse === 'session') { never(); return; }
       const s = ok();
       s.on('subsystem', (yes, no, info) => {
         if (info.name !== 'sftp' || !subsystem) { no(); return; }
         if (typeof subsystem === 'function') subsystem(yes()); else run(real.bin, [], yes());
       });
-      s.on('exec', (yes, no, info) => { log.execs.push(info.command); run(...wrap(info.command), yes()); });
+      s.on('exec', (yes, no, info) => { log.execs.push(info.command); if (refuse === 'exec') { no(); return; } run(...wrap(info.command), yes()); });
     });
   });
   await new Promise((r) => { srv.listen(0, '127.0.0.1', r); });

@@ -584,10 +584,10 @@ getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen 
 - Ist das Terminal nicht verbunden, sagt es die Seite. Am Handy schließt sich die Dateiliste danach, weil sie das Terminal verdeckt.
 - Dateien auf einer eigenen Seite und reine Ansichts-Sitzungen haben den Menüpunkt nicht.
 
-## Mit den Rechten des Kontos ändern („Weg 2“) — Schritt 2 von 4 gebaut
+## Mit den Rechten des Kontos ändern („Weg 2“) — Schritt 3 von 4 gebaut
 
-**Stand:** Löschen, Papierkorb, Umbenennen, neue Ordner und Rechte laufen in Zeile 6 über den Kanal des Kontos. Hochladen, Speichern, Kopieren, Verschieben und
-Herunterladen laufen noch über root mit den Regeln aus „Fallen anderer Konten“ (Schritte 3 und 4). Bis dahin sagt die Seite unter der Liste auch dort „Hier dürfen
+**Stand:** Löschen, Papierkorb, Umbenennen, neue Ordner, Rechte, Hochladen und Speichern laufen in Zeile 6 über den Kanal des Kontos. Kopieren, Verschieben und
+Herunterladen laufen noch über root mit den Regeln aus „Fallen anderer Konten“ (Schritt 4). Bis dahin sagt die Seite unter der Liste auch dort „Hier dürfen
 auch andere etwas ändern“ und nicht „mit den Rechten von …“, denn das stimmte noch nicht für alles. Beim Löschen und im Papierkorb nennt sie, wessen
 Papierkorb es ist.
 
@@ -672,9 +672,10 @@ nichts mehr geändert, auch nicht über root (`account_lost`): „Die Verbindung
 neu.“ Ansehen geht weiter. Eine Änderung, die gerade lief, steht als `unclear` im Protokoll und wird nicht über root zu Ende gebracht. Zeile 5 gilt nur,
 wenn für dieses Konto noch gar kein Versuch begonnen hat.
 
-**Nur ein ausdrückliches Nein ist „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: die eigene Marke „kein passendes `setpriv`“, keine weiteren
-Kanäle (`exec_refused`) oder eine verständliche Ablehnung von sudo. Alles andere sagt nichts: keine Antwort in der Zeit, ein Ende ohne Marke (etwa kein Speicher oder
-kein Platz für einen weiteren Prozess), `sudo_failed`. Dann wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
+**Nur ein ausdrückliches Nein ist „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: die eigene Marke „kein passendes `setpriv`“ oder „root darf hier
+Kennungen oder Rechte nicht ändern“ (`CapBnd` ohne `SETUID`, `SETGID` oder `SETPCAP`, in manchen Containern), keine weiteren
+Kanäle (`exec_refused`, nur wenn das Gerät beim Öffnen einen Grund nennt) oder eine verständliche Ablehnung von sudo. Alles andere sagt nichts: keine Antwort in der Zeit, ein Ende ohne Marke (etwa kein Speicher oder
+kein Platz für einen weiteren Prozess), `sudo_failed`, ein Kanal, in dem nichts startete (`exec_failed`). Dann wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
 sich ein Vorratskanal nicht nachholen, dann gilt das wie ein verlorener Kanal. Ebenso, wenn ein Vorratskanal von selbst endet, bevor er gebraucht wurde.
 
 **Eine einzelne Anfrage** darf über den Kanal eines Kontos höchstens 60 Sekunden dauern (sonst 200): Wer dort antwortet, läuft mit den Rechten des Kontos und könnte
@@ -713,10 +714,28 @@ eigener Kanal: root öffnet dort nichts, denn das Konto könnte eine Pipe oder e
 Dateien. Wer nur ansehen darf, entfernt dabei nichts. Einträge, die älter als 30 Tage sind, entfernt der Kanal, wenn er
 das erste Mal gebraucht wird.
 
+### Hochladen und Speichern
+
+- **Ein Upload bleibt auf dem Weg, auf dem er begann.** Teil, alte Datei und neuer Name laufen über den Kanal des Kontos, das Teil liegt dort, wo nur das Konto
+  hinkommt, die alte Datei kommt in seinen Papierkorb (`_uploader`).
+- **Über root (`move()` mit `give`)** geht es, wenn das Neue root oder einem dritten Konto gehören soll, oder wenn die Datei, die ersetzt wird oder deren Rechte
+  eine Kopie übernimmt, nicht dem Konto gehört.
+- **Ein Text, der einmal nicht dem Konto gehörte,** geht immer über root, beim Speichern und als Kopie. Was beim Speichern am Pfad liegt, kann inzwischen eine andere Datei
+  sein, untergeschoben, um an den Inhalt zu kommen. Wem der Text beim Öffnen gehörte, merkt sich deshalb der Server (`_wasOpened`), die Seite wird nicht gefragt. Weiß er es nicht
+  mehr oder lagen dort nacheinander Texte verschiedener Besitzer, gehört die Kopie root und ist nur für root lesbar.
+- **Ersetzen über root:** Besitzer und Rechte stammen von genau der Datei, die ersetzt wird: bei einem Text von der, deren Inhalt mit dem Stempel übereinstimmt (ein Blick, eine
+  geöffnete Datei), sonst von der, die schon beim Beginn da war. Liegt dort inzwischen eine andere oder keine mehr, oder kam erst währenddessen eine dazu, wird nichts ersetzt (`stale`, `changed`).
+- **Kein sicherer Papierkorb beim Konto:** Neues geht, Ersetzen nicht (`no_own_trash`). Der von root wird dafür nie genommen.
+- **Endet der Kanal mittendrin,** endet der Upload mit `account_lost`. Die alte Datei ist noch da, oder das Protokoll nennt ihren Platz im Papierkorb des Kontos
+  (`replace_broken`). Beim nächsten „Als Administrator“ holt ein neuer Kanal dieses Kontos sie zurück, nie root.
+- **Text öffnen:** Eine Datei des Kontos liest sein Kanal. Ist er verloren oder unklar, liest root mit der Vorsicht von `openSame`, denn Ansehen geht weiter.
+
 ### Einzelfälle
 
 - **Gruppe nicht erhaltbar:** Darf der Kanal die Gruppe der alten Datei nicht setzen, wird ein Text nicht gespeichert (`keeps_owner`, die Seite bietet eine Kopie
-  an). Beim Ersetzen und Kopieren gilt die Hauptgruppe, und die Seite sagt es.
+  an). Beim Ersetzen und Kopieren gilt die Hauptgruppe, und die Seite sagt es. Immer wenn die Gruppe danach eine andere ist, auch weil der Besitzer wechselt,
+  dürfen Gruppe und alle anderen nur noch, was vorher beide durften (aus 0640 und 0604 wird 0600): In der neuen Gruppe können andere Personen sein, und wer in der alten war, zählt
+  jetzt zu allen anderen.
 - **Datei mit Rechten 000,** die dem Konto gehört: Verschieben und Löschen gehen, Lesen nicht. Die Seite rät, erst die Rechte zu ändern. root liest sie nicht.
 - **Ordner von root im Papierkorb des Kontos** (von früher oder vom Konto dorthin gelegt): Das Konto kann ihn nicht leeren. Er bleibt liegen, die Seite
   nennt ihn mit `denied`. Das Aufräumen nach 30 Tagen überspringt ihn.

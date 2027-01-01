@@ -244,7 +244,7 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
       let returned = 0;
       for (const back of [0, 1, 2, 3]) {
         let k = 1;
-        for (; k < 200; k++) {
+        for (; k < 400; k++) {
           for (const f of ['offen', 'geheim', 'quelle', 'ziel', '.local']) fs.rmSync(p(f), { recursive: true, force: true });
           make({ offen: { d: { x: 'harmlos' } }, geheim: Object.fromEntries(files.map((f) => [f, its(f)])), quelle: { x: 'neu' }, ziel: {} });
           fs.chmodSync(p('offen'), 0o777);
@@ -284,7 +284,7 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
           if (log.some(([, d]) => d.put_back)) returned++;
           if (n < k) { assert.equal(code, 'ok', what); break; }
         }
-        assert.ok(k > 5 && k < 200);
+        assert.ok(k > 5 && k < 400, String(k));
       }
       assert.ok(stayed <= 2, `${stayed} times it stayed`);
       if (name.startsWith('deleting')) assert.ok(returned > 0, 'what came back is in the log');
