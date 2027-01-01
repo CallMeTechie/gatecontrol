@@ -1029,7 +1029,9 @@ async function processGone(deadline) {
       noteSuccess(g.target_id);
     } catch (e) {
       if (e && e.code === 'moved_mount') return;
-      later.run(g.attempts + 1, new Date(Date.now() + retryMs(g.attempts + 1)).toISOString(), g.id);
+      // a file that still has the other name is looked after again at once
+      const parked = (db().prepare('SELECT parked FROM plugin_media_gone WHERE id = ?').get(g.id) || {}).parked;
+      later.run(g.attempts + 1, parked ? nowIso() : new Date(Date.now() + retryMs(g.attempts + 1)).toISOString(), g.id);
       if (isTargetError(e)) noteFailure(g.target_id, e);
     }
   }
@@ -1510,6 +1512,11 @@ async function doScan(pluginId, area) {
     WHERE plugin = ? AND area = ?`).run(nowIso(), error, stats ? JSON.stringify(stats) : a.scan_stats, pluginId, area);
   let d;
   let entries;
+  // files of this area that have another name just now, while it is looked whether they are an old copy (removeOld): not missing, and as long as
+  // there is one nothing is removed here
+  const renamed = new Set();
+  const noteRenamed = () => { for (const g of db().prepare('SELECT remote_key FROM plugin_media_gone WHERE parked IS NOT NULL').all()) if (g.remote_key.startsWith(`${rootOf(pluginId, area)}/`)) renamed.add(g.remote_key); };
+  noteRenamed();
   try {
     d = await driverFor(a.target_id);
     if (typeof d.list !== 'function') return null;
@@ -1583,8 +1590,9 @@ async function doScan(pluginId, area) {
   await inBatches(adopt, (batch) => { for (const [m, id] of batch) setMtime.run(m, id); });
   await sl.yieldNow();
   // missing: marked now, removed when still missing at the next scan
-  const missing = mine.filter((r) => !seen.has(r.remote_key));
-  const toRemove = missing.filter((r) => r.missing_since != null);
+  noteRenamed();
+  const missing = mine.filter((r) => !seen.has(r.remote_key) && !renamed.has(r.remote_key));
+  const toRemove = renamed.size ? [] : missing.filter((r) => r.missing_since != null);
   const mark = db().prepare('UPDATE plugin_media SET missing_since = ? WHERE id = ?');
   const clear = db().prepare('UPDATE plugin_media SET missing_since = NULL WHERE id = ?');
   const at = nowIso();
