@@ -24,7 +24,7 @@ Ein Zugang gehört zu einer Person, nicht zu einem Rechner: `peer_id` ist leer, 
 - **„Allein“ gibt es nicht**, auch nicht für gelockerte Funktionen.
 - **Kein Zugriff auf Zeit und nichts Persönliches**: `grants.start` lehnt ab, `grants.live` ist immer leer.
 - Was zu ist, wird abgelehnt, **bevor** die Funktion etwas nachsieht (`requests.prepared`).
-- **Bestätigen** (`requests.passkeyFor`, `reauth.begin` mit `passkey`): nur der festgelegte Passkey, kein anderer der Person und kein Code der 2FA-App. Fehlt er, heißt es `other_passkey`. Das gilt auch für jede Lockerung. Nimmt die Person selbst etwas zurück, gilt jeder Faktor, der hier zählt; das geht auch, wenn der Zugang aus ist.
+- **Bestätigen** (`requests.passkeyFor`, `reauth.begin` mit `passkey`): nur der festgelegte Passkey, kein anderer der Person und kein Code der 2FA-App. Fehlt er, heißt es `other_passkey`. Das gilt auch für jede Lockerung. Nimmt die Person selbst etwas zurück, gilt jeder Faktor, der hier zählt; das geht auch, wenn der Zugang oder der Bereich aus ist.
 - „Von diesem Rechner aus nicht“ (`same_computer`) entfällt, denn es gibt keinen. An seine Stelle tritt der festgelegte Passkey.
 
 ## Nachsehen (Teil 2)
@@ -52,5 +52,7 @@ Der Bereich `read` bleibt für diesen Zugang aus. An seine Stelle treten fünf A
 Nach 30 Tagen (`expires_at`; ohne Zeitpunkt gilt er als abgelaufen), bei jeder Änderung an der Anmeldung der Person, mit „Alles stoppen“, nach dem Einspielen einer Sicherung und wenn ihn jemand ausschaltet.
 
 **Aus bleibt aus:** Kein Schalter und kein „Wieder erlauben“ bringt ihn zurück. Die Person verbindet Claude neu. Offene Anfragen verfallen mit ihm.
+
+Das gilt auch für die kurze Zeit, bis er nach einer geänderten Anmeldung oder nach Ablauf ausgeschaltet ist: Lockern geht dann nicht mehr. Solange alles gestoppt ist, entsteht kein neuer. Ersetzt ein neuer den alten, verfallen dessen Anfragen.
 
 Die Tabelle `mcp_accesses` steht in keiner Sicherung und in keiner Kopie vor einer Migration.
