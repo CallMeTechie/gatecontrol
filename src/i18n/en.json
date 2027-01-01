@@ -9004,6 +9004,7 @@
   "plugins.areas.retired_hint": "The storage target has been retired since {{at}}. New files stay on this server.",
   "plugins.areas.retired_only": "{{count}} files ({{size}}) were only there and cannot be opened right now.",
   "plugins.areas.err_retired": "This storage target is retired.",
+  "plugins.areas.no_room": "The move waits for room. Too little is free on this server or in its cache right now. Nothing gets lost.",
   "plugins.areas.err_no_areas": "The plugin has no storage places.",
   "plugins.page.settings_link": "Plugin settings",
   "plugins.page.pages": "Plugin pages",
