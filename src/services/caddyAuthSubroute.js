@@ -4,7 +4,7 @@ const { buildDefenderConfig, literal } = require('./caddyValidators');
 const { buildCustomHeaderHandlers } = require('./caddyCustomHeaders');
 const { buildRateLimitHandler } = require('./caddyRateLimit');
 const { buildMirrorHandler } = require('./caddyMirror');
-const { appUpstream } = require('./caddyAppUpstream');
+const { appProxy } = require('./caddyAppUpstream');
 
 /**
  * Auth-subroute helpers for routes that delegate access checks to
@@ -36,27 +36,13 @@ const { appUpstream } = require('./caddyAppUpstream');
 function buildRouteAuthProxy() {
   return {
     match: [{ path: ['/route-auth/*'] }],
-    handle: [{
-      handler: 'reverse_proxy',
-      ...appUpstream(),
-    }],
+    handle: [appProxy()],
   };
 }
 
 function buildForwardAuthSubrequest(domain) {
-  return {
-    handler: 'reverse_proxy',
-    ...appUpstream(),
+  return appProxy({
     rewrite: { method: 'GET', uri: '/route-auth/verify' },
-    headers: {
-      request: {
-        set: {
-          'X-Route-Domain': [domain],
-          'X-Forwarded-Method': ['{http.request.method}'],
-          'X-Forwarded-Uri': ['{http.request.uri}'],
-        },
-      },
-    },
     handle_response: [
       {
         match: { status_code: [2] },
@@ -74,7 +60,13 @@ function buildForwardAuthSubrequest(domain) {
         }],
       },
     ],
-  };
+  }, {
+    set: {
+      'X-Route-Domain': [domain],
+      'X-Forwarded-Method': ['{http.request.method}'],
+      'X-Forwarded-Uri': ['{http.request.uri}'],
+    },
+  });
 }
 
 // Request size limit (docs/feature-security-options.md §D): routes.max_body_mb

@@ -549,7 +549,7 @@ function handleUpgrade(req, socket, head) {
   let pathname;
   try { pathname = url.parse(req.url).pathname; } catch { return false; }
   if (pathname !== PATH) return false;
-  const ip = (req.socket && req.socket.remoteAddress) || '';
+  const ip = require('../../utils/doors').claimed(req) || '';
   if (authLimited(ip)) { reject(socket, 429, 'too_many_requests'); return true; }
   const auth = require('../../middleware/gatewayAuth').authenticate(req.headers.authorization, ip);
   if (!auth.ok) { authFailed(ip); reject(socket, auth.status, auth.error); return true; }

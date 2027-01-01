@@ -87,7 +87,7 @@ async function start() {
   // Create and start Express app
   const app = withTask('boot.app', () => createApp());
 
-  server = app.listen(config.app.port, config.app.host, () => withTask('boot.listen', () => {
+  server = require('./utils/doors').listen(app, config.app, () => withTask('boot.listen', () => {
     logger.info({
       host: config.app.host,
       port: config.app.port,

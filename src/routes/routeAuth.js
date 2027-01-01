@@ -181,7 +181,7 @@ router.get('/verify', (req, res) => {
     const db = getDb();
     const filtered = db.prepare("SELECT id FROM routes WHERE domain = ? AND enabled = 1 AND route_type IS NOT 'l4' AND ip_filter_enabled = 1").all(domain);
     for (const route of filtered) {
-      const access = await ipFilter.checkAccess(route.id, req.ip);
+      const access = await ipFilter.checkAccess(route.id, require('../utils/doors').place(req));
       if (!access.allowed) return res.sendStatus(403);
     }
 

@@ -74,6 +74,7 @@ function injectLocals(req, res, next) {
       // with a nav entry, switched-off ones greyed. Pages only, never for API calls.
       res.locals.pluginNav = [];
       res.locals.pluginBadge = 0;
+      res.locals.mcpOpen = 0;
       res.locals.notifyQueued = 0;
       res.locals.supportUnviewed = 0;
       res.locals.gatewaysOffline = 0;
@@ -85,10 +86,14 @@ function injectLocals(req, res, next) {
         try { res.locals.pluginBadge = require('../services/plugins').attentionCount(); } catch { res.locals.pluginBadge = 0; }
         // "Benachrichtigungen" badge: messages waiting for offline devices (cached count).
         try { res.locals.notifyQueued = require('../services/notify/admin').queuedBadge(); } catch { res.locals.notifyQueued = 0; }
-        // „Claude Code“ in the menu: while there is a Linux computer with the agent (docs/feature-mcp.md).
-        try { res.locals.claudeNav = require('../services/mcp/accesses').licensed() && require('../services/mcp').computers().length > 0; } catch { res.locals.claudeNav = false; }
-        // the band on every page while Claude works without asking (public/js/claude-band.js)
-        try { res.locals.claudeTime = res.locals.claudeNav ? JSON.stringify(require('../services/mcp').runningFull()) : null; } catch { res.locals.claudeTime = null; }
+        // „MCP-Zugang“ in the settings (docs/feature-mcp.md): requests that wait for a person, and the band on every
+        // page while Claude works without asking (public/js/claude-band.js)
+        try {
+          const mcp = require('../services/mcp');
+          const used = require('../services/mcp/accesses').licensed() && mcp.computers().length > 0;
+          res.locals.mcpOpen = used ? mcp.waiting().length : 0;
+          res.locals.claudeTime = used ? JSON.stringify(mcp.runningFull()) : null;
+        } catch { res.locals.mcpOpen = 0; res.locals.claudeTime = null; }
         // "Support-Pakete" badge: bundles no admin opened yet.
         res.locals.supportUnviewed = require('../services/supportBundles').unviewedCount();
         // AI assistant (docs/feature-ki-assistent.md): its sidebar and button are part of

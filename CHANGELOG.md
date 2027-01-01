@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.410.0] — 2027-01-01
+
+### Features
+- „MCP-Zugang“ steht jetzt in den Einstellungen statt als „Claude Code“ im Menü (#810)
+
+---
+
+## [1.409.4] — 2027-01-01
+
+### Fixes
+- Die Dateiliste eines Speicherziels ist vollständig oder ein Fehler (#808)
+
+---
+
 ## [1.409.3] — 2027-01-01
 
 ### Fixes

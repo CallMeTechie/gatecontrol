@@ -825,7 +825,7 @@ var DT = function (k, p) { return D.t(k, p); };
     var m = h('div', { class: 'zn-menu pl-menu', role: 'menu', id: 'pl-menu', 'aria-label': L('pl.act_more', { name: p.name }) }, [
       dl,
       item('chart', L('pl.act_traffic'), function () { showTrafficModal(p.id); }),
-      p.client_platform === 'linux' ? h('a', { class: 'zn-menu-item', role: 'menuitem', id: 'pl-menu-claude', href: '/peers/' + encodeURIComponent(p.id) + '/claude' }, [h('span', { class: 'zn-ic' }, [icon('terminal', 14)]), 'Claude Code']) : null,
+      p.client_platform === 'linux' ? h('a', { class: 'zn-menu-item', role: 'menuitem', id: 'pl-menu-claude', href: '/settings/mcp/computers/' + encodeURIComponent(p.id) }, [h('span', { class: 'zn-ic' }, [icon('terminal', 14)]), L('pl.act_mcp')]) : null,
       rekeyItem,
       h('div', { class: 'zn-menu-sep', role: 'separator' }),
       item('power', p.enabled ? L('pl.act_disable') : L('pl.act_enable'), function () { togglePeer(p.id); }),
