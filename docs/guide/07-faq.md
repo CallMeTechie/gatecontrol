@@ -450,6 +450,23 @@ later, for example after an older backup was restored or because the NAS was
 off. New files stay on the server until you decide, so keep an eye on its free
 space.
 
+### “Files are missing” at a storage target
+
+Once a week GateControl checks whether all encrypted files are still on the
+storage target. What is missing there and still on the server is uploaded
+again. Nothing is deleted.
+
+- **“… are neither on the storage target nor on this server”:** click **Show
+  the names**. On the NAS they have encrypted names. So bring back the whole
+  folder of the plugin from a backup of your NAS, without writing over what is
+  there, and click **Check now**. You only see the names of your own files.
+  Other people find theirs in the portal under **My profile**.
+- **“I know about it”:** until you click this, the server keeps all copies of
+  this area, even when the cache is full.
+- **“Is the right disk mounted?”:** GateControl does not find a single file
+  there. Check the disk first. Only click **The disk is right, upload again**
+  when it really is the right one.
+
 ### Off-site backup to a NAS behind the VPN
 
 Message when testing an off-site backup target, e.g. `WebDAV PROPFIND failed:

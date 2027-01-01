@@ -5484,6 +5484,15 @@ const migrations = [
     sql: 'ALTER TABLE plugin_media_gone ADD COLUMN parked TEXT;',
     detect: (db) => hasColumn(db, 'plugin_media_gone', 'parked'),
   },
+  {
+    version: 205,
+    name: 'plugin_media_check',
+    // is what an area keeps at its storage target really there (services/plugins/mediaCheck.js)
+    sql: `ALTER TABLE plugin_media ADD COLUMN lost_at TEXT;
+      ALTER TABLE plugin_media_areas ADD COLUMN checked_at TEXT;
+      ALTER TABLE plugin_media_areas ADD COLUMN check_result TEXT;`,
+    detect: (db) => hasColumn(db, 'plugin_media_areas', 'check_result'),
+  },
 ];
 
 module.exports = { migrations };

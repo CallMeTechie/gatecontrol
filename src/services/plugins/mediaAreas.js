@@ -283,7 +283,7 @@ function info(pluginId, area, { admin = false, pre = null } = {}) {
     error: retired ? 'retired' : failing ? failing.lastError : (lastErr ? lastErr.push_error : null),
     // on this server and in blocks every file is sealed; readable files are plain on the target
     encrypted: form === 'blocks', free: freeOf(eff), sealed: !!a.sealed,
-    ...(admin ? found.view(a) : {}),
+    ...(admin ? { ...found.view(a), check: require('./mediaCheck').view(a) } : {}),
     scan: form === 'files' ? { at: a.scanned_at || null, error: a.scan_error || null, stats: parseStats(a.scan_stats) } : null,
   };
 }
@@ -1043,7 +1043,9 @@ async function processGone(deadline) {
       noteSuccess(g.target_id);
     } catch (e) {
       if (e && e.code === 'moved_mount') return;
-      later.run(g.attempts + 1, new Date(Date.now() + retryMs(g.attempts + 1)).toISOString(), g.id);
+      // a file that still has the other name is looked after again at once
+      const parked = (db().prepare('SELECT parked FROM plugin_media_gone WHERE id = ?').get(g.id) || {}).parked;
+      later.run(g.attempts + 1, parked ? nowIso() : new Date(Date.now() + retryMs(g.attempts + 1)).toISOString(), g.id);
       if (isTargetError(e)) noteFailure(g.target_id, e);
     }
   }
@@ -1348,10 +1350,13 @@ async function evict(limit = cacheLimit()) {
   const s = slicer();
   const deadline = Date.now() + TICK_BUDGET_MS;
   const scan = new Set(); // "plugin/area" where a readable file is not on the target: looked at once
+  const keeps = require('./mediaCheck').keeps();
   let n = 0;
   for (const c of cands) {
     if (used <= limit || Date.now() > deadline) break;
     if (fetching.has(c.id) || atRisk(c.target_id)) continue;
+    // files of this area are missing, or nobody has looked yet: the copies here may be the last ones
+    if (c.stored_form === 'blocks' && keeps.has(`${c.plugin}/${c.area}`)) continue;
     await s.pause();
     if (!(await confirmed(c, scan))) continue;
     if (fetching.has(c.id) || atRisk(c.target_id)) continue;
@@ -1546,6 +1551,11 @@ async function doScan(pluginId, area) {
     WHERE plugin = ? AND area = ?`).run(nowIso(), error, stats ? JSON.stringify(stats) : a.scan_stats, pluginId, area);
   let d;
   let entries;
+  // files of this area that have another name just now, while it is looked whether they are an old copy (removeOld): not missing, and as long as
+  // there is one nothing is removed here
+  const renamed = new Set();
+  const noteRenamed = () => { for (const g of db().prepare('SELECT remote_key FROM plugin_media_gone WHERE parked IS NOT NULL').all()) if (g.remote_key.startsWith(`${rootOf(pluginId, area)}/`)) renamed.add(g.remote_key); };
+  noteRenamed();
   try {
     d = await driverFor(a.target_id);
     if (typeof d.list !== 'function') return null;
@@ -1620,8 +1630,9 @@ async function doScan(pluginId, area) {
   await inBatches(adopt, (batch) => { for (const [m, id] of batch) setMtime.run(m, id); });
   await sl.yieldNow();
   // missing: marked now, removed when still missing at the next scan
-  const missing = mine.filter((r) => !seen.has(r.remote_key));
-  const toRemove = missing.filter((r) => r.missing_since != null);
+  noteRenamed();
+  const missing = mine.filter((r) => !seen.has(r.remote_key) && !renamed.has(r.remote_key));
+  const toRemove = renamed.size ? [] : missing.filter((r) => r.missing_since != null);
   const mark = db().prepare('UPDATE plugin_media SET missing_since = ? WHERE id = ?');
   const clear = db().prepare('UPDATE plugin_media SET missing_since = NULL WHERE id = ?');
   const at = nowIso();
@@ -1740,6 +1751,7 @@ function startScans() {
     for (const a of scansDue()) {
       try { await require('../../utils/loopStall').withTask('plugins.mediaAreas.scan', () => scanArea(a.plugin, a.area)); } catch (e) { logger.warn({ plugin: a.plugin, area: a.area, err: e.message }, 'plugin media areas: scan failed'); }
     }
+    await require('./mediaCheck').run();
   })().catch((e) => logger.warn({ err: e.message }, 'plugin media areas: scans failed')).finally(() => { scanRun = null; });
 }
 
@@ -2256,6 +2268,7 @@ module.exports = {
   HIDDEN, rootOf, planTarget, driverFor, isTargetError, storageError, targetLabel,
   declared, rowOf, rows, ensure, remove, info, list, setTarget, setAdminQuota, confirmRemovals, effectiveTarget, cleanPath, claimInto, move, version, stateOf,
   wantKeyOf, versionName, conflictPath, mimeOf, copyPlan, copyCheck, copyOnTarget, keepCopy, dropCopy, ORPHAN_GRACE_MS,
+  usable, sizeThere, wholeHere, filesCapable,
   ensureLocal, readRemote, touch, gone, kick, tick, start, stop, transfer, evict, cacheLimit, setCacheLimit, cacheStats, capacityCheck,
   scanArea, changes, requestScan, scansDue,
   removeAllOf, usageProvider, exportAreas, importAreas, healthy, noteFailure, noteSuccess,
