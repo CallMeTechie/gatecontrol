@@ -1181,7 +1181,7 @@ function makeGc(info) {
         const o = opts && typeof opts === 'object' ? opts : {};
         return hostCall('actions.run', { userId: o.userId, actionId: o.actionId, plugin: o.plugin, id: o.id, params: o.params, lang: o.lang, state: o.state, via: o.via, interactive: o.interactive });
       },
-      // how an action that answered { pending: true } to another plugin's run ended (since 1.389.0): runId of runQuickAction,
+      // how an action that answered { pending: true } to another plugin's run ended (since 1.391.0): runId of runQuickAction,
       // result 'ok' | 'failed' | 'unknown', message? → { accepted }
       report: (opts) => {
         const o = opts && typeof opts === 'object' ? opts : {};

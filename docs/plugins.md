@@ -1099,7 +1099,7 @@ module.exports = {
   async publicRequest({ method, path, query, headers, user, token, body, url, originalUrl, proofUrl }, gc) {  // optional
     return { status: 200, json: {} };       // (`publicEndpoints`, since 1.211.0) — see "Public endpoints"
   },
-  async actionResult({ runId, plugin, id, userId, result, message, at }, gc) {}, // optional (`actions`, since 1.389.0) — see "Results that come later"
+  async actionResult({ runId, plugin, id, userId, result, message, at }, gc) {}, // optional (`actions`, since 1.391.0) — see "Results that come later"
   async devicesChanged({ removed, added }, gc) {},  // optional (`devices`, since 1.322.0): devices revoked / added (see "Devices")
   async groupsChanged({ changes }, gc) {},  // optional (`groups`): batched group changes (see "Groups")
   async groupUsage({ groupId, successorUserId }, gc) {  // optional (`groups`): what the plugin keeps for a group
@@ -1143,7 +1143,7 @@ module.exports = {
 | `gc.actions.list({ userId, lang, interactive, withWidget })` | the quick actions the *other* plugins offer to that user → `[{ actionId, plugin, pluginName, id, label, title, subtitle, icon, kind, state, needsConfirm, confirmWhen, verbs, targets, device, widget? }]` (`actions`; `actionId`, `label`, `needsConfirm`, `confirmWhen` since 1.180.0; `withWidget: true` adds `widget` — the device values — since 1.181.0) — see "Running other plugins' quick actions" |
 | `gc.actions.get({ userId, actionId, lang, interactive, withWidget })` | one of them (`'<plugin>/<id>'`, or `plugin` + `id`) exactly as `list` answers it, or `null` when that plugin does not offer it to the user — asks only that plugin's hook (`actions`, since 1.181.0) — see "Device values" |
 | `gc.actions.run({ userId, actionId, params, via, interactive, lang })` | run one of them as that user (`interactive: true`: a person tapped it in this plugin, needs `actions: { interactive: true }`) — `actionId` `'<plugin>/<id>'` from the list (or `plugin` + `id`), `params.state` (`'on'`/`'off'`, optional; or `state`) the state a toggle should end in → `{ ok, result, code, message, state, unchanged }` (`code` when not `ok`; `actions`, ≤ 60 runs per minute; `actionId`, `params`, `via`, `result`, `code` since 1.180.0, before ≤ 60 per hour) |
-| `gc.actions.report({ runId, result, message })` | how a quick action of this plugin ended that answered `pending: true` to `gc.actions.run` of another one: `result` `'ok'` \| `'failed'` \| `'unknown'` → `{ accepted }` (since 1.389.0; `permissions.portal`) — see "Results that come later" |
+| `gc.actions.report({ runId, result, message })` | how a quick action of this plugin ended that answered `pending: true` to `gc.actions.run` of another one: `result` `'ok'` \| `'failed'` \| `'unknown'` → `{ accepted }` (since 1.391.0; `permissions.portal`) — see "Results that come later" |
 | `gc.notify(message, { severity })` | activity log + webhooks, and a push on `plugin:<id>:default` (`notify`, ≤ 30/h or `perHour`) — see "Notifications" |
 | `gc.notify({ topic, title, body, priority, users, collapseKey, ttl, data, image })` | push on a declared `notifyTopics` topic (+ activity row) → `{ pushed, id }`; `image` `{ data, mime }` or `{ mediaId }` — see "Pictures" |
 | `gc.notify({ topic: <chat topic>, title, body, users, conversation, sender, … })` | a chat notification (`notifyTopics[].chat`) → `{ pushed, id, skipped }` — see "Chat notifications" |
@@ -6160,7 +6160,7 @@ const car = await gc.actions.get({ userId: 7, actionId: 'gatecontrol-fahrzeuge/l
 
 ### Results that come later
 
-Since 1.389.0. Some actions are only accepted when `runQuickAction` answers: a
+Since 1.391.0. Some actions are only accepted when `runQuickAction` answers: a
 car is told to lock and says a minute later whether it did. The plugin that
 runs the action answers `pending: true` and reports later how it ended; the
 plugin that asked puts that into its own log (e.g. the log of a rule).
@@ -6171,7 +6171,7 @@ async runQuickAction({ user, id, runId }, gc) {
   sendToCar(id, { runId });                                    // remember runId (own table, for a restart)
   return { ok: true, pending: true, message: 'Befehl unterwegs' };
 },
-// … when it knows (gc.actions.report is missing before 1.389.0):
+// … when it knows (gc.actions.report is missing before 1.391.0):
 const { accepted } = await gc.actions.report({ runId, result: 'failed', message: 'Das Auto meldet: nicht verriegelt' });
 
 // the plugin that asked

@@ -1,6 +1,6 @@
 'use strict';
 
-// Results that come later (docs/plugins.md "Results that come later", since 1.389.0): a quick action another plugin
+// Results that come later (docs/plugins.md "Results that come later", since 1.391.0): a quick action another plugin
 // ran with gc.actions.run is only under way when the run answers; the plugin that runs it reports how it ended.
 //
 //   runQuickAction({ …, runId }) → { ok: true, pending: true, … }     the plugin that runs it

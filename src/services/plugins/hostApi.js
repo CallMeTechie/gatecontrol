@@ -2524,7 +2524,7 @@ function _resetBudgetsForTest() {
 // asks only the named plugin's hook and answers that one action or null.
 // An action that is only under way answers `pending: true` and a `runId`;
 // gc.actions.report({ runId, result, message? }) of the plugin that runs it
-// says later how it ended (since 1.389.0, actionResults.js).
+// says later how it ended (since 1.391.0, actionResults.js).
 
 const ACTIONS_PER_MINUTE = 60;
 const ACTIONS_WINDOW_MS = 60000;
