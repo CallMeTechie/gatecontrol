@@ -169,6 +169,73 @@ describe('results that come later', () => {
     assert.equal(n, 2, 'one log row per result');
   });
 
+  /** While fn() runs, `method` of plugin `id` goes through tap(original call). */
+  async function tapped(id, method, tap, fn) {
+    const call0 = runtime.call;
+    runtime.call = (p, m, ...r) => (p === id && m === method ? tap(() => call0(p, m, ...r)) : call0(p, m, ...r));
+    try { await fn(); } finally { runtime.call = call0; }
+  }
+
+  it('access withdrawn while GateControl asks the other plugin: not handed over', async () => {
+    const plugin = () => H.db().prepare("SELECT manifest FROM plugins WHERE id = 'hello-auto'").get().manifest;
+    const setManifest = (m) => H.db().prepare("UPDATE plugins SET manifest = ? WHERE id = 'hello-auto'").run(m);
+    const before0 = plugin();
+    const less = JSON.parse(before0);
+    delete less.permissions.actions;
+    const cases = {
+      'account disabled': [() => H.db().prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(anna), 0],
+      'account deleted': [() => H.db().prepare('DELETE FROM users WHERE id = ?').run(anna), 0],
+      'permission gone': [() => setManifest(JSON.stringify(less)), 0],
+      'caller stopped': [() => runtime.ensureStopped('hello-auto'), 1],
+    };
+    for (const [name, [change, left]] of Object.entries(cases)) {
+      anna = H.makeUser('ar-weg');
+      const { runId } = await run();
+      let asked = false;
+      await tapped('hello', 'quickActions', async (go) => { const r = await go(); await change(); asked = true; return r; }, async () => {
+        await report(runId, { message: 'geheim' });
+        await until(() => asked, name);
+        await new Promise((r) => setTimeout(r, 100));
+      });
+      assert.equal(rows().length, left, name);
+      setManifest(before0);
+      await plugins.reconcile();
+      assert.equal(await runtime.waitRunning('hello-auto'), true);
+      assert.deepEqual(await got(), [], name);
+      results.dropAll();
+    }
+  });
+
+  it('one sweep at a time; a plugin that does not answer costs one wait, the others get theirs', async () => {
+    const add = H.db().prepare("INSERT INTO plugin_action_runs (run_id, caller, target, action, user_id, created_at, result, reported_at) VALUES (?, 'hello-auto', ?, 'lock:1', ?, ?, 'ok', ?)");
+    const id = () => crypto.randomBytes(16).toString('hex');
+    const now = Date.now();
+    await kv('hello-two', 'quick-actions', [{ id: 'lock:1', title: 'Schloss' }]);
+    for (let i = 0; i < 20; i++) add.run(id(), 'hello', anna, now, now - 1000);
+    const other = id();
+    add.run(other, 'hello-two', anna, now, now);
+    const never = () => Promise.reject(Object.assign(new Error('no answer'), { code: 'ERR_TIMEOUT' }));
+    let n = 0;
+    await tapped('hello', 'quickActions', async () => { n += 1; await new Promise((r) => setTimeout(r, 50)); return never(); }, () => Promise.all([results.sweep(), results.sweep(), results.sweep()]));
+    assert.equal(n, 1, 'asked once');
+    assert.deepEqual((await got()).map((x) => x.runId), [other]);
+    assert.equal(rows().length, 20, 'kept for the next time');
+    // the same for the plugin that asked; one that answers with an error gets the others all the same
+    n = 0;
+    await tapped('hello-auto', 'actionResult', () => { n += 1; return never(); }, () => results.sweep());
+    assert.equal(n, 1);
+    n = 0;
+    await tapped('hello-auto', 'actionResult', () => { n += 1; return Promise.reject(new Error('broken')); }, () => results.sweep());
+    assert.equal(n, 20);
+    await results.sweep();
+    assert.equal(rows().length, 0);
+  });
+
+  it('a message that only looks empty is none', () => {
+    for (const m of ['\u3164', ' \u115f\u1160 \uffa0', '\u2800\u2800', '\ufe0f', '\u00a0\u3000', '\u200b', '', 5, null]) assert.equal(results.clean(m), null, JSON.stringify(m));
+    assert.equal(results.clean('Tür \u2764\ufe0f offen'), 'Tür \u2764\ufe0f offen');
+  });
+
   it('at most 100 open runs per pair of plugins; old ones do not count', async () => {
     const add = H.db().prepare("INSERT INTO plugin_action_runs (run_id, caller, target, action, user_id, created_at) VALUES (?, ?, 'hello', 'x', ?, ?)");
     for (let i = 0; i < results.MAX_OPEN; i++) add.run(crypto.randomBytes(16).toString('hex'), 'hello-auto', anna, Date.now());

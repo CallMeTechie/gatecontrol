@@ -25,6 +25,9 @@ const SWEEP_MS = 60 * 1000;
 const HOOK_MS = 10000;
 const MAX_TRIES = 5;       // a hook that fails again and again
 const MAX_TEXT = 120;
+const SILENT = new Set(['ERR_TIMEOUT', 'ERR_NOT_RUNNING']);
+// looks empty although it is no space: Hangul fillers, variation selectors, the empty braille cell …
+const BLANK_RE = /[\s\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const RESULTS = new Set(['ok', 'failed', 'unknown']);
 const RUN_ID_RE = /^[0-9a-f]{32}$/;
 
@@ -66,7 +69,8 @@ function clean(v) {
   if (typeof v !== 'string') return null;
   // control characters, line separators, and what hides or turns text around
   const s = v.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/[\p{Cf}\p{Co}\p{Cs}]/gu, '').replace(/ {2,}/g, ' ').trim();
-  return [...s].slice(0, MAX_TEXT).join('').trim() || null;
+  const text = [...s].slice(0, MAX_TEXT).join('').trim();
+  return text.replace(BLANK_RE, '') ? text : null;
 }
 
 /** gc.actions.report of plugin `target` (arguments checked by hostApi.js) → was it taken? */
@@ -89,29 +93,38 @@ function report(target, { runId, result, message }) {
 
 const drop = (runId) => db().prepare('DELETE FROM plugin_action_runs WHERE run_id = ?').run(runId);
 
-/** May the result still go to the caller? true · false (never again) · null (cannot tell now). */
-async function holds(row) {
+/** May the result go to the caller, as far as GateControl itself knows? { viewer } · false (never again) · null (not now). */
+function stands(row) {
   const caller = registry().get(row.caller);
-  const target = registry().get(row.target);
-  if (!caller || !target || !(caller.manifest && caller.manifest.permissions && caller.manifest.permissions.actions)) return false;
+  if (!caller || !registry().get(row.target) || !(caller.manifest && caller.manifest.permissions && caller.manifest.permissions.actions)) return false;
   let viewer;
   try { viewer = require('./hostApi').actionViewer(caller, row.user_id, row.interactive === 1); } catch { return false; }
-  if (runtime().info(caller.id).state !== 'running' || !require('./index').evaluate(caller).run) return null;
-  return require('./quickActions').offers(row.target, row.action, viewer.user, viewer.lang);
+  return runtime().info(caller.id).state === 'running' && require('./index').evaluate(caller).run ? viewer : null;
 }
 
-/** Give a reported result to the plugin that asked. What cannot be told now is tried again by sweep(). */
+/**
+ * Give a reported result to the plugin that asked. What cannot be told now is tried again by sweep().
+ * → the id of a plugin that did not answer (sweep() leaves its other results for the next time), else null.
+ */
 async function handOver(runId) {
-  if (handing.has(runId)) return;
+  if (handing.has(runId)) return null;
   handing.add(runId);
   try {
     const find = () => db().prepare('SELECT * FROM plugin_action_runs WHERE run_id = ? AND result IS NOT NULL AND created_at > ?').get(runId, Date.now() - OPEN_MS);
-    const row = find();
-    if (!row) return;
-    const ok = await holds(row);
-    if (ok === null) return;
-    if (!ok) { drop(runId); return; }
-    if (!find()) return; // ended meanwhile
+    let row = find();
+    if (!row) return null;
+    let viewer = stands(row);
+    if (viewer) {
+      const offered = await require('./quickActions').offers(row.target, row.action, viewer.user, viewer.lang);
+      if (offered === null) return row.target;
+      if (!offered) { drop(runId); return null; }
+      // that took a moment: everything else once more, right before it goes out
+      row = find();
+      if (!row) return null;
+      viewer = stands(row);
+    }
+    if (viewer === false) { drop(runId); return null; }
+    if (viewer === null) return row.caller;
     if (row.tries === 0) logResult(row);
     db().prepare('UPDATE plugin_action_runs SET tries = tries + 1 WHERE run_id = ?').run(runId);
     try {
@@ -119,9 +132,12 @@ async function handOver(runId) {
         runId, plugin: row.target, id: row.action, userId: row.user_id, result: row.result, message: row.message, at: new Date(row.reported_at).toISOString(),
       }, HOOK_MS);
       drop(runId);
+      return null;
     } catch (err) {
       logger.warn({ caller: row.caller, target: row.target, code: (err && err.code) || 'error' }, 'quick action: the result was not taken');
       if (row.tries + 1 >= MAX_TRIES) drop(runId);
+      // it answered, with an error: that is about this result only
+      return SILENT.has(err && err.code) || runtime().info(row.caller).state !== 'running' ? row.caller : null;
     }
   } finally { handing.delete(runId); }
 }
@@ -136,10 +152,22 @@ function logResult(row) {
   } catch { /* best-effort */ }
 }
 
-/** Every minute: what is over goes, what could not be handed over is tried again. */
-async function sweep() {
+let sweeping = null;
+
+/** Every minute: what is over goes, what could not be handed over is tried again. One at a time: a second call waits for the first. */
+function sweep() {
+  if (!sweeping) sweeping = sweepOnce().finally(() => { sweeping = null; });
+  return sweeping;
+}
+
+async function sweepOnce() {
   db().prepare('DELETE FROM plugin_action_runs WHERE created_at <= ?').run(Date.now() - OPEN_MS);
-  for (const r of db().prepare('SELECT run_id FROM plugin_action_runs WHERE result IS NOT NULL ORDER BY reported_at').all()) await handOver(r.run_id);
+  const silent = new Set(); // plugins that did not answer this time: one wait each, not one per result
+  for (const r of db().prepare('SELECT run_id, caller, target FROM plugin_action_runs WHERE result IS NOT NULL ORDER BY reported_at').all()) {
+    if (silent.has(r.caller) || silent.has(r.target)) continue;
+    const id = await handOver(r.run_id);
+    if (id) silent.add(id);
+  }
 }
 
 /** A plugin was removed: its runs end, whichever side it was. */

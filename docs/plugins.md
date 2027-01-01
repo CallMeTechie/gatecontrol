@@ -6205,7 +6205,8 @@ async actionResult({ runId, plugin, id, userId, result, message, at }, gc) {
   control or invisible characters, cut to 120. Malformed arguments →
   `ERR_INVALID`.
 * **`actionResult`**: called when the asking plugin runs, else once it runs
-  again (tried every minute). A hook that throws is tried five times, so the
+  again (tried every minute; a plugin that does not answer makes its other
+  results wait for the next minute). A hook that fails is tried five times, so the
   same result may come twice. It can come before `run` has been written to
   your log: keep a result whose `runId` you do not know yet for a moment.
   A `runId` you no longer know (the rule was deleted) is nothing to report;
