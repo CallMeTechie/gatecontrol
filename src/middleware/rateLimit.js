@@ -128,7 +128,8 @@ const apiLimiter = rateLimit({
   // Intentionally NOT applied to the login / route-auth limiters, where failed
   // attempts MUST count (brute-force protection).
   skipFailedRequests: true,
-  keyGenerator: (req) => req.tokenAuth ? `token:${req.tokenId}` : ipKeyGenerator(req.ip),
+  // the VPN service of a PC has a count of its own: it and the app must not shut each other out
+  keyGenerator: (req) => req.tokenAuth ? `${req.tokenService ? 'service' : 'token'}:${req.tokenId}` : ipKeyGenerator(req.ip),
   handler: (req, res) => {
     res.status(429).json({ ok: false, error: req.t('error.rate_limit.api') });
   },
@@ -607,6 +608,20 @@ const clientActionLimiter = rateLimit({
   },
 });
 module.exports.clientActionLimiter = clientActionLimiter;
+
+// POST /api/v1/client/service-key — a key for the VPN service of a PC: 5 a day and device.
+const serviceKeyLimiter = rateLimit({
+  windowMs: 24 * 3600 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipFailedRequests: true,
+  keyGenerator: (req) => (req.tokenAuth ? `service-key:${req.tokenId}` : `service-key:${ipKeyGenerator(req.ip)}`),
+  handler: (req, res) => {
+    res.status(429).json({ ok: false, error: 'rate_limited' });
+  },
+});
+module.exports.serviceKeyLimiter = serviceKeyLimiter;
 
 // POST/DELETE /api/v1/client/location — location sharing on tap: 10 per
 // minute and device (a person tapping, not a tracker).

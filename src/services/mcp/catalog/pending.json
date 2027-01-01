@@ -275,6 +275,7 @@
  "POST /tokens/:id/owner-impact",
  "DELETE /tokens/:id/binding",
  "PUT /tokens/:id/binding",
+ "DELETE /tokens/:id/service-key",
  "POST /users",
  "DELETE /users/:id",
  "PATCH /users/:id",

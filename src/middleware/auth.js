@@ -69,6 +69,26 @@ function rejectSession(req, res) {
   return respond();
 }
 
+/** The VPN service of a Windows PC: the access of its device, for a few paths only (services/serviceKeys.js). */
+function serviceAuth(raw, req, res, next) {
+  const serviceKeys = require('../services/serviceKeys');
+  // as the caller wrote it: another spelling of an allowed path is none of them
+  const r = serviceKeys.check(raw, req.method, String(req.originalUrl || req.baseUrl + req.path).split('?')[0], req.headers['x-machine-fingerprint']);
+  if (r.refused === 'unauthorized') return res.status(401).json({ ok: false, error: 'Unauthorized' });
+  if (r.refused === 'account_disabled' || r.refused === 'device_disabled') return require('../services/deviceAccess').refuse(res, r.refused);
+  if (r.refused === 'binding') return res.status(403).json({ ok: false, error: 'Token is bound to a different machine', code: 'binding' });
+  if (r.refused) return res.status(403).json({ ok: false, error: 'Token does not have permission for this resource' });
+  serviceKeys.used(r.key, req.ip);
+  req.tokenAuth = true;
+  req.tokenService = true;
+  req.tokenId = r.token.id;
+  req.tokenScopes = r.scopes;
+  req.tokenPeerId = r.token.peer_id;
+  req.tokenUserId = r.token.user_id || null;
+  req.tokenDeviceRole = r.token.device_role === 'household' ? 'household' : 'personal';
+  return next();
+}
+
 function requireAuth(req, res, next) {
   req.sessionUser = null;
   // Defensive resets to prevent prototype pollution CSRF bypass
@@ -76,6 +96,7 @@ function requireAuth(req, res, next) {
   req.tokenId = null;
   req.tokenScopes = null;
   req.tokenDeviceRole = null;
+  req.tokenService = false;
 
   // First check session auth. The session only stores the userId, so the
   // account is re-checked on every request: a deleted or disabled user must
@@ -92,6 +113,8 @@ function requireAuth(req, res, next) {
   // Then check API token auth (only for /api/ routes)
   const fullUrl = req.originalUrl || (req.baseUrl + req.path);
   if (fullUrl.startsWith('/api/')) {
+    const serviceKey = require('../services/serviceKeys').of(req);
+    if (serviceKey) return serviceAuth(serviceKey, req, res, next);
     const rawToken = extractToken(req);
     if (rawToken) {
       const tokenRecord = getTokens().authenticate(rawToken);

@@ -6,6 +6,7 @@ const clientUpdates = require('../../../services/clientUpdates');
 const delivery = require('../../../services/delivery');
 const warnOnce = require('../../../utils/warnOnce');
 const { extractToken } = require('../../../middleware/auth');
+const serviceKeys = require('../../../services/serviceKeys');
 
 // Updates come from ACTIV.8 only (services/delivery.js): latest.json of the
 // product and channel, the files by name. GC_CLIENT_GITHUB_TOKEN is ignored
@@ -232,6 +233,14 @@ function pickInstallerAsset(clientType, release, signed) {
   return assets.find(a => a.name.endsWith('.exe') && a.name.includes('Setup'));
 }
 
+/** The VPN service of a PC asks with its own key (services/serviceKeys.js): the channel of the device, nothing recorded. */
+function serviceRequester(raw, req) {
+  const r = serviceKeys.check(raw, req.method, serviceKeys.UPDATE_CHECK, req.headers['x-machine-fingerprint']);
+  if (r.refused) return null;
+  serviceKeys.used(r.key, req.ip);
+  return { peer: require('../../../services/peers').getById(r.token.peer_id) || null, service: true };
+}
+
 /**
  * The peer behind an optional API token on the (public) update routes. The
  * Windows clients send X-API-Token with every check, Android its token too.
@@ -241,6 +250,8 @@ function pickInstallerAsset(clientType, release, signed) {
  */
 function resolveRequester(req) {
   try {
+    const serviceKey = serviceKeys.of(req);
+    if (serviceKey) return serviceRequester(serviceKey, req);
     const raw = extractToken(req);
     if (!raw) return null;
     return clientUpdates.resolveTokenPeer(raw, '/api/v1/client/update/check');
@@ -261,6 +272,7 @@ function resolveUpdatePolicy(req, clientType) {
   const peer = requester && requester.peer;
   return {
     peer,
+    service: !!(requester && requester.service),
     channel: peer ? clientUpdates.effectiveChannel(peer, policy) : policy.defaultChannel,
     minVersion: clientUpdates.minVersionFor(clientType, policy),
   };
@@ -307,10 +319,10 @@ updateRouter.get('/check', async (req, res) => {
     }
 
     const clientType = resolveClientType(req);
-    const { peer, channel, minVersion } = resolveUpdatePolicy(req, clientType);
+    const { peer, service, channel, minVersion } = resolveUpdatePolicy(req, clientType);
 
-    // Remember which version this peer runs (token-bound clients only).
-    if (peer) {
+    // Remember which version this peer runs (token-bound clients only; the app says it, not its VPN service).
+    if (peer && !service) {
       clientUpdates.recordClientVersion(peer.id, {
         version: clientVersion,
         product: clientType,
