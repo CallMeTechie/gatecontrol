@@ -143,6 +143,10 @@ async function control(b) {
     const publish = require('../../src/services/assistant/plans/actions/publish');
     publish.reachable = async () => {}; // no DNS here
     publish.guard = async (routeId) => { db().prepare('UPDATE routes SET external_enabled = 1 WHERE id = ?').run(routeId); };
+    // (this app has no https address, and the line needs one)
+    const agents = require('../../src/services/remote/agentScript');
+    const line = agents.agent;
+    agents.agent = () => { const c = require('../../config/default').app; const was = c.baseUrl; c.baseUrl = 'https://gate.example.com'; try { return line(); } finally { c.baseUrl = was; } };
     claude = { id, ip: '10.8.0.41', token: require('../../src/services/tokens').create({ name: 'agent', scopes: ['client'], peerId: id }).rawToken };
   }
   if (b.claude && b.claude.version) db().prepare("UPDATE peers SET client_version = ? WHERE name = 'debian-werkstatt'").run(b.claude.version); // not said yet what it can do

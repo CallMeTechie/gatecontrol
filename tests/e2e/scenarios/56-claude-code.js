@@ -60,9 +60,10 @@ module.exports = (ctx) => {
         step('claude: name and state of the computer', await has('Online · Agent 1.3.0', '#clc-state') && await has('debian-werkstatt', '.clc-name'));
 
         step('claude: an agent that is too old: says so, offers nothing that would wait for ever', await has('Version 1.3.0 kann Claude Code noch nicht verbinden') && !(await page.$('#clc-body .btn-primary')));
+        step('claude: the one line that updates it, to copy', (await page.textContent('#clc-body .clc-code code')) === 'wget -qO- https://gate.example.com/agent.sh | sh' && await visible(page, '#clc-body .clc-code button'));
         await pics('0-agent-zu-alt');
         await world({ claude: { version: '1.5.0' } });
-        await page.locator('#clc-body button').click();
+        await page.locator('#clc-body button', { hasText: 'Noch einmal prüfen' }).click();
         step('claude: a new agent that has not said yet what it can do is not too old', await has('Der Agent meldet sich gerade neu') && await has('Version 1.5.0') && !(await page.$('#clc-body .btn')));
         await pics('0-agent-meldet-sich');
         await world({ claude: { agent: true } });

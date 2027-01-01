@@ -413,10 +413,24 @@
     return card(h(T('mcp.ui.first')), el('p', { class: 'clc-muted', text: T('mcp.ui.first_sub', { computer }) }), el('div', {}, [button(T('mcp.ui.connect'), null, () => connect(), 'btn-primary')]));
   }
 
+  /** Copies text; where the clipboard is closed the text is selected instead. */
+  function copyButton(text, code) {
+    const copy = button(T('mcp.ui.copy'), 'copy', async () => {
+      try { await navigator.clipboard.writeText(text); copy.lastChild.textContent = T('mcp.ui.copied'); } catch (_) { const r = document.createRange(); r.selectNodeContents(code); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }
+    });
+    return copy;
+  }
+
   /** Its agent does not know Claude Code: said at once, instead of waiting for a call that cannot come. */
   function agentOld() {
     // new enough, it has only not said so yet
     if (state.computer.agent && !state.computer.old) return card(h(T('mcp.ui.agent_waits')), el('p', { class: 'clc-muted', role: 'status', text: T('mcp.ui.agent_waits_sub', { computer, v: state.computer.agent }) }));
+    const line = state.computer.update;
+    if (line) {
+      const code = el('code', { text: line });
+      return card(h(T('mcp.ui.agent_old')), el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_line', { computer, v: state.computer.agent || '–' }) }), el('div', { class: 'clc-code' }, [code, copyButton(line, code)]),
+        el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_more') }), el('div', { class: 'clc-buttons' }, [button(T('mcp.ui.again'), null, load)]));
+    }
     return card(h(T('mcp.ui.agent_old')), el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_sub', { computer, v: state.computer.agent || '–' }) }), el('div', { class: 'clc-buttons' }, [el('a', { class: 'btn', href: AGENT, target: '_blank', rel: 'noopener noreferrer', text: T('mcp.ui.agent_get') }), button(T('mcp.ui.again'), null, load)]));
   }
 
@@ -549,9 +563,7 @@
     function rest(access) {
       submit = () => {};
       const code = el('code', { text: COMMAND });
-      const copy = button(T('mcp.ui.copy'), 'copy', async () => {
-        try { await navigator.clipboard.writeText(COMMAND); copy.lastChild.textContent = T('mcp.ui.copied'); } catch (_) { const r = document.createRange(); r.selectNodeContents(code); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }
-      });
+      const copy = copyButton(COMMAND, code);
       const waits = el('div', { class: 'clc-note', role: 'status' }, [icon(...IC.wait), el('span', { text: T('mcp.ui.waits') })]);
       list.replaceChildren(
         step(1, T('mcp.ui.step1'), el('p', { class: 'clc-field', text: T('mcp.ui.place', { account: access.account, computer }) })),
