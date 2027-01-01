@@ -12,6 +12,7 @@
 //   PUT    /:id/netwatch/devices/:deviceId  { name?, ownerUserId?, status?: known|watch, presence?, guest? }
 //                                           guest: "Gast (Besuch)" — known, nobody's, no presence
 //   DELETE /:id/netwatch/devices/:deviceId  forget the device
+//   GET    /:id/netwatch/devices/:deviceId/forget  what it loses with that → { profiles, paused }
 //   POST   /:id/netwatch/scan               "Jetzt scannen" (gateway management API)
 //   GET    /:id/inetq?range=24h|7d|30d      now, speed, UPS, history, outages
 //   POST   /:id/inetq/speedtest             "Jetzt messen" (gateway management API)
@@ -86,6 +87,9 @@ router.put('/:id/netwatch/devices/:deviceId', requireAdminSession, handle((req) 
   const g = gw(req);
   return { device: require('../../services/netwatch').update(g.id, Number(req.params.deviceId), req.body, { ip: req.ip, user: who(req) }) };
 }));
+
+// before "Gerät vergessen": what no longer holds for the device then
+router.get('/:id/netwatch/devices/:deviceId/forget', requireAdminSession, handle((req) => require('../../services/netwatch').losesWith(gw(req).id, Number(req.params.deviceId))));
 
 router.delete('/:id/netwatch/devices/:deviceId', requireAdminSession, handle((req) => {
   const g = gw(req);
