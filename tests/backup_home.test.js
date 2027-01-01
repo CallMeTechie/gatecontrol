@@ -124,7 +124,8 @@ describe('a restore', () => {
     const c = home().look(then.data);
     assert.deepEqual([c.homes.map((h) => h.names), c.fresh, c.homes[0].same], [[['pi-keller', 'pi-dachboden']], [], false]);
     const lines = [...say(c.homes[0].filter), ...say(c.homes[0].devices)];
-    for (const x of [/Ausnahme neu\.example\.com fällt weg/, /schule\.example\.com ist immer erlaubt/, /Profil „Gäste“ fällt weg/, /Kinder.*nicht mehr gesperrt/, /gehört nicht mehr anna, sondern mia/]) assert.ok(lines.some((l) => x.test(l)), `${x}\n${lines.join('\n')}`);
+    for (const x of ['Ausnahme neu.example.com fällt weg', 'schule.example.com ist immer erlaubt']) assert.ok(lines.some((l) => l === x), `${x}\n${lines.join('\n')}`);
+    for (const x of [/Profil „Gäste“ fällt weg/, /Kinder.*nicht mehr gesperrt/, /gehört nicht mehr anna, sondern mia/]) assert.ok(lines.some((l) => x.test(l)), `${x}\n${lines.join('\n')}`);
     assert.ok(!lines.some((l) => /geht an|geht aus|\{\{|gwh\./.test(l)), lines.join('\n'));
     assert.equal(c.homes[0].renamed, 1);
   });
@@ -213,7 +214,7 @@ describe('a restore', () => {
     dns.setGeneral(a, { allowAll: [] });
     const file = Buffer.from(JSON.stringify(then));
     const c = (await agent.post('/api/v1/settings/restore/preview').set('X-CSRF-Token', csrf).attach('backup', file, 'b.json').expect(200)).body.summary.home_choice;
-    assert.ok(c.homes[0].filter.some((l) => /schule\.example\.com/.test(l.text) && l.warn === true), JSON.stringify(c));
+    assert.ok(c.homes[0].filter.some((l) => l.text.split(' ')[0] === 'schule.example.com' && l.warn === true), JSON.stringify(c));
     const send = async (homes) => {
       const token = await require('./helpers/confirm').confirmToken(agent, csrf, 'POST', '/api/v1/settings/restore');
       const r = await agent.post('/api/v1/settings/restore').set('X-CSRF-Token', csrf).set('X-GC-Confirm', token).field('homes', homes).attach('backup', file, 'b.json');
