@@ -605,6 +605,14 @@ describe('who is in the VPN, without being allowed anything', () => {
     assert.match(own['routes.get'], /"monitoring_status":"up"/);
     const figures = JSON.parse(own['status.figures']);
     assert.deepEqual([figures.peers.clients.online, figures.monitoring], [1, { total: 1, up: 1, down: 0 }]);
+    // the log of the server: that it did not answer, by number, by name, or only in words
+    const { filterOf } = require('../src/services/logPeople');
+    const may = (fields, msg = 'x') => filterOf('0')('warn', fields, msg);
+    for (const [fields, msg] of [[{ routeId: r }, 'Failed to sync'], [{ domain: 'Lisas-Seite.example.com' }, 'x'], [{ routeIds: [1, r] }, 'x'], [{ err: 'x', more: { route_id: r } }, 'x'], [{}, 'Circuit breaker opened'], [{ routeId: 999999 }, 'Circuit breaker re-opened from half-open'], [{ target_id: theirs }, 'access reconcile removePeer failed'], ...['household sign-in (x) failed', 'Passkey login error', 'kiosk: pairing failed', 'portal: PIN check failed', 'me: listing devices failed', 'remote session token failed', 'bridges: an event was not understood', 'public link: upload failed', 'Heartbeat failed', 'cloud connection failed'].map((m) => [{ err: 'x' }, m])]) assert.equal(may(fields, msg), false, JSON.stringify(fields) + msg);
+    assert.equal(may({ routeId: 999999 }), true, 'an address that leads to nobody');
+    for (const m of ['Off-site upload hook failed', 'Caddy does not have the stored configuration yet', 'bridges: clean-up failed', 'portal: caddy sync failed', 'gateway phase 3b admin API failed', 'Failed to restore backup']) assert.equal(may({ err: 'x' }, m), true, m);
+    assert.equal(filterOf(undefined), null, 'the pages of the administrator show everything');
+    for (const e of catalog.all().values()) if (e.effect === 'read' && !/^(?:gateways|home|edge|pools)\./.test(e.id) && e.id !== 'peers.gateway_info') assert.ok(!/last_used|last_seen|last_login|last_handshake|lastSeen|lastUsed/.test(JSON.stringify(e.out)), e.id);
     set(phone, false);
     assert.equal(JSON.parse((await all())['status.figures']).peers.clients.online, 0);
     assert.equal((await change('routes.check', { id: r })).error, 'not_shown');

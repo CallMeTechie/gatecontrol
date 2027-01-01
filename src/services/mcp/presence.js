@@ -10,7 +10,7 @@ const NOT_SHOWN = 'not shown';
 const parse = (s) => { try { const v = JSON.parse(s); return Array.isArray(v) ? v : []; } catch { return []; } };
 const ipsOf = (s) => String(s || '').split(',').map((a) => a.trim().split('/')[0]).filter(Boolean);
 
-/** → { peers, ips, routes }: of other people, by number and address in the VPN */
+/** → { peers, ips, routes, names }: of other people, by number, address in the VPN and name. userId null: of anybody */
 function others(userId) {
   const db = getDb();
   const rows = db.prepare("SELECT id, allowed_ips FROM peers WHERE user_id IS NOT NULL AND user_id IS NOT ? AND COALESCE(peer_type, 'regular') <> 'gateway'").all(userId);
@@ -18,8 +18,8 @@ function others(userId) {
   const ips = new Set(rows.flatMap((r) => ipsOf(r.allowed_ips)));
   const home = new Set(db.prepare('SELECT ip FROM netwatch_devices WHERE owner_user_id IS NOT NULL AND owner_user_id IS NOT ? AND ip IS NOT NULL').all(userId).map((r) => r.ip));
   const leads = (r) => peers.has(r.peer_id) || ips.has(r.target_ip) || [...parse(r.backends), ...parse(r.mirror_targets)].some((t) => t && peers.has(t.peer_id)) || (r.target_kind === 'gateway' && home.has(r.target_lan_host));
-  const all = db.prepare('SELECT id, peer_id, target_ip, backends, mirror_targets, target_kind, target_lan_host FROM routes').all().filter(leads);
-  return { peers, ips, routes: new Set(all.map((r) => r.id)) };
+  const all = db.prepare('SELECT id, domain, peer_id, target_ip, backends, mirror_targets, target_kind, target_lan_host FROM routes').all().filter(leads);
+  return { peers, ips, routes: new Set(all.map((r) => r.id)), names: new Set(all.filter((r) => r.domain).map((r) => r.domain.toLowerCase())) };
 }
 
 const ONLINE = ['online', 'isOnline'];

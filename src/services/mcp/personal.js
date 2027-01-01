@@ -66,7 +66,7 @@ const DEVICE = Object.freeze(['peer_connected', 'peer_disconnected', 'peer_expir
  * somebody else changed her account, when, and from where, is theirs.
  */
 function didIt(type, d, me) {
-  const by = ['actorId', 'by', 'actor_user_id'].filter((k) => Object.hasOwn(d, k) && typeof d[k] !== 'string');
+  const by = ['actorId', 'by', 'actor_user_id'].filter((k) => Object.hasOwn(d, k));
   if (by.length) return by.every((k) => d[k] === me);
   return d.userId === me && HERSELF.includes(type);
 }

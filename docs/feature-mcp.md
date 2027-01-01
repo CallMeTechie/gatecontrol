@@ -264,7 +264,7 @@ Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
 - **Lesen schreibt nichts.** `GET /settings/backup/ssh-key` legt beim ersten Mal ein Schlüsselpaar an und ist deshalb keine lesende Funktion.
 
 **Wer gerade im VPN ist** (`presence.js`): Ohne Erlaubnis nur für eigene Geräte, Gateways und Geräte ohne Person. Bei Geräten anderer steht `not shown`, ebenso bei Webadressen, die zu so einem Gerät führen (antwortet sie, ist es da), in den Zahlen und Störungen fehlen sie. `routes.check` lehnt dort ab (`not_shown`).
-Prüfstein und Test: Kommt das Gerät einer anderen Person, ändert sich keine `read`-Antwort.
+Prüfstein und Test: Kommt das Gerät einer anderen Person, ändert sich keine `read`-Antwort. Im Server-Protokoll fehlen dafür Zeilen, die eine Adresse zum Gerät einer Person nennen, jede Meldung der Sicherung „Circuit breaker“ und Meldungen, die schon durch ihren Wortlaut sagen, dass gerade jemand da war (`SAID` in `logPeople.js`).
 
 ### Geräte und Gateways (F1)
 
