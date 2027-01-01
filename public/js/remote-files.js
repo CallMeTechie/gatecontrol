@@ -1050,13 +1050,13 @@
     function drawBin() {
       crumbs.appendChild(el('button', { on: { click: function () { open(S.dir); } } }, [icon('back', 15), el('span', { text: T('bin_back') })]));
       crumbs.appendChild(el('b', { text: T('bin') }));
-      if (S.write && S.items.length) {
+      if (S.write && S.items.length && !S.unread) { // with one of the two unread it is refused
         tools.appendChild(el('button', { class: 'rf-btn', on: { click: function () {
           var w = here();
           sure(T('bin_empty'), [el('p', { text: N('bin_empty_text', S.items.length) })], T('bin_empty')).then(function (y) { if (y) binDo(w, 'empty'); });
         } } }, [icon('trash', 15), T('bin_empty')]));
       }
-      if (S.unread) main.appendChild(el('p', { class: 'rf-err', role: 'alert', text: T('bin_unread') + ' ' + say(S.unread, null, here()) }));
+      if (S.unread) main.appendChild(el('p', { class: 'rf-err', role: 'alert', text: (S.unread === 'account_trash' ? '' : T('bin_unread') + ' ') + say(S.unread, null, here()) }));
       main.appendChild(S.items.length ? el('ul', { class: 'rf-list' }, S.items.map(binRow)) : el('div', { class: 'rf-empty' }, [icon('trash', 26), el('p', { text: T('bin_none') })]));
       foot.appendChild(el('span', { text: T('bin_days') }));
     }
