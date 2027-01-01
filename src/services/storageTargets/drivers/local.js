@@ -85,24 +85,32 @@ function create(cfg) {
     }
   }
 
-  /** Every file below `prefix` (recursive) → [{ key, size, mtime }]; [] when the folder is missing. */
+  /**
+   * Every file below `prefix` (recursive) → [{ key, size, mtime }]; [] with `none` when the folder is missing. What cannot be read is an
+   * error, never left out: what a list does not name counts as not there.
+   */
   async function list(prefix) {
     const out = [];
+    const base = String(prefix || '').replace(/^\/+|\/+$/g, '');
     const walk = async (dir, rel) => {
       let entries;
       try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) {
-        if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return;
+        if (e.code === 'ENOENT' || e.code === 'ENOTDIR') {
+          if (rel === base) { await prepare(); out.none = true; } // the target's own folder is there
+          return;
+        }
         throw StorageError.from(e);
       }
       for (const e of entries) {
         const r = rel ? `${rel}/${e.name}` : e.name;
         if (e.isDirectory()) await walk(path.join(dir, e.name), r);
         else if (e.isFile() && !e.name.startsWith('.gc-upload-')) {
-          try { const st = await fs.promises.stat(path.join(dir, e.name)); out.push({ key: r, size: st.size, mtime: Math.floor(st.mtimeMs) }); } catch { /* gone meanwhile */ }
+          try { const st = await fs.promises.stat(path.join(dir, e.name)); out.push({ key: r, size: st.size, mtime: Math.floor(st.mtimeMs) }); } catch (err) {
+            if (err.code !== 'ENOENT') throw StorageError.from(err); // there, but it cannot be looked at: no list without it
+          }
         }
       }
     };
-    const base = String(prefix || '').replace(/^\/+|\/+$/g, '');
     await walk(base ? full(base) : root, base);
     return out;
   }

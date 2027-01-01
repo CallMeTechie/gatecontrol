@@ -316,6 +316,24 @@ describe('changes made on the NAS', () => {
     assert.equal(info.scan.error, null);
   });
 
+  it('no list, nothing missing: an error of the list marks no file; the only file, and its folder gone as well: asked', async () => {
+    await gc('media.areas.ensure', 'einzeln');
+    await setArea('einzeln', { targetId: tN }).expect(200);
+    write('einzeln/a.txt', 'x');
+    await areas.scanArea(PID, 'einzeln');
+    const row = () => H.db().prepare("SELECT missing_since FROM plugin_media WHERE plugin = ? AND area = 'einzeln'").get(PID);
+    const targets = require('../src/services/storageTargets');
+    const real = await targets.driverOf(targets.rowOf(tN));
+    areas._setDriverForTest(async () => ({ ...real, list: async () => { throw new targets.StorageError('protocol', 'the list ends early'); } }));
+    try { for (let i = 0; i < 3; i++) assert.equal(await areas.scanArea(PID, 'einzeln'), null); } finally { areas._setDriverForTest(null); }
+    assert.equal(row().missing_since, null);
+    fs.rmSync(onNas('einzeln'), { recursive: true });
+    await areas.scanArea(PID, 'einzeln');
+    assert.equal((await areas.scanArea(PID, 'einzeln')).removed, 0);
+    assert.ok(row());
+    assert.equal(areas.rowOf(PID, 'einzeln').scan_error, 'mass_missing');
+  });
+
   it('a file put on the NAS where the area still wants to put one becomes a conflict copy', async () => {
     const id = (await put(Buffer.from('vom Handy')).expect(200)).body.mediaId;
     await gc('media.claim', id, { area: 'fam', path: 'Konflikt.txt' });
