@@ -24,15 +24,25 @@ function supports(id, what) {
   if (!Object.keys(tel).length) return true;
   return what === 'uplink' ? Array.isArray(tel.capabilities) && tel.capabilities.includes('failover-uplink') : f.support(tel)[what] === true;
 }
+const away = (g, home) => (home ? homeOf(g) : [g]).filter((id) => !online(id));
 /** What is saved here reaches the gateway only when it is there. Shown and answered, never compared: it moves by itself. */
 const online = (id) => { const m = getDb().prepare('SELECT alive, last_seen_at FROM gateway_meta WHERE peer_id = ?').get(id); return !!m && m.alive === 1 && m.last_seen_at !== null; };
-const later = (e) => ({
-  ...e, notes: (p) => (online(p.gateway) ? [] : ['gateway_offline']), outcome: (r) => (r.arrived === false ? { ...(e.gone || {}), sum: 'home_later' } : null),
+/** home: it goes for every gateway of the home, so every one of them has to be there. */
+const later = (e, { home = false } = {}) => ({
+  ...e, notes: (p) => { const off = away(p.gateway, home); return !off.length ? [] : [off.includes(p.gateway) ? 'gateway_offline' : 'gateway_offline_other']; }, outcome: (r) => (r.arrived === false ? { ...(e.gone || {}), sum: 'home_later' } : null),
   async run(p, now, ctx) {
     const out = e.run ? await e.run(p, now, ctx) : e.out(await ctx.call(e.route, e.call(p, now)));
-    return online(p.gateway) ? out : { ...out, arrived: false, say: 'The gateway is offline. This reaches it only when it is back; tell the person.' };
+    const off = away(p.gateway, home);
+    return !off.length ? out : { ...out, arrived: false, say: off.includes(p.gateway) ? 'The gateway is offline. This reaches it only when it is back; tell the person.' : 'Another gateway of this home is offline. This reaches it only when it is back; tell the person.' };
   },
 });
+/** The same for what every access that looks things up may see: with „Nachsehen“ off each answer is the same. */
+function mayLook(p, ctx) {
+  if (ctx && ctx.access && !ctx.undo && require('../../accesses').areasOf(ctx.access).read === 'off') throw new McpError('refused');
+  return p;
+}
+/** May Claude know without asking how it is now? Else „it is like that already“ would tell. */
+const knows = (ctx) => !ctx || !ctx.access || require('../../accesses').areasOf(ctx.access).personal !== 'off';
 /**
  * Who is at home stays closed: without that right every answer is the same, whether the device is there or not. The way back
  * of what was done stays open. With `right` in the entry, so that it is not offered before.
@@ -46,4 +56,4 @@ const line = (id) => ['gateway', { device: names.deviceOf(id) }];
 const homeOf = (g) => [...new Set([...require('../../../netwatch').homeIds(g).map(Number), Number(g)])].sort((a, b) => a - b);
 const marks = (l) => l.map(() => '?').join(',');
 
-module.exports = { GW, no, gateway, features, is, supports, online, later, mayKnow, line, homeOf, marks };
+module.exports = { GW, no, gateway, features, is, supports, online, later, mayKnow, mayLook, knows, line, homeOf, marks };

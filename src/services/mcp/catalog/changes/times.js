@@ -82,4 +82,26 @@ function freed(before, after) {
   return out;
 }
 
-module.exports = { parse, write, key, freed, spans, blocked };
+/** Does an entry of a list settle it? "x.de" is that and everything below, "*.x.de" only what is below. */
+const covers = (list, site) => { const b = site.replace(/^\*\./, ''); return list.some((x) => x === site || b.endsWith(`.${x.replace(/^\*\./, '')}`) || (!x.startsWith('*.') && x === b)); };
+/**
+ * Exceptions a time has of its own count only while no other time blocks as well. What of them is open with `after` and was
+ * blocked with `before`, beside what freed() says → [{ site, days, from, to }]
+ */
+function freedSites(before, after) {
+  const out = [];
+  const but = (list, site) => list.filter((x) => !covers(x.allowAlways || [], site));
+  for (const site of [...new Set(after.flatMap((x) => x.allowAlways || []))].sort()) {
+    const on = new Uint8Array(WEEK);
+    for (const what of ['all', ...CATEGORIES()]) {
+      const [a, b] = [blocked(but(before, site), what), blocked(but(after, site), what)];
+      // still blocked for everything else: else freed() has said it
+      const rest = blocked(after, what);
+      for (let i = 0; i < WEEK; i += 1) if (a[i] && !b[i] && rest[i]) on[i] = 1;
+    }
+    out.push(...spans(on).map(({ days, from, to }) => ({ site, days, from, to })));
+  }
+  return out;
+}
+
+module.exports = { freedSites, parse, write, key, freed, spans, blocked };
