@@ -216,8 +216,8 @@ function create(cfg, secret) {
     }
     const size = /stream: \[::\$DATA\], (\d+) bytes/.exec(r.out);
     const wt = /write_time:\s+(.+)/.exec(r.out);
-    if (!size) return null;
-    return { size: Number(size[1]), mtime: wt ? Date.parse(wt[1].trim()) || null : null };
+    // something is there, its size is not known
+    return { size: size ? Number(size[1]) : null, mtime: wt ? Date.parse(wt[1].trim()) || null : null };
   }
 
   async function remove(key) {

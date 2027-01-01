@@ -79,7 +79,7 @@ function create(cfg, secret) {
   }
 
   async function head(key) {
-    const res = await call('HEAD', urlOf(key));
+    const res = await call('HEAD', urlOf(key), { headers: { 'cache-control': 'no-cache' } });
     await net.drain(res.stream);
     if (res.status === 404) return null;
     if (res.status !== 200) throw failure(res.status, 'head');
