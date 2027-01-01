@@ -260,7 +260,7 @@
     update_rolled_back: 'dashboard.fix_update', backup_failed: 'dashboard.fix_backup', backup_incomplete: 'dashboard.fix_backup',
     gateway_disk: 'dashboard.fix_gateway', waf_engine_missing: 'dashboard.fix_waf', gateway_vpn_cert_stale: 'dashboard.fix_gateway',
     license_offline: 'dashboard.fix_license', license_fallback: 'dashboard.fix_license', license_upgrade: 'dashboard.fix_license',
-    child_vpn: 'dashboard.vpndns.open', net_trial_stuck: 'dashboard.fix_logs', sign_in_blocked: 'dashboard.fix_entry', list_empty: 'dashboard.fix_entry', account_off: 'dashboard.fix_users', vpn_pending: 'dashboard.fix_logs',
+    child_vpn: 'dashboard.vpndns.open', net_trial_stuck: 'dashboard.fix_logs', dhcp_nobody: 'dashboard.fix_gateway', sign_in_blocked: 'dashboard.fix_entry', list_empty: 'dashboard.fix_entry', account_off: 'dashboard.fix_users', vpn_pending: 'dashboard.fix_logs',
   };
   var CHILD_WHY = {
     off: ['problems.child_vpn_off', 'problems.child_vpn_off_help'], device: ['problems.child_vpn_device', 'problems.child_vpn_device_help'],
@@ -345,6 +345,8 @@
         return { title: t('problems.sign_in_blocked', { entry: entryTitle(p.entry) }), detail: [t(p.reason === 'not_set_up' ? 'problems.sign_in_blocked_not_set_up' : 'problems.sign_in_blocked_detail')] };
       case 'net_trial_stuck':
         return { title: t('problems.net_trial_stuck'), detail: [t('problems.net_trial_stuck_detail')] };
+      case 'dhcp_nobody':
+        return { title: t('problems.dhcp_nobody'), detail: [t('problems.dhcp_nobody_detail', { name: (p.gateway && p.gateway.name) || '?' })] };
       case 'waf_engine_missing':
         return { title: t('problems.waf_engine_missing'), detail: [t('problems.waf_engine_detail', { count: (p.waf && p.waf.routes) || 0 })] };
       case 'gateway_disk':
@@ -425,6 +427,17 @@
     });
     return b;
   }
+  /** Somebody has looked who hands out the addresses at home now (services/homeDhcp.js). */
+  function doneButton(p) {
+    var b = el('button', { type: 'button', class: 'db-btn db-btn-sm', text: t('problems.dhcp_nobody_done') });
+    b.addEventListener('click', function () {
+      b.disabled = true;
+      window.api.post('/api/v1/system/notices/dhcp-nobody/dismiss', { id: p.notice }).catch(function () {
+        if (window.showToast) window.showToast(t('dashboard.pihole_removed.dismiss_failed'), 'error');
+      }).then(function () { run('problems'); });
+    });
+    return b;
+  }
   function problemRow(p) {
     var d = describe(p);
     var sev = p.severity === 'error' ? 'crit' : p.severity === 'warning' ? 'warn' : 'info';
@@ -440,6 +453,7 @@
         p.href ? el('div', { class: 'db-prow-actions' }, [
           el('a', { class: 'db-btn db-btn-sm', href: p.href, text: t(p.kind === 'child_vpn' && p.child && p.child.why === 'device' ? 'problems.open' : ACTION_KEY[p.kind] || 'problems.open') }),
           p.kind === 'child_vpn' ? hideButton(p) : null,
+          p.kind === 'dhcp_nobody' ? doneButton(p) : null,
           p.kind === 'list_empty' && p.reason === 'off' ? meantButton(p) : null,
         ]) : null,
       ]),

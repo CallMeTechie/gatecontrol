@@ -309,6 +309,29 @@ Noch nicht aufrufbar bleiben hier: die Einstellungen der Suche im Heimnetz, Supp
 - **Nie über Claude:** Schlüssel verschlüsselter Sensoren. Sensoren übernehmen, Besitzer und Anwesenheit eines Geräts, einzelne Arten im Zwischenspeicher und alle anderen Schalter eines Gateways bleiben in `pending.json`.
 - `PUT …/wlan/devices/:mac/name` ändert denselben Namen wie `home.rename_device` und steht deshalb unter `covered`.
 
+### Werbefilter und Haushalt (F5a)
+
+Alles fragt immer, auch im Vollzugriff.
+
+| Funktion | Rückweg |
+|---|---|
+| `home.dns_switch` (allein in ihrer Anfrage), `home.dns_exceptions`, `home.dns_standard` | alte Werte |
+| `home.dns_settings` (Quad9 oder Cloudflare, Rückfall, Aufzeichnen, VPN-Namen) | alte Werte; keiner, wenn vorher ein eigener DNS-Server eingetragen war |
+| `home.profile_add`, `home.profile_change` | löschen, alte Werte |
+| `home.profile_delete` | keiner |
+| `home.tv_rule` | alter Wert; keiner, wenn dabei Fernseher umgestellt werden |
+| `home.tv_to_household`, `home.tv_sign_out` | keiner |
+
+- **Lockern wird ausgeschrieben.** Die Seite vergleicht alte und neue Regeln Minute für Minute (`times.js`) und nennt, was danach frei ist. Wechselt ein Gerät dabei das Profil, wird für jedes Gerät verglichen, was vorher galt und was danach gilt, nach derselben Regel wie am Gateway (`homeDns.assignment`): Gerät vor Person, das erste Profil zählt. Das gilt auch beim Löschen eines Profils.
+- **Zeiten** schreibt Claude als Text (`mon-fri 20:00-07:00 all`), die Person liest sie in ihrer Sprache. Eine Zeit mit eigenen Ausnahmen behält sie, solange sie gleich bleibt; fällt sie weg, gibt es keinen Rückweg. Werden ihre Ausnahmen frei, weil eine andere Zeit wegfällt, stehen sie mit Uhrzeit da.
+- **Ausnahmen** gelten im Filter vor Pausen und Zeiten. Das steht dabei.
+- **Ein Heimnetz ist eine Stelle**, egal welches Gateway genannt wird. Sind seine Gateways in irgendetwas verschieden eingestellt, wird jede Änderung abgelehnt (`home_differs`), auch wenn es erst nach der Frage dazu kommt: Speichern schreibt immer die ganze Einstellung auf alle. Sie gleichen sich innerhalb weniger Minuten selbst an. Ist eines der Gateways offline, sagt es die Seite. Folgen VPN-Geräte dem Profil, auch das, ebenso beim Standardprofil.
+- **Ausschalten** nennt Profile und laufende Internetpausen, die nicht mehr wirken, und dass ein Router, der noch auf das Gateway zeigt, danach keine Namen mehr auflöst. Zu GateControl selbst sperrt der Filter den Weg nie (`alwaysAllow`).
+- **Fernseher:** Die Seite nennt, was für das Gerät selbst freigegeben ist (bleibt, für alle davor), welche Adressen mit der Person wegfallen und was der Filter im VPN danach weniger sperrt.
+- **Gleiche Antworten:** Ohne „persönlich“ sagt Claude Code niemand vorab, dass es schon so eingestellt ist; die Person wird gefragt und sieht es. Ohne „Nachsehen“ sind die Funktionen für Fernseher zu (`refused`).
+- **Profile** brauchen die laufende Art `home` (siehe „Persönliches“). **`home.tv_sign_out`** ist beschrieben, aber zu (`closed`): Schon die Antwort „da ist niemand angemeldet“ sagt, wer gerade zu Hause ist, und das erlaubt keine Art.
+- **Nur in GateControl selbst:** ein eigener DNS-Server (er sähe jede Abfrage und könnte sie umleiten) und einen Fernseher einer Person geben. Fernseher und Anmeldungen der Person selbst fasst Claude nicht an (`own_device`, `refused`).
+
 ### Webadressen und Hosts (F2)
 
 Alles steht im Bereich „Ins Internet öffnen“ und **fragt immer**. Es sind Adressen der Person.
@@ -332,7 +355,7 @@ Alles steht im Bereich „Ins Internet öffnen“ und **fragt immer**. Es sind A
 - **Prüfen** geht nur bei Namen und Adressen, die es hier schon gibt. Sonst ließe sich über eine DNS-Abfrage etwas hinaustragen.
 - `POST /routes/batch`, `/routes/relocate` und `PUT /routes/:id/toggle` sind keine eigenen Funktionen (`covered`): Mehrere Adressen sind mehrere Schritte, höchstens 10, jeder für sich zu sehen.
 
-- **Fertig heißt übernommen.** Ist etwas gespeichert, aber der Webserver hat es nicht angenommen, heißt der Schritt „Bitte nachsehen“ (`not_served`), und GateControl versucht es weiter (`served.js`, `caddySync.syncUntilDone`). Gehört der Webserver einer anderen GateControl-Installation, heißt es `other_web_server`: Dort versucht GateControl nichts, und so steht es auch da. Das gilt für jedes Anlegen, Ändern, Schalten und Löschen einer Adresse oder eines Hosts. Eine neue Adresse bleibt bestehen. Zurücknehmen lässt sich der Schritt wie sonst, wenn die Stelle genau dem entspricht, was er wollte.
+- **Fertig heißt übernommen.** Ist etwas gespeichert, aber der Webserver hat es nicht angenommen, heißt der Schritt „Bitte nachsehen“ (`not_served`), und GateControl versucht es weiter (`served.js`, `caddySync.syncUntilDone`). Gehört der Webserver einer anderen GateControl-Installation, heißt es `other_web_server`: Dort versucht GateControl nichts, und so steht es auch da. Lehnt der Webserver ab, bekommt er sofort wieder den alten Stand. Gelingt das nicht gleich, heißt es `putting_back`, nicht „alles wie vorher“. Das gilt für jedes Anlegen, Ändern, Schalten und Löschen einer Adresse oder eines Hosts. Eine neue Adresse bleibt bestehen. Zurücknehmen lässt sich der Schritt wie sonst, wenn die Stelle genau dem entspricht, was er wollte.
 
 Noch nicht aufrufbar: „Scan in Ordner“ (`scan-to-folder`, legt einen Weg ins Netz an, kommt mit F9) und die übrigen Felder von `PUT /routes/:id` (Web-Firewall F8).
 
@@ -360,7 +383,7 @@ Bereich „Ins Internet öffnen“, **fragt immer** (`entrance.js`).
 - **Fertig heißt übernommen** gilt hier ebenso (siehe Webadressen und Hosts).
 - **Weiterleitung der Sperrseite:** nur feste Adressen mit https, nicht zu einer Adresse, die selbst gesperrt ist. Steht eine gespeichert, die nicht angenommen wird (`unusedRedirects.js`), sagt die Seite nur, dass es sie gibt. Der Wert steht weder dort noch in einer Antwort oder im Protokoll, und zu ihm führt kein „Rückgängig“.
 - **Zugriffszeiten** gelten nach der Uhr des Servers. Haben sie einen ersten oder letzten Tag, sagt die Seite, dass die Grenze an anderen Tagen nicht gilt. Ausgeschaltete Regeln und Geräte sind als solche gekennzeichnet. Die Seite zeigt auch die übrigen Zeiten der Adresse und sagt, wenn sie danach gerade gesperrt ist (`notes`: das hängt von der Uhrzeit ab und wird nicht mitbestätigt).
-- **Die Zugriffsliste** nennt jedes Gerät mit Namen, auch die, die über eine Person hineinkommen oder herausfallen.
+- **Die Zugriffsliste** nennt jedes Gerät mit Namen und der Person, der es gehört (geht es inzwischen an jemand anderen, heißt es `changed`), auch die, die über eine Person hineinkommen oder herausfallen.
 - `POST /settings/route-guard/routes/:id/vpn-only` ist keine eigene Funktion (`covered`), dafür gibt es `routes.visible`. Noch nicht aufrufbar: die Vorschau der Berechtigten (`access/preview`, mit den Personen in F10) und neue Freigabe-Links (F12, der Link ist ein Geheimnis).
 
 ### Netz des VPN, auf Probe

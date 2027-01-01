@@ -510,8 +510,9 @@ function ownDnsOf(peer, customDns) {
  *   state  'filtered' | 'ownDns' (has a DNS server of its own — does not ask
  *          the server) | 'excluded' | 'gateway' | 'disabled'
  *   profileId / via ('peer' | 'user' | 'peerGroup' | 'group' | 'default') / viaId
+ * as: { peerId, userId } — what would hold if that device were with this person
  */
-function resolve(s = get()) {
+function resolve(s = get(), as = null) {
   const peers = db().prepare(`SELECT p.id, p.name, p.allowed_ips, p.enabled, p.peer_type, p.user_id, p.group_id, p.dns, p.client_platform,
       u.username, u.display_name, u.role, u.enabled AS user_enabled, g.name AS group_name
     FROM peers p LEFT JOIN users u ON u.id = p.user_id LEFT JOIN peer_groups g ON g.id = p.group_id ORDER BY p.name COLLATE NOCASE, p.id`).all();
@@ -533,7 +534,8 @@ function resolve(s = get()) {
   }
   const excluded = new Set(s.excluded);
   const dnsLib = require('./dns');
-  return peers.map((p) => {
+  return peers.map((row0) => {
+    const p = as && as.peerId === row0.id ? { ...row0, user_id: as.userId, ...(db().prepare('SELECT username, display_name, role, enabled AS user_enabled FROM users WHERE id = ?').get(as.userId) || { user_enabled: 0 }) } : row0;
     const ip = dnsLib.extractPeerIp(p.allowed_ips);
     const dev = {
       peerId: p.id, name: p.name, ip, type: p.peer_type === 'gateway' ? 'gateway' : 'peer', platform: p.client_platform || null,

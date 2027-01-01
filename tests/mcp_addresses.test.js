@@ -654,6 +654,22 @@ describe('the web server does not take it over', () => {
     for (const l of ['de', 'en']) assert.ok(require(`../src/i18n/${l}.json`)['mcp.ui.reason.not_served']);
   });
 
+  it('refused and taken back: „as before“ only when the web server has the old state again', async (t) => {
+    const caddy = require('../src/services/caddyConfig');
+    const sync = require('../src/services/caddySync');
+    const id = await made('d1.example.com');
+    let again = true;
+    let n2 = 0;
+    t.mock.method(caddy, 'syncToCaddy', async () => { n2 += 1; if (n2 === 1 || !again) throw new Error('no'); return true; });
+    t.after(() => { sync._resetForTest({ firstMs: 3000, maxMs: 60000 }); });
+    let x = await yes(await change('routes.point', { id, device: tv, port: 80 }));
+    assert.equal(x.state, 'failed', JSON.stringify(x));
+    again = false;
+    x = await yes(await change('routes.point', { id, device: tv, port: 80 }));
+    assert.deepEqual([x.state, x.steps[0].code, row(id).peer_id], ['needs_attention', 'putting_back', nas]);
+    assert.ok(x.steps[0].why);
+  });
+
   it('a new address or host is there, but nobody says that it can be opened', async (t) => {
     const caddy = require('../src/services/caddyConfig');
     const sync = require('../src/services/caddySync');

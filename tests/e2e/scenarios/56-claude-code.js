@@ -326,6 +326,10 @@ module.exports = (ctx) => {
         await look('home.rename_device', { gateway: ids.gateway, device: more.console, name: 'laptop-alt' }, 'So steht es auf dem Aufkleber.', ['Spielkonsole', 'So heißt auch ein Gerät im VPN'], '42-heimnetz-gleicher-name');
         await look('home.forget_device', { gateway: ids.gateway, device: more.console }, 'Die Konsole ist verkauft.', ['Gerät im Heimnetz vergessen', 'das Profil „Kinder“ nicht mehr', 'gerade pausiert'], '43-heimnetz-vergessen');
         await look('home.switch', { gateway: ids.gateway, feature: 'internet_quality', on: true }, 'Wieder messen.', ['Internetqualität einschalten', 'viermal täglich', 'höchstens 12 GB am Tag', 'gerade offline'], '44-heimnetz-einschalten');
+        await look('home.dns_switch', { gateway: ids.gateway, on: false }, 'Eine Seite geht nicht auf.', ['Werbefilter ausschalten', 'Steht das Gateway noch als DNS-Server im Router', 'Kinder', 'Mia Beispiel'], '45-filter-aus');
+        await look('home.profile_change', { gateway: ids.gateway, profile: 'Kinder', times: 'mon-fri 21:00-07:00 all; sat,sun 22:00-08:00 games', allow_add: 'lernen.example.com' }, 'In den Ferien darf es später werden.', ['Mo–Fr 20:00–21:00: nicht mehr alles gesperrt', 'Sa, So 22:00–08:00: soziale Netzwerke', 'weniger gesperrt als bisher'], '46-filterprofil');
+        await look('home.profile_delete', { gateway: ids.gateway, profile: 'Kinder' }, 'Wird nicht mehr gebraucht.', ['Mia Beispiel', 'Regeln des Standardprofils', 'Seiten für Erwachsene'], '47-filterprofil-weg');
+        await look('home.tv_to_household', { tv: more.tv }, 'Der Fernseher steht im Wohnzimmer.', ['tv-wohnzimmer', 'nicht mehr zu sehen', 'filme.example.com', 'fotos.example.com', 'Wer vor dem Fernseher sitzt', 'nur von Hand'], '48-fernseher');
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));

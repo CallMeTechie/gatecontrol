@@ -8,52 +8,12 @@ const { McpError } = require('../../errors');
 const names = require('../../names');
 const plain = require('../../plain');
 const place = require('./place');
+const { GW, no, gateway, features, is, supports, later, mayKnow, atHome, line, homeOf, marks } = require('./homekit');
 
-const GW = { type: 'id', say: 'Number of the gateway (peer_id) from gateways.list' };
 const IEEE = /^(?:0x)?[0-9a-f]{16}$|^[0-9a-f]{2}(?::[0-9a-f]{2}){7}$/;
 const MAC = /^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$/;
-const no = (field, reason) => new McpError('params', { field, reason });
-
-function gateway(id) {
-  const g = getDb().prepare("SELECT p.id, p.name, p.enabled FROM peers p JOIN gateway_meta gm ON gm.peer_id = p.id WHERE p.id = ? AND p.peer_type = 'gateway'").get(id);
-  if (!g) throw new McpError('not_found', { field: 'gateway' });
-  return { name: g.name, on: g.enabled === 1 };
-}
-const features = (id) => require('../../../gatewayFeatures').get(id);
-const is = (g) => { if (!g.on) throw no('gateway', 'off'); };
 /** What the gateway itself says it can do. Checked before a person is asked. */
 const can = (id, cap) => { const f = require('../../../gatewayFeatures'); const c = f.telemetryOf(f.needGateway(id)).capabilities; return Array.isArray(c) && c.includes('radio') && c.includes(cap); };
-/** Can it do this at all? What the gateway last said about itself; one that never said anything is not refused. */
-function supports(id, what) {
-  const f = require('../../../gatewayFeatures');
-  const tel = f.telemetryOf(f.needGateway(id));
-  if (!Object.keys(tel).length) return true;
-  return what === 'uplink' ? Array.isArray(tel.capabilities) && tel.capabilities.includes('failover-uplink') : f.support(tel)[what] === true;
-}
-/** What is saved here reaches the gateway only when it is there. Shown and answered, never compared: it moves by itself. */
-const online = (id) => { const m = getDb().prepare('SELECT alive, last_seen_at FROM gateway_meta WHERE peer_id = ?').get(id); return !!m && m.alive === 1 && m.last_seen_at !== null; };
-const later = (e) => ({
-  ...e, notes: (p) => (online(p.gateway) ? [] : ['gateway_offline']), outcome: (r) => (r.arrived === false ? { ...(e.gone || {}), sum: 'home_later' } : null),
-  async run(p, now, ctx) {
-    const out = e.run ? await e.run(p, now, ctx) : e.out(await ctx.call(e.route, e.call(p, now)));
-    return online(p.gateway) ? out : { ...out, arrived: false, say: 'The gateway is offline. This reaches it only when it is back; tell the person.' };
-  },
-});
-/**
- * Who is at home stays closed: without that right every answer is the same, whether the device is there or not. The way back
- * of what was done stays open. With `right` in the entry, so that it is not offered before.
- */
-function mayKnow(p, ctx) {
-  // once laid out the person decides; they may have allowed it for a shorter time than they take
-  if (!ctx || !ctx.access || ctx.undo || ctx.requestId) return p;
-  if (require('../../accesses').areasOf(ctx.access).personal === 'off') throw new McpError('not_available_yet');
-  if (!atHome(ctx)) throw new McpError('personal_first');
-  return p;
-}
-/** Has the person allowed to see who is at home, for now? */
-const atHome = (ctx) => require('../../grants').live(ctx.access.id, 'home') !== null;
-const line = (id) => ['gateway', { device: names.deviceOf(id) }];
-
 // ─── Asks the gateway to do something that leaves everything as it is ───
 
 // however many accesses ask, and by a clock that does not jump: function and gateway → when
@@ -105,8 +65,6 @@ function named(p, now, max, ctx) {
   const back = same(now.label, max);
   return { next, back };
 }
-const homeOf = (g) => [...new Set([...require('../../../netwatch').homeIds(g).map(Number), Number(g)])].sort((a, b) => a - b);
-const marks = (l) => l.map(() => '?').join(',');
 /** One device of the home network with its entry at every gateway of this home: naming and forgetting it goes for all of them (netwatch.js). */
 function device({ gateway: g, device: id }) {
   const at = gateway(g);

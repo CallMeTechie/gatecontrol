@@ -136,7 +136,7 @@ async function control(b) {
     db().prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(lost);
     db().prepare("INSERT INTO activity_log (event_type, message, details, source, severity, created_at) VALUES ('peer_disabled', 'x', ?, 'admin', 'info', datetime('now', '-9 days'))").run(JSON.stringify({ peerId: lost, userId: db().prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get().id }));
     const house = (await require('../../src/services/gateways').createGateway({ name: 'pi-keller' })).peer.id;
-    db().prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio', 'netwatch', 'inetq', 'print'], radio: { stack: 'deconz' } } }), house);
+    db().prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio', 'netwatch', 'inetq', 'print', 'dns'], radio: { stack: 'deconz' } } }), house);
     db().prepare("INSERT INTO netwatch_devices (peer_id, mac, hostname, status, first_seen, last_seen, created_at) VALUES (?, '02:00:00:00:00:41', 'android-7f3a', 'new', 1, 1, 1)").run(house);
     const publish = require('../../src/services/assistant/plans/actions/publish');
     publish.reachable = async () => {}; // no DNS here
@@ -173,16 +173,24 @@ async function control(b) {
   if (b.claude && b.claude.home) { // the person lets it read who is at home; a device there with a profile, the gateway away
     const store = require('../../src/services/mcp/store');
     for (const a of store.accesses()) store.setAccess(a.id, { enabled: true, areas: { ...JSON.parse(a.areas), personal: 'ask' } });
+    for (const a of store.accesses()) { const grants = require('../../src/services/mcp/grants'); if (!grants.live(a.id, 'home')) grants.start(store.access(a.id), 'home', 60); }
     const house = db().prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id;
     const dns = require('../../src/services/homeDns');
     dns.setGeneral(house, { enabled: true });
     const kid = db().prepare("INSERT INTO users (username, display_name, password_hash, role, enabled) VALUES ('mia', 'Mia Beispiel', 'x', 'user', 1)").run().lastInsertRowid;
-    const box = db().prepare("INSERT INTO netwatch_devices (peer_id, mac, name, hostname, status, owner_user_id, first_seen, last_seen, created_at) VALUES (?, '02:00:00:00:00:52', 'Spielkonsole', 'konsole', 'known', ?, 1, 1, 1)").run(house, kid).lastInsertRowid;
-    dns.createProfile(house, { name: 'Kinder', users: [Number(kid)], devices: [], schedules: [] });
+    const game = db().prepare("INSERT INTO netwatch_devices (peer_id, mac, name, hostname, status, owner_user_id, first_seen, last_seen, created_at) VALUES (?, '02:00:00:00:00:52', 'Spielkonsole', 'konsole', 'known', ?, 1, 1, 1)").run(house, kid).lastInsertRowid;
+    dns.createProfile(house, { name: 'Kinder', users: [Number(kid)], devices: [], lists: ['ads', 'adult'], schedules: [{ days: [1, 2, 3, 4, 5], from: '20:00', to: '07:00', block: 'all' }, { days: [6, 7], from: '22:00', to: '08:00', block: 'categories', categories: ['social', 'games'] }] });
+    const box = Number(db().prepare("INSERT INTO peers (name, public_key, allowed_ips, enabled, peer_type, client_platform, user_id) VALUES ('tv-wohnzimmer', 'k-tv', '10.8.0.47/32', 1, 'regular', 'android-tv', ?)").run(kid).lastInsertRowid);
+    const tv = db().prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id) VALUES ('tv-wohnzimmer', 'h-tv', '[\"client\"]', ?, ?)").run(kid, box).lastInsertRowid;
+    // one address released for the TV itself, one for its person
+    const route = (domain, users) => db().prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, https_enabled, acl_enabled, acl_people, user_ids) VALUES (?, '10.8.0.60', 80, 1, 0, 'http', 1, 1, 1, ?)").run(domain, users).lastInsertRowid;
+    db().prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(route('filme.example.com', null), box);
+    route('fotos.example.com', JSON.stringify([Number(kid)]));
+    require('../../src/services/settings').set('household.tv', '0');
     require('../../src/services/homeInternet').pause(Number(kid), new Date(Date.now() + 3600000).toISOString());
     require('../../src/services/gatewayFeatures').set(house, { inetq: { enabled: false } });
     db().prepare('UPDATE gateway_meta SET alive = 0 WHERE peer_id = ?').run(house);
-    ids = { console: Number(box) };
+    ids = { console: Number(game), tv: Number(tv) };
   }
   if (b.claude && b.claude.ended) { db().prepare('UPDATE mcp_web SET ends_at = 1 WHERE ends_at IS NOT NULL').run(); await require('../../src/services/mcp/web').sweep(); }
   if (b.claude && b.claude.moved) db().prepare("UPDATE peers SET description = 'von Kim' WHERE name LIKE 'telefon%'").run();

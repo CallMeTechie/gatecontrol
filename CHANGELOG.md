@@ -1,5 +1,61 @@
 # Changelog
 
+## [1.395.4] — 2027-01-01
+
+### Fixes
+- Zeitregeln werden beim Einspielen einer Sicherung zugeordnet (#784)
+
+---
+
+## [1.395.3] — 2027-01-01
+
+### Fixes
+- Beim Ersetzen als Administrator stammen Besitzer und Rechte immer von der ersetzten Datei (#782)
+
+---
+
+## [1.395.2] — 2027-01-01
+
+### Fixes
+- Zwei Gateways im selben Heimnetz vergeben nicht mehr unbemerkt beide Adressen (#774)
+
+---
+
+## [1.395.1] — 2027-01-01
+
+### Fixes
+- Die Zugriffsliste nennt die Person je Gerät, und „wie vorher“ heißt es erst, wenn es stimmt (#775)
+
+---
+
+## [1.395.0] — 2027-01-01
+
+### Features
+- Claude Code stellt Werbefilter und Haushalts-Fernseher ein (#766)
+
+---
+
+## [1.394.2] — 2027-01-01
+
+### Fixes
+- Löschen und Deaktivieren sagen vorher, was weiterläuft und was fehlt (#770)
+
+---
+
+## [1.394.1] — 2027-01-01
+
+### Fixes
+- Zurückgenommene Änderungen lassen stehen, was inzwischen anderswo geändert wurde (#769)
+
+---
+
+## [1.394.0] — 2027-01-01
+
+### Features
+- Claude Code legt fest, wer an einer Webadresse hineinkommt, immer mit Bestätigung (#768)
+
+---
+
 ## [1.393.0] — 2027-01-01
 
 ### Features

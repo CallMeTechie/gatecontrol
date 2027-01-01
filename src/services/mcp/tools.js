@@ -100,7 +100,7 @@ function given(accessId) {
 const now = (access) => ({ areas: accesses.areasOf(access), full: grants.full(access.id), kinds: new Set(grants.view(access.id).personal.map((g) => g.kind)) });
 /** With what else it needs: without that it is listed, but not callable yet. */
 function stageFor(e, { areas, full, kinds }) {
-  if (e.right && areas.personal === 'off') return 'not_available_yet';
+  if (e.closed || (e.right && areas.personal === 'off')) return 'not_available_yet';
   if (e.right && !kinds.has(e.right)) return 'needs_personal_first';
   if (e.kind) return areas.personal === 'off' ? 'refuse' : (kinds.has(e.kind) ? 'alone' : 'ask');
   // in one case out of several (`timed`) it runs during access for a while: the mildest it can be
@@ -135,6 +135,7 @@ const SENTENCE = {
   stopped: 'The person has stopped Claude Code in GateControl.',
   invalid: 'The request does not fit. See the parameters of this tool.',
   no_change: 'It is like that already. Nothing to do.',
+  home_differs: 'The gateways of this home are just being made alike. Try again in a few minutes.',
   too_soon: 'This was done for the same gateway a moment ago. Wait as long as `seconds` says.',
   managed: 'This belongs to another program that manages it. It has to be changed there.',
   key_reused: 'This request_key was used for something else. Take a new one.',
@@ -168,6 +169,7 @@ const STEP = {
   login_not_held: 'It could not be made sure that the login holds, so the address was closed again.',
   not_served: 'It is stored, but the web server did not take it over yet, so the old state may still hold. GateControl keeps trying; tell the person.',
   login_not_sure: 'The sign-in is stored, but it could not be made sure that it holds. Tell the person to open the address and look.',
+  putting_back: 'The web server did not take it, and GateControl is putting the old state back. Until then the change may still hold; tell the person.',
   other_web_server: 'It is stored, but the web server belongs to another GateControl installation and does not take it from this one. Do not try again; tell the person.',
   other_way: 'Somebody switched it at the same moment. Look how it is now with peers.get.',
   not_closed: 'It could not be made sure that the login holds, and the address is not closed for sure yet. GateControl keeps trying. Tell the person.',

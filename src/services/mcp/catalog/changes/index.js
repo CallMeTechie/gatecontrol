@@ -35,6 +35,7 @@
 //   outcome(result)          → { did?, sum? } other words for the log, when less came of it than `did` says
 //   right                    a kind of what is personal (../../personal.js) the person has to have allowed when it is laid out
 //                            („home“: it would say who is at home). Until then every call answers the same (clean)
+//   closed                   described, but not to be had: what it answers would say who is at home, allowed or not
 //   timed                    why it may run without a question during access for a while (../../grants.js), in the cases in which
 //                            plan() says `timed: true`
 //   aloneWith                the same only for running alone: without it, it asks
@@ -47,7 +48,7 @@
 const { McpError } = require('../../errors');
 const plain = require('../../plain');
 
-const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'entrance', 'network', 'home'];
+const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'entrance', 'network', 'home', 'filter', 'household'];
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
 const { shown } = plain;
 
@@ -76,13 +77,13 @@ const schemaOf = (entry) => ({
   type: 'object', properties: Object.fromEntries(Object.entries(entry.params).map(([k, t]) => [k, TYPE[t.type](t)])), required: Object.keys(entry.params).filter((k) => !entry.params[k].optional), additionalProperties: false,
 });
 
-/** 'text' | { word, n?, to? } one of ours | { device: names.deviceOf(id), rest? } */
+/** 'text' | { word, n?, to?, days?: [1 = Monday], what?: [words mcp.word.what_*] } one of ours | { device: names.deviceOf(id), rest? } */
 function valueOf(v) {
   if (v === null || typeof v !== 'object') return { value: shown(v) };
   const at = v.at ? { at: v.at } : {};
-  if (v.word) return { word: `mcp.word.${v.word}`, ...at, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }) };
+  if (v.word) return { word: `mcp.word.${v.word}`, ...at, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }), ...(v.days ? { days: v.days.join(',') } : {}), ...(v.what ? { what: v.what.join(',') } : {}) };
   const d = v.device;
-  return { value: shown(d.name), ...(v.rest ? { rest: shown(v.rest) } : {}), ...(d.was ? { was: shown(d.was), since: new Date(d.since).toISOString() } : {}) };
+  return { value: shown(d.name), ...(v.rest ? { rest: shown(v.rest) } : {}), ...(v.owner === undefined ? {} : { owner: v.owner }), ...(d.was ? { was: shown(d.was), since: new Date(d.since).toISOString() } : {}) };
 }
 
 /** Saves it on trial and waits until it is kept. ctx.begun(trial): the three minutes run. Throws trial_* when it did not stay. */
@@ -142,6 +143,8 @@ function functionOf(id, e) {
           throw x;
         }
         if (r.status >= 200 && r.status <= 299 && r.body && r.body.ok === true) return r.body;
+        // refused and taken back, but the web server may still run it
+        if (r.body && r.body.web_server === 'putting_back') throw new McpError('putting_back');
         // the text of the error stays here: it may quote what is stored
         if (r.status === 403 && r.body && r.body.feature) throw new McpError('license_limit');
         const reason = r.body && typeof r.body.code === 'string' && /^[A-Za-z_]{1,60}$/.test(r.body.code) ? r.body.code : null;

@@ -364,7 +364,8 @@ async function carry(r, s, now, access) {
       end(id, 'needs_attention', 'late');
       return false;
     }
-    const untouched = await stillBefore(s, access, e);
+    // stored it is as before, but not in the web server yet: „as before“ would not be true
+    const untouched = !(e instanceof McpError && e.code === 'putting_back') && await stillBefore(s, access, e);
     // stored as wanted, only the web server does not have it yet: it can be taken back all the same
     if (e instanceof McpError && ['not_served', 'other_web_server', 'login_not_sure'].includes(e.code) && !untouched && now.undo && !now.secret && await wanted(s, now, access)) await keepUndo(id, s.n, now, access);
     store.moveStep(id, s.n, 'running', untouched ? 'failed' : 'attention', e instanceof McpError ? e.code : 'failed');
@@ -415,7 +416,7 @@ const undoable = (id) => store.steps(id).filter((s) => ['done', 'attention'].inc
 
 /**
  * Takes back what a request did: a request of its own, with the stage of what it leads to. Never over something that
- * was changed since. byPerson: she does it herself on the page, also while the access is off or stopped. Throws McpError: not_found, not_undoable, undone, changed_since, cannot_compare, and what propose() throws.
+ * was changed since. byPerson: she does it herself on the page, also while the access is off or stopped. Throws McpError: not_found, not_undoable, undone, changed_since, cannot_compare, home_differs, and what propose() throws.
  */
 async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
   const r = store.request(id);
@@ -434,7 +435,10 @@ async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
     const before = version !== null && version !== place.NOW; // from before an update that sums up differently
     let is = null;
     const look = () => functions.get(s.function).state(s.params, { access, userId: access.owner_user_id, requestId: null, undo: true });
-    try { is = store.canonical(await (before ? place.asOf(version, look) : look())); } catch { is = null; }
+    let now = null;
+    try { now = await (before ? place.asOf(version, look) : look()); is = store.canonical(now); } catch { is = null; }
+    // the gateways of a home are not alike (changes/filter.js): nothing is done until they are, whoever changed what
+    if (now && now.differs === true) throw new McpError('home_differs', { step: s.n });
     // the update may be the reason as well: nobody is told that somebody changed something
     if (is !== s.after) throw new McpError(before ? 'cannot_compare' : 'changed_since', { step: s.n });
   }

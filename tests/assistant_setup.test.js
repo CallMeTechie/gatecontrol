@@ -616,7 +616,8 @@ describe('when it does not go smoothly', () => {
       let reached;
       const there = new Promise((r) => { reached = r; });
       let free;
-      w.hold = () => { reached(); return new Promise((r) => { free = r; }); };
+      // another sync (what was refused before is tried on) is not the one that is meant
+      w.hold = () => { if (!hostRow()) return null; reached(); return new Promise((r) => { free = r; }); };
       await w.me.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'approve' }).expect(200);
       await w.approve(p, 1, w.me, { confirmation: { password: PASSWORD } }).expect(202);
       await there;
@@ -624,7 +625,9 @@ describe('when it does not go smoothly', () => {
       fn(p);
       w.runner.settleInterrupted(w.store.plan(p.id));
       free();
-      await w.sleep(20);
+      // until the step is through, however long this machine takes
+      const open = (x) => ['waiting', 'running'].includes(x.steps[0].state);
+      for (let i = 0; i < 1000 && open(await w.plan(p.id)); i++) await w.sleep(5);
       return w.plan(p.id);
     };
     const kept = await cut(() => {});

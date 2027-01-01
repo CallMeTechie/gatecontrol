@@ -135,6 +135,71 @@ describe('a refused change of a host or a domain', () => {
   });
 });
 
+describe('something else happens while the web server is asked', () => {
+  /** fn runs, the web server waits; between() happens; then it says no. */
+  const during = async (fn, between, { first = null } = {}) => {
+    const was = caddy.syncToCaddy;
+    let n2 = 0;
+    const gates = [];
+    caddy.syncToCaddy = () => { const k = n2++; return new Promise((ok, no) => { gates.push(() => (first !== null && k === 0 ? ok(true) : no(new Error('refused')))); }); };
+    try {
+      const p = fn().then(() => null, (e) => e.message);
+      await new Promise((r) => { setTimeout(r, 30); });
+      const b = between();
+      for (let i = 0; i < 20; i++) { await new Promise((r) => { setTimeout(r, 5); }); while (gates.length) gates.shift()(); }
+      return [await p, await b];
+    } finally { caddy.syncToCaddy = was; }
+  };
+
+  it('a device of the list goes to another person: it is not in the list of the address that comes back', async () => {
+    const grants = require('../src/services/deviceGrants');
+    const person = (name) => Number(db.prepare("INSERT INTO users (username, password_hash, role, enabled) VALUES (?, 'x', 'user', 1)").run(name).lastInsertRowid);
+    const [a, b] = [person('a1'), person('b1')];
+    const dev = (await require('../src/services/peers').create({ name: 'handy', userId: a })).id;
+    const ip = db.prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(dev).allowed_ips.split('/')[0];
+    grants.assign([dev], a);
+    const { id } = await made({ acl_enabled: true, acl_peers: [dev, peer], ip_filter_enabled: true, ip_filter_mode: 'whitelist', ip_filter_rules: [{ type: 'ip', value: ip }, { type: 'ip', value: '203.0.113.5' }] });
+    const [said] = await during(() => routes.remove(id), () => grants.assign([dev], b));
+    assert.equal(said, 'refused');
+    assert.deepEqual([listed(id), JSON.parse(row(id).ip_filter_rules).map((x) => x.value)], [[peer], ['203.0.113.5']]);
+  });
+
+  it('a change of a device that was not finished itself takes nothing from the list', async () => {
+    const grants = require('../src/services/deviceGrants');
+    const { id } = await made({ acl_enabled: true, acl_peers: [peer, peer2] });
+    await during(() => routes.remove(id), async () => { assert.throws(() => db.transaction(() => { grants.drop([peer2]); throw new Error('no'); })(), /no/); });
+    assert.deepEqual(listed(id), [peer, peer2]);
+  });
+
+  it('the other address of the host is deleted as well: the host comes back with the one that stays', async () => {
+    const hosts = require('../src/services/hosts');
+    const { id } = await made();
+    const host = row(id).bundle_id;
+    const other = (await hosts.addEntry(host, { type: 'tcp', target_port: 22, listen_port: '7022', tls_mode: 'none' })).id || db.prepare('SELECT id FROM routes WHERE bundle_id = ? AND id <> ?').get(host, id).id;
+    const said = await during(() => routes.remove(id).then(() => 'ok'), () => routes.remove(other).then(() => 'ok', (e) => e.message), { first: true });
+    assert.deepEqual([said, row(id), row(other).bundle_id], [[null, 'refused'], undefined, host]);
+    assert.ok(db.prepare('SELECT 1 FROM service_bundles WHERE id = ?').get(host));
+  });
+
+  it('a ban and the addresses of your own: what somebody else changed meanwhile stays', async () => {
+    const bans = require('../src/services/wafBans');
+    const why = (ip) => (db.prepare('SELECT reason FROM waf_bans WHERE ip = ?').get(ip) || {}).reason;
+    let [said] = await during(() => bans.addBan({ ip: '203.0.113.9' }), async () => { db.prepare("INSERT OR REPLACE INTO waf_bans (ip, reason, hits, banned_at, expires_at, manual) VALUES ('203.0.113.9', 'auto', 9, '2027-01-01', '2099-01-01', 0)").run(); });
+    assert.deepEqual([said, why('203.0.113.9')], ['refused', 'auto']);
+    await bans.updateSettings({ trusted_ips: ['198.51.100.1'], trusted_bypass: true });
+    const settings = require('../src/services/settings');
+    [said] = await during(() => bans.updateSettings({ trusted_ips: ['198.51.100.2'] }), async () => { settings.set('waf.trusted_bypass', 'false'); });
+    assert.deepEqual([said, bans.getSettings().trusted_ips, bans.getSettings().trusted_bypass], ['refused', ['198.51.100.1'], false]);
+  });
+});
+
+it('the start finds an address whose host is gone, and gives it one', async () => {
+  const { id } = await made();
+  db.prepare('UPDATE routes SET bundle_id = 99999 WHERE id = ?').run(id);
+  require('../src/services/domainZones').reconcile();
+  assert.ok(db.prepare('SELECT 1 FROM service_bundles WHERE id = ?').get(row(id).bundle_id));
+});
+
 describe('changes of one address', () => {
   it('run one after the other, others do not wait, and what one calls itself does not wait for it', async () => {
     const { inTurn } = require('../src/services/inTurn');
