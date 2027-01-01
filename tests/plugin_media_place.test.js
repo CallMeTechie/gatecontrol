@@ -96,6 +96,7 @@ async function full(fn) {
   H.db().prepare("UPDATE plugin_media SET bytes = 900000000000000, missing_since = '2026-01-01' WHERE id = ?").run(big);
   try {
     H.db().prepare("UPDATE plugin_media SET accessed_at = '2000-01-01T00:00:00.000Z'").run();
+    await require('../src/services/plugins/mediaCheck').run(); // before that no copy leaves
     for (let i = 0; i < 3; i++) await areas.tick();
     H.db().prepare('UPDATE plugin_media SET bytes = ? WHERE id = ?').run(areas.cacheLimit() - ROOM, big);
     return await fn();

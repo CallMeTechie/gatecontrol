@@ -214,6 +214,9 @@ describe('is everything at the target', () => {
     full(true); await areas.evict();
     assert.deepEqual(local(), [0, 1, 1, 1], 'one is missing');
     assert.equal((await check('halten', { known: true }).expect(200)).body.area.check.known, true);
+    const log = H.db().prepare("SELECT details, created_at FROM activity_log WHERE event_type = 'plugin_media_area_missing_known' ORDER BY id DESC LIMIT 1").get();
+    const d = JSON.parse(log.details);
+    assert.deepEqual([d.area, d.count, Number.isInteger(d.userId), !!log.created_at], ['halten', 1, true, true]);
     await areas.evict();
     assert.deepEqual(local(), [0, 0, 0, 0], 'known: the others may go, they are at the target');
     H.db().prepare('UPDATE plugin_media SET bytes = ? WHERE id = ?').run(bytes, big);

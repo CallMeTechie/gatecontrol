@@ -611,6 +611,11 @@ router.post('/:id/media/areas/:area/check', async (req, res) => {
   if (!x) return;
   if (req.body && req.body.known === true) {
     const ok = require('../../services/plugins/mediaCheck').known(x.p.id, x.area);
+    if (ok) {
+      require('../../services/activity').log('plugin_media_area_missing_known', `Plugin "${x.p.name}": ${ok} missing files of area "${x.areas.rowOf(x.p.id, x.area).label}" are known`, {
+        source: 'admin', ipAddress: req.ip, severity: 'info', details: { plugin: x.p.id, area: x.area, count: ok, userId: require('../../utils/principal').personId(req) },
+      });
+    }
     return res.status(ok ? 200 : 409).json(ok ? { ok: true, area: x.areas.info(x.p.id, x.area, { admin: true }) } : { ok: false, code: 'not_now', error: tr(req, 'plugins.areas.err_not_now', 'Not now') });
   }
   const result = await require('../../services/plugins/mediaCheck').check(x.p.id, x.area, { send: !!req.body && req.body.send === true });

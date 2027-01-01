@@ -174,13 +174,13 @@ function tellOwners(a, since) {
     try { require('../notify/hub').emitFilesMissing({ userId: x.id, count: x.n }); } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: person not told'); }
   }
 }
-/** The administrator knows what is missing: copies of the other files may leave this server again. */
+/** The administrator knows what is missing: copies of the other files may leave this server again. → how many that are, 0: nothing to know */
 function known(pluginId, area) {
   const a = A().rowOf(pluginId, area);
   const c = a && parse(a.check_result);
-  if (!c || c.none || !c.lost) return false;
+  if (!c || c.none || !c.lost) return 0;
   db().prepare('UPDATE plugin_media_areas SET check_result = ? WHERE plugin = ? AND area = ?').run(JSON.stringify({ ...c, known: c.lost }), pluginId, area);
-  return true;
+  return c.lost;
 }
 /**
  * For evict(): of these areas ("plugin/area") no copy leaves this server, however full it is: never looked at yet, maybe the wrong disk, or
