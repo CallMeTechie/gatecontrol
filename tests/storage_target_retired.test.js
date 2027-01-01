@@ -595,6 +595,22 @@ describe('removed for good', () => {
     await nas.stop();
   });
 
+  it('files of an account that is gone, and names that cannot be kept, do not hold up the removal', async () => {
+    const kept = () => db().prepare('SELECT COUNT(*) AS n FROM plugin_media_lost').get().n;
+    for (const how of ['account', 'table']) {
+      const { gone } = await removing(`NAS ${how}`, `weg-${how}`, 2, 1);
+      const before = kept();
+      if (how === 'account') {
+        const id = H.makeUser('weg-eva');
+        db().prepare('UPDATE plugin_media SET owner_user_id = ? WHERE id = ?').run(id, gone[0]);
+        require('../src/services/users').remove(id);
+        assert.equal(db().prepare('SELECT 1 FROM users WHERE id = ?').get(id), undefined);
+      } else db().exec('ALTER TABLE plugin_media_lost RENAME TO plugin_media_lost_x');
+      try { await areas.runRemovals(); } finally { if (how === 'table') db().exec('ALTER TABLE plugin_media_lost_x RENAME TO plugin_media_lost'); }
+      assert.deepEqual([targets.get(tid), rowOf(gone[0]), kept()], [null, undefined, before], how);
+    }
+  });
+
   it('the areas can go on at another target that works', async () => {
     await nas.start();
     await newNas('NAS 2');

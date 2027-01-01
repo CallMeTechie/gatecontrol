@@ -2065,7 +2065,7 @@ async function removeStep(id) {
     }
     await new Promise((r) => setImmediate(r));
   }
-  require('./mediaCheck').tellKept();
+  try { require('./mediaCheck').tellKept(); } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: owners of lost files not told'); }
   const row = targets().rowOf(id);
   if (!row) return;
   // the pass went through: an earlier stop is over

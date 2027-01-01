@@ -207,7 +207,7 @@ function lost(pluginId, area, viewer) {
   const files = !a || a.sealed || !Number.isSafeInteger(viewer) ? [] : db().prepare(`${NAMED} FROM plugin_media pm WHERE pm.plugin = ? AND pm.area = ? AND pm.lost_at IS NOT NULL AND pm.owner_user_id = ?
     ORDER BY path LIMIT ?`).all(pluginId, area, viewer, SHOWN);
   const own = !a || a.sealed || !Number.isSafeInteger(viewer) ? 0 : db().prepare(`SELECT COUNT(*) AS n ${LOST} AND owner_user_id = ?`).get(pluginId, area, viewer).n;
-  const nobody = a && a.sealed ? 0 : db().prepare(`SELECT COUNT(*) AS n ${LOST} AND owner_user_id IS NULL`).get(pluginId, area).n;
+  const nobody = a && a.sealed ? 0 : db().prepare(`SELECT COUNT(*) AS n ${LOST} AND (owner_user_id IS NULL OR owner_user_id NOT IN (SELECT id FROM users))`).get(pluginId, area).n;
   return { files, count: all, more: own - files.length, others: all - own - nobody, nobody, sealed: !!(a && a.sealed) };
 }
 const KEEP_NAMES_MS = 365 * DAY;
@@ -216,8 +216,11 @@ function keepName(r) {
   if (r.owner_user_id == null || r.area == null || r.ref_count < 1) return;
   const a = A().rowOf(r.plugin, r.area);
   if (!a || a.sealed) return;
-  db().prepare('INSERT INTO plugin_media_lost (user_id, plugin, path, version_at, bytes, at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(r.owner_user_id, pluginName(r.plugin), r.path || r.version_of || r.name || null, r.version_at || null, r.bytes, new Date().toISOString());
+  // the account may be gone, its files stay (users.js); and a name is never worth holding up the removal
+  try {
+    db().prepare('INSERT INTO plugin_media_lost (user_id, plugin, path, version_at, bytes, at) SELECT id, ?, ?, ?, ?, ? FROM users WHERE id = ?')
+      .run(pluginName(r.plugin), r.path || r.version_of || r.name || null, r.version_at || null, r.bytes, new Date().toISOString(), r.owner_user_id);
+  } catch (e) { logger.warn({ plugin: r.plugin, media: r.id, err: e.message }, 'plugin media areas: name of a lost file not kept'); }
 }
 function pluginName(id) { const p = require('./registry').get(id); return p ? p.name : id; }
 /** … and they hear of it, once for all of them. */
@@ -247,7 +250,7 @@ const clearGone = (userId) => (Number.isSafeInteger(userId) ? db().prepare('DELE
 /** Everybody whose files were not missing at the last look hears of it: how many, no names. */
 function tellOwners(a, since) {
   if (a.sealed) return;
-  for (const x of db().prepare(`SELECT owner_user_id AS id, COUNT(*) AS n ${LOST} AND lost_at >= ? AND owner_user_id IS NOT NULL GROUP BY owner_user_id`).all(a.plugin, a.area, since)) {
+  for (const x of db().prepare(`SELECT owner_user_id AS id, COUNT(*) AS n ${LOST} AND lost_at >= ? AND owner_user_id IN (SELECT id FROM users) GROUP BY owner_user_id`).all(a.plugin, a.area, since)) {
     try { require('../notify/hub').emitFilesMissing({ userId: x.id, count: x.n }); } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: person not told'); }
   }
 }
