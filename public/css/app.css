@@ -11713,7 +11713,8 @@ html.as-sizing iframe{pointer-events:none}
 .clc-code code{flex:1; min-width:0; color:#e6edf3; font:14px/1.5 var(--font-mono); overflow-wrap:anywhere}
 .clc-code .btn{flex:none; border-color:#30363d; background:#161b22; color:#e6edf3}
 .clc-err{margin:0; color:var(--red); font-size:14px; font-weight:600}
-.clc-err:empty{display:none}
+.clc-err:empty,.clc-good:empty{display:none}
+.clc-good{margin:0; color:var(--green); font-size:14px; font-weight:600}
 .clc-dialog .gcd-body{display:flex; flex-direction:column; gap:18px}
 .clc-dialog .gcd-body p,.clc-stay{margin:0}
 .clc-stay{padding:0; list-style:none; display:grid; gap:8px; overflow-wrap:anywhere}

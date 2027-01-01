@@ -145,7 +145,7 @@ function log(id, lang, who) {
     .filter((r) => r.d.accessId === id || r.type === 'mcp_stopped' || r.type === 'mcp_resumed')
     .map((r) => {
       const u = Number.isSafeInteger(r.d.userId) && !r.d.reason ? name.get(r.d.userId) : null;
-      const kind = r.type === 'mcp_access_changed' ? (r.d.enabled ? 'changed' : (['identity', 'moved', 'over'].includes(r.d.reason) ? r.d.reason : 'off')) : r.type.replace(/^mcp_(access_)?/, '');
+      const kind = r.type === 'mcp_access_changed' ? (r.d.enabled ? 'changed' : (['identity', 'moved', 'over', 'reused', 'returned'].includes(r.d.reason) ? r.d.reason : 'off')) : r.type.replace(/^mcp_(access_)?/, '');
       const looks = ['created', 'changed'].includes(kind) && r.d.areas ? r.d.areas.read : null;
       if (r.type.startsWith('mcp_grant_')) return { at: r.at, kind, grant: String(r.d.kind), ...(r.d.minutes ? { minutes: r.d.minutes } : {}), ...(r.d.reason ? { reason: String(r.d.reason) } : {}), by: Number.isSafeInteger(r.d.userId) ? (name.get(r.d.userId) || {}).display_name || (name.get(r.d.userId) || {}).username || null : null };
       return { at: r.at, kind, ...(kind === 'web_closed' ? { what: String(r.d.domain) } : {}), ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };

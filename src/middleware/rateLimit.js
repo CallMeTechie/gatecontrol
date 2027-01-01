@@ -1137,17 +1137,18 @@ const mcpLimiter = rateLimit({
 module.exports.mcpLimiter = mcpLimiter;
 
 // The address of its own for Claude in the cloud (routes/mcpCloud.js). Everybody there comes from the same few addresses, so
-// it is counted for all of them together; what an access may look up has its own brake per hour.
-const cloudLimiter = (key, max) => rateLimit({
+// it is counted by what a call brings along: an access with its key, somebody's address, and everything else together. Whoever
+// has neither cannot use up what belongs to the others. What an access may look up has its own brake per hour.
+const cloudLimiter = (name, max, forNobody) => rateLimit({
   windowMs: 60 * 1000,
-  max,
+  max: (req) => (req.cloudCounts ? max : forNobody),
   standardHeaders: false,
   legacyHeaders: false,
-  keyGenerator: () => key,
+  keyGenerator: (req) => `${name}:${req.cloudCounts || 'nobody'}`,
   handler: (req, res) => { res.status(429).set('Retry-After', '60').end(); },
 });
-module.exports.mcpCloudLimiter = cloudLimiter('mcp-cloud', 1200);
-module.exports.mcpCloudTokenLimiter = cloudLimiter('mcp-cloud-token', 240);
+module.exports.mcpCloudLimiter = cloudLimiter('mcp-cloud', 600, 600);
+module.exports.mcpCloudTokenLimiter = cloudLimiter('mcp-cloud-token', 60, 240);
 // GET /oauth/authorize: the browser of a person on the way in
 module.exports.mcpAuthorizeLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,

@@ -1,0 +1,236 @@
+'use strict';
+
+// The way in for Claude in the cloud (docs/feature-mcp-cloud.md „Eingang“): off, nothing of it is there; on, it has a name of
+// its own with a handful of paths and nothing of GateControl behind it. Switched on with a passkey only, off by everybody.
+
+const { describe, it, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const supertest = require('supertest');
+const { world } = require('./helpers/mcp');
+
+const B = '/api/v1/mcp';
+const NAME = 'claude.example.com';
+const V4 = '203.0.113.5';
+const CLAUDE = '160.79.104.10';
+let w, kim, lisa, door, signIn, accesses, store, caddy, domains, dns, sync, keyOf;
+const config = () => JSON.stringify(caddy.buildCaddyConfig());
+const on = () => w.db.prepare('SELECT domain, on_at FROM mcp_cloud').get();
+const open = (who, body) => who.confirmed('post', `${B}/cloud/open`, `${B}/cloud/open/confirm`, body);
+/** Somebody is connected already. */
+function connected(who) {
+  signIn.open(who.id, keyOf(who));
+  const id = accesses.addCloud(who.id, { passkeyId: keyOf(who), sees: ['state'] });
+  w.db.prepare('UPDATE mcp_accesses SET cloud_path = ? WHERE id = ?').run(signIn.linkOf(who.id).path, id);
+  return id;
+}
+
+before(async () => {
+  w = await world();
+  kim = await w.person('kim');
+  lisa = await w.person('lisa');
+  [door, signIn, accesses, store] = ['cloudDoor', 'cloudSignIn', 'accesses', 'store'].map((m) => require(`../src/services/mcp/${m}`));
+  caddy = require('../src/services/caddyConfig');
+  domains = require('../src/services/domains');
+  domains._setServerIpsForTest({ v4: V4, v6: null });
+  domains._setResolverForTest(async (host, family) => (dns[host] || dns[`*.${host.split('.').slice(1).join('.')}`] || {})[family] || []);
+  domains._setCaaResolverForTest(async () => []);
+  const real = caddy.syncToCaddy;
+  caddy.syncToCaddy = (...a) => (sync ? sync() : real(...a));
+  keyOf = (who) => w.db.prepare('SELECT id FROM admin_passkeys WHERE user_id = ? ORDER BY id').get(who.id).id;
+});
+after(() => { domains._setServerIpsForTest(null); w.teardown(); });
+beforeEach(() => {
+  w.reset();
+  sync = null;
+  dns = { [NAME]: { 4: [V4] } };
+  if (accesses.stopped()) accesses.setStopped(null);
+  signIn.clear();
+  for (const t of ["mcp_accesses WHERE kind = 'cloud'", 'routes']) w.db.prepare(`DELETE FROM ${t}`).run();
+  require('../src/services/reauth')._resetForTest();
+});
+
+describe('the web server', () => {
+  it('off: not a word of it; on and off again: exactly as before', async () => {
+    const was = config();
+    assert.ok(!was.includes(door.RANGES[0]) && !was.includes(NAME));
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    assert.notEqual(config(), was);
+    await kim.del(`${B}/cloud`).expect(200);
+    assert.equal(config(), was);
+  });
+  it('on: its own paths, over https, from the addresses of Claude; everything else is 404', async () => {
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    const c = JSON.parse(config());
+    const mine = Object.values(c.apps.http.servers).flatMap((s) => s.routes).filter((r) => JSON.stringify(r.match || '').includes(`"${NAME}"`));
+    const routes = mine.flatMap((r) => (r.handle[0].handler === 'subroute' ? r.handle[0].routes.map((x) => ({ ...x, ends: true })) : [r]));
+    const ways = routes.filter((r) => JSON.stringify(r).includes('reverse_proxy'));
+    assert.equal(ways.length, 1);
+    const [m] = ways[0].match;
+    assert.deepEqual([ways[0].match.length, m.protocol, m.remote_ip.ranges, m.path, m.client_ip], [1, 'https', door.RANGES, door.PATHS, undefined]);
+    assert.ok(!m.path.some((p) => ['/*', '/', '/login', '/api/*'].includes(p)));
+    const set = JSON.stringify(ways[0]);
+    assert.ok(set.includes('X-GC-Sender') && set.includes('{http.request.remote.host}'), 'it says who is connected');
+    assert.ok(routes.some((r) => JSON.stringify(r).includes('"status_code":404')));
+    assert.ok(JSON.stringify(c.apps.tls).includes(NAME), 'with a certificate');
+  });
+  it('nobody else can take the name while it is on', async () => {
+    const { checkDomainPolicy } = require('../src/services/routeDomainPolicy');
+    assert.notEqual(checkDomainPolicy(NAME, { skipBaseVerification: true }).error, 'domain_collision');
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    assert.equal(checkDomainPolicy(NAME, { skipBaseVerification: true }).error, 'domain_collision');
+  });
+  it('did not take it: it stays off', async () => {
+    for (const fails of [async () => false, async () => { throw new Error('x'); }]) {
+      let n = 0;
+      sync = async () => { n += 1; return n === 1 ? fails() : true; };
+      const r = await open(kim, { passkey: keyOf(kim), domain: NAME });
+      assert.deepEqual([r.status, r.body.code, on().on_at, n], [409, 'web_server', null, 2]);
+      assert.equal((await kim.get(`${B}/cloud`)).body.waiting, null);
+    }
+  });
+});
+
+describe('who is connected', () => {
+  it('only the addresses of Claude get an answer; nobody can claim one', async () => {
+    for (const [ip, is] of [[CLAUDE, true], ['160.79.111.255', true], ['153.61.216.1', true], ['160.79.112.0', false], ['160.79.103.255', false], ['10.8.0.5', false], ['127.0.0.1', false], ['::1', false], [null, false], ['', false], ['x', false]]) assert.equal(door.fromClaude(ip), is, String(ip));
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    const { path } = signIn.linkOf(kim.id);
+    const ask = (ip, p = `/.well-known/oauth-protected-resource/mcp/${path}`) => supertest(w.app).get(p).set('Host', NAME).set('X-Forwarded-For', ip);
+    await ask(CLAUDE).expect(200);
+    for (const ip of ['203.0.113.9', '10.8.0.5']) { await ask(ip).expect(404); await ask(ip, '/login').expect(404); }
+  });
+  it('over the port of the server nobody can say who is connected, so nobody is let in', () => {
+    const { sender } = require('../src/utils/doors');
+    assert.equal(door.fromClaude(sender({ socket: { gcDoor: 'port' }, ip: CLAUDE, headers: { 'x-forwarded-for': CLAUDE, 'x-gc-sender': CLAUDE } })), false);
+    assert.equal(door.fromClaude(sender({ socket: { gcDoor: 'caddy' }, ip: '127.0.0.1', headers: { 'x-gc-sender': CLAUDE } })), true);
+  });
+  it('what goes wrong under its name shuts out nobody', async () => {
+    const block = require('../src/services/ipBlock');
+    const line = (host) => JSON.stringify({ status: 404, request: { client_ip: CLAUDE, host, uri: '/.env' } });
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    const count = () => w.db.prepare('SELECT COUNT(*) AS n FROM ip_block_failures WHERE ip = ?').get(CLAUDE).n;
+    const was = count();
+    block.noteAccessLines([line(NAME), line(`${NAME}:443`)]);
+    assert.equal(count(), was);
+  });
+});
+
+describe('the name', () => {
+  const check = async (domain) => (await kim.post(`${B}/cloud/name`, { domain }).expect(200)).body.name;
+  it('a wildcard entry is enough, otherwise one sentence says what to do', async () => {
+    dns = { '*.example.com': { 4: [V4] } };
+    assert.deepEqual([(await check(' https://Claude.Example.com/ ')).domain, (await check(NAME)).ok], [NAME, true]);
+    dns = {};
+    const r = await check(NAME);
+    assert.deepEqual([r.ok, r.code], [false, 'no_records']);
+    assert.ok(r.text.includes(NAME) && r.text.includes('CNAME') && !r.text.includes('{{'));
+    dns = { [NAME]: { 4: ['198.51.100.1'] } };
+    assert.equal((await check(NAME)).code, 'a_mismatch');
+  });
+  it('taken, only in the own network, no name at all', async () => {
+    w.db.prepare("INSERT INTO routes (domain, target_ip, target_port, route_type, enabled) VALUES (?, '10.8.0.9', 80, 'http', 1)").run(NAME);
+    assert.equal((await check(NAME)).code, 'taken');
+    w.db.prepare('DELETE FROM routes').run();
+    const zone = Number(w.db.prepare("INSERT INTO domains (domain, status) VALUES ('example.com', 'verified')").run().lastInsertRowid);
+    w.db.prepare("INSERT INTO service_bundles (name, domain, domain_id, subdomain, aliases, alias_mode) VALUES ('x', 'com.example.com', ?, 'example', '[\"claude\"]', 'serve')").run(zone);
+    const further = require('../src/services/hosts').usesName;
+    assert.ok(further('example.example.com') && further('claude.example.example.com') && !further(NAME));
+    assert.equal((await check('claude.example.example.com')).code, 'taken');
+    w.db.prepare('DELETE FROM service_bundles').run();
+    for (const [d, code] of [['claude.haus.lan', 'not_public'], ['', 'invalid'], ['claude', 'invalid'], ['a b.example.com', 'invalid'], ['*.example.com', 'invalid'], ['-x.example.com', 'invalid'], ['1.2.3.4', 'invalid'], [{ a: 1 }, 'invalid'], [`${NAME}","x":"`, 'invalid']]) { const r = await check(d); assert.deepEqual([r.ok, r.code], [false, code], JSON.stringify(d)); assert.ok(r.text); }
+  });
+  it('is checked again when it is switched on', async () => {
+    const c = (await kim.post(`${B}/cloud/open/confirm`, { passkey: keyOf(kim), domain: NAME }).expect(200)).body;
+    dns = {};
+    const r = await kim.post(`${B}/cloud/open`, { passkey: keyOf(kim), domain: NAME, confirmation: { passkey: kim.key.get(c.passkeyOptions) } });
+    assert.deepEqual([r.body.code, r.body.reason, on()], ['name', 'no_records', undefined]);
+  });
+});
+
+describe('a person', () => {
+  it('switches it on, gets an address of her own, and only she sees it', async () => {
+    const before_ = (await kim.get(`${B}/cloud`).expect(200)).body;
+    assert.deepEqual([before_.on, before_.waiting, before_.accesses, before_.passkeys.map((p) => [p.id, p.from])], [false, null, [], [[keyOf(kim), null]]]);
+    const r = (await open(kim, { passkey: keyOf(kim), domain: NAME }));
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.match(r.body.waiting.address, /^https:\/\/claude\.example\.com\/mcp\/[a-z2-7]{26}$/);
+    const hers = (await lisa.get(`${B}/cloud`)).body;
+    assert.deepEqual([hers.on, hers.waiting], [true, null]);
+    assert.ok(!JSON.stringify(hers).includes(signIn.linkOf(kim.id).path));
+    const two = await open(lisa, { passkey: keyOf(lisa) });
+    assert.notEqual(two.body.waiting.address, r.body.waiting.address, 'on already: no name asked for');
+  });
+  it('without a passkey, with one that is too new, or with one of somebody else: no, and it says which', async () => {
+    const ina = await w.person('ina', { passkey: false });
+    assert.deepEqual((await ina.get(`${B}/cloud`)).body.passkeys, []);
+    assert.equal((await ina.post(`${B}/cloud/open/confirm`, { passkey: keyOf(kim), domain: NAME })).body.code, 'no_passkey');
+    assert.equal((await kim.post(`${B}/cloud/open/confirm`, { passkey: keyOf(lisa), domain: NAME })).body.code, 'invalid');
+    for (const passkey of [undefined, null, String(keyOf(kim)), [keyOf(kim)]]) assert.equal((await kim.post(`${B}/cloud/open/confirm`, { passkey, domain: NAME })).body.code, 'invalid');
+    w.db.prepare("UPDATE admin_passkeys SET created_at = datetime('now') WHERE user_id = ?").run(lisa.id);
+    try { assert.equal((await lisa.post(`${B}/cloud/open/confirm`, { passkey: keyOf(lisa), domain: NAME })).body.code, 'factor_new'); } finally { w.db.prepare("UPDATE admin_passkeys SET created_at = datetime('now', '-8 days') WHERE user_id = ?").run(lisa.id); }
+    assert.equal(on(), undefined);
+  });
+  it('a confirmation counts for what it was given for: not for another name, not twice, not without one', async () => {
+    dns['andere.example.com'] = { 4: [V4] };
+    const body = { passkey: keyOf(kim), domain: NAME };
+    assert.equal((await kim.post(`${B}/cloud/open`, body)).status, 403);
+    const c = (await kim.post(`${B}/cloud/open/confirm`, body).expect(200)).body;
+    const confirmation = { passkey: kim.key.get(c.passkeyOptions) };
+    assert.notEqual((await kim.post(`${B}/cloud/open`, { ...body, domain: 'andere.example.com', confirmation })).status, 201);
+    assert.equal(on(), undefined);
+    await open(kim, body);
+    assert.notEqual((await kim.post(`${B}/cloud/open`, { passkey: keyOf(kim), confirmation })).status, 201);
+  });
+  it('the access for Claude on a computer, and a token, never get here', async () => {
+    const t = require('../src/services/tokens').create({ name: 'all', scopes: ['full-access'] });
+    for (const [m, p] of [['get', '/cloud'], ['post', '/cloud/name'], ['post', '/cloud/open/confirm'], ['post', '/cloud/open'], ['delete', '/cloud']]) assert.ok([401, 403].includes((await supertest(w.app)[m](B + p).set('Authorization', `Bearer ${t.token || t.rawToken}`).send({})).status), p);
+    for (const p of ['/cloud/open', '/cloud']) assert.equal((await supertest(w.app).delete(B + p)).status, 401);
+  });
+  it('changes her mind: the window closes; connected, the address stays', async () => {
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    assert.equal((await kim.del(`${B}/cloud/open`).expect(200)).body.waiting, null);
+    assert.equal(signIn.linkOf(kim.id), null);
+    connected(kim);
+    const { path } = signIn.linkOf(kim.id);
+    await kim.del(`${B}/cloud/open`).expect(200);
+    assert.equal(signIn.linkOf(kim.id).path, path);
+  });
+  it('switched off by somebody else: for everybody, at once, and on again means connecting anew', async () => {
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    const id = connected(kim);
+    const { path } = signIn.linkOf(kim.id);
+    const r = (await lisa.del(`${B}/cloud`).expect(200)).body;
+    assert.deepEqual([r.on, r.accesses.map((a) => [a.id, a.enabled]), store.access(id).enabled], [false, [[id, false]], 0]);
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    assert.notEqual(signIn.linkOf(kim.id).path, path);
+    assert.equal(store.access(id).enabled, 0);
+  });
+  it('stopped or without a licence it cannot be switched on', async () => {
+    accesses.setStopped({ by: 'x', at: Date.now() });
+    assert.equal((await kim.post(`${B}/cloud/open/confirm`, { passkey: keyOf(kim), domain: NAME })).body.code, 'stopped');
+  });
+  it('a restored backup shuts it', async () => {
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    signIn.clear();
+    assert.equal(door.name(), null);
+    assert.ok(!config().includes(NAME));
+  });
+  it('the page is there for administrators, and cannot be put into another one', async () => {
+    const r = await kim.get('/settings/mcp/cloud').expect(200);
+    assert.ok(r.text.includes('data-cloud="1"'));
+    assert.match(r.headers['content-security-policy'], /frame-ancestors 'none'/);
+    const other = await w.person('otto', { role: 'user', passkey: false });
+    assert.equal((await other.get('/settings/mcp/cloud')).status, 302);
+  });
+});
+
+it('every text is there in both languages', () => {
+  const js = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/js/claude-code.js'), 'utf8');
+  const keys = [...js.slice(js.indexOf('async function cloudPage')).matchAll(/\bP\('([a-z_0-9.]+)'/g)].map((m) => `mcp.cloud.page.${m[1]}`);
+  for (const k of ['about.look', 'about.never', 'about.to']) keys.push(`mcp.cloud.page.${k}`, `mcp.cloud.page.${k}_what`);
+  for (const k of ['off', 'stopped', 'over', 'identity', 'owner', 'license']) keys.push(`mcp.cloud.page.is.${k}`);
+  for (const s of require('../src/services/mcp/cloud').NAMES) keys.push(`mcp.cloud.sees.${s}`, `mcp.cloud.sees.${s}.sub`);
+  for (const k of ['name', 'no_passkey', 'web_server']) keys.push(`mcp.err.${k}`);
+  assert.ok(keys.length > 50);
+  for (const l of ['de', 'en']) { const d = require(`../src/i18n/${l}.json`); for (const k of keys) assert.ok(d[k], `${l} ${k}`); }
+});

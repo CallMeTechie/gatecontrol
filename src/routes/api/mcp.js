@@ -16,6 +16,8 @@
  *   POST /requests/:id/confirm { digest, minutes? }   POST /requests/:id/approve { digest, minutes?, confirmation } → 202   POST /requests/:id/reject
  *   POST /requests/:id/behind-sign-in → 201 the request in its place, with a login in front of what it opens
  *   POST /requests/:id/undo → 201 the request that takes it back
+ *   GET  /cloud                   the way in for Claude in the cloud: on, name, passkeys, who is connected     DELETE /cloud   off, for everybody
+ *   POST /cloud/name { domain }   does the name lead here?     POST /cloud/open/confirm, /cloud/open { passkey, domain? }   DELETE /cloud/open
  *   POST /stop      POST /resume/confirm      POST /resume { confirmation }
  */
 
@@ -48,11 +50,15 @@ function taken(req) {
   return { ...who(req), confirmId };
 }
 
+/** What is wrong with the name for Claude in the cloud, and what to do about it at the DNS provider, in one sentence. */
+const NAME_TEXTS = ['ok', 'invalid', 'taken', 'not_public', 'no_records', 'a_mismatch', 'aaaa_mismatch', 'aaaa_without_ipv6', 'caa_blocks', 'server_ip_unknown', 'resolver_unreachable'];
+const nameText = (req, code, domain) => req.t(`mcp.cloud.name.${NAME_TEXTS.includes(code) ? code : 'other'}`, { name: String(domain || '').slice(0, 253), like: cloudDoor.management() || '' });
+
 /** A factor that is too young: from when on it counts, and what does until then. */
 function textOf(req, e) {
   if (e.code === 'invalid' && e.extra.field === 'webDomain') return req.t(`mcp.err.webdomain_${e.extra.reason}`);
   if (e.code === 'invalid' && e.extra.field === 'minutes') return req.t('mcp.err.minutes');
-  if (e.code === 'name') return req.t(`mcp.cloud.name.${e.extra.reason}`, { like: cloudDoor.check.like() || '' });
+  if (e.code === 'name') return nameText(req, e.extra.reason, body(req).domain);
   if (e.code !== 'factor_new') return req.t(`mcp.err.${e.code}`);
   return req.t(e.extra.older ? 'mcp.err.factor_new_older' : 'mcp.err.factor_new', { when: require('../../services/mcp/factors').when(Date.parse(e.extra.from), req.language) });
 }
@@ -101,7 +107,7 @@ router.post('/requests/:id/undo', mcpDecisionLimiter, answer(async (req) => ({ r
 
 // The way in for Claude in the cloud (docs/feature-mcp-cloud.md „Eingang“): a person opens it with her passkey, every administrator can close it
 router.get('/cloud', answer((req) => cloudDoor.view(personId(req))));
-router.post('/cloud/name', mcpDecisionLimiter, answer(async (req) => ({ name: await cloudDoor.check(body(req).domain) })));
+router.post('/cloud/name', mcpDecisionLimiter, answer(async (req) => { const c = await cloudDoor.check(body(req).domain); return { name: { ...c, text: nameText(req, c.code, c.domain) } }; }));
 router.post('/cloud/open/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await cloudDoor.begin(body(req), who(req)))));
 router.post('/cloud/open', mcpDecisionLimiter, answer(async (req) => cloudDoor.open(body(req), taken(req)), 201));
 router.delete('/cloud/open', answer((req) => cloudDoor.cancel(who(req))));

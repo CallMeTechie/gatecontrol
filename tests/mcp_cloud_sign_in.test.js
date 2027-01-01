@@ -15,7 +15,8 @@ const META = 'io.modelcontextprotocol/';
 let w, kim, lisa, S, accesses, store, pk;
 const verifier = 'v'.repeat(64);
 const s256 = (v) => crypto.createHash('sha256').update(v).digest('base64url');
-const at = (method, path) => supertest(w.app)[method](path).set('Host', HOST);
+const CLAUDE = '160.79.104.10'; // one of the addresses it comes from (cloudDoor.js RANGES)
+const at = (method, path) => supertest(w.app)[method](path).set('Host', HOST).set('X-Forwarded-For', CLAUDE);
 const form = (path, b) => at('post', path).type('form').send(b);
 const row = (id) => w.db.prepare('SELECT * FROM mcp_accesses WHERE id = ?').get(id);
 const resource = (link) => `https://${HOST}/mcp/${link.path}`;
@@ -62,7 +63,7 @@ beforeEach(() => {
   w.db.prepare('INSERT INTO mcp_cloud (id, domain, on_at) VALUES (1, ?, 1)').run(HOST);
   require('../src/services/reauth')._resetForTest();
   const limits = require('../src/middleware/rateLimit');
-  for (const k of ['mcp-cloud', 'mcp-cloud-token']) { limits.mcpCloudLimiter.resetKey(k); limits.mcpCloudTokenLimiter.resetKey(k); }
+  limits.mcpCloudLimiter.resetKey('mcp-cloud:nobody'); limits.mcpCloudTokenLimiter.resetKey('mcp-cloud-token:nobody');
   limits.mcpAuthorizeLimiter.resetKey('mcp-authorize:::ffff:127.0.0.1'); limits.mcpAuthorizeLimiter.resetKey('mcp-authorize:127.0.0.1');
 });
 
@@ -125,7 +126,7 @@ describe('asking', () => {
     w.db.prepare('UPDATE mcp_cloud_links SET until = ?').run(Date.now() + 86400000);
     assert.equal(S.authorize(query(link)), null, 'longer than it can have been opened');
     const again = S.open(kim.id, pk);
-    assert.equal(again.path, link.path, 'the same address');
+    assert.notEqual(again.path, link.path, 'nobody connected: another address');
     const { ticket } = { ticket: S.authorize(query(again)) };
     assert.ok(ticket);
     S.open(kim.id, pk);
@@ -200,6 +201,7 @@ describe('keys', () => {
     const two = (await renew(c.refresh_token).expect(200)).body;
     await mcp(c.link.path, two.access_token).expect(200);
     w.db.prepare("DELETE FROM notifications").run();
+    w.db.prepare('UPDATE mcp_cloud_tokens SET spent_at = spent_at - 6000 WHERE spent_at IS NOT NULL').run();
     assert.equal((await renew(c.refresh_token)).body.error, 'invalid_grant');
     await mcp(c.link.path, two.access_token).expect(401);
     assert.equal((await renew(two.refresh_token)).body.error, 'invalid_grant');
@@ -207,26 +209,41 @@ describe('keys', () => {
     assert.ok(w.db.prepare("SELECT 1 FROM notifications WHERE event_type = 'mcp_access_off'").get());
     assert.ok(w.db.prepare("SELECT 1 FROM activity_log WHERE details LIKE '%\"reused\"%'").get());
   });
-  it('an answer that got lost: once more within 30 seconds, and only one of the two counts', async () => {
+  it('an answer that got lost: the same one again within 30 seconds, never a second pair', async () => {
     const c = await connected();
-    const lost = (await renew(c.refresh_token).expect(200)).body;
+    const one = (await renew(c.refresh_token).expect(200)).body;
     const two = (await renew(c.refresh_token).expect(200)).body;
-    await mcp(c.link.path, lost.access_token).expect(401);
+    assert.deepEqual([two.access_token, two.refresh_token], [one.access_token, one.refresh_token]);
     await mcp(c.link.path, two.access_token).expect(200);
-    assert.equal((await renew(lost.refresh_token)).body.error, 'invalid_grant', 'two at the same moment: no harm');
-    await mcp(c.link.path, two.access_token).expect(200);
-    w.db.prepare('UPDATE mcp_cloud_tokens SET dead_at = dead_at - 120000 WHERE dead_at IS NOT NULL').run();
-    await renew(lost.refresh_token);
-    await mcp(c.link.path, two.access_token).expect(401);
+    assert.equal((await renew(c.refresh_token).expect(200)).body.access_token, one.access_token, 'two at the same moment: no harm');
+    w.db.prepare('UPDATE mcp_cloud_tokens SET spent_at = spent_at - 6000 WHERE spent_at IS NOT NULL').run();
+    assert.equal((await renew(c.refresh_token)).body.error, 'invalid_grant', 'used already, and not at the same moment');
+    assert.equal(row(c.access.id).enabled, 0);
   });
-  it('a third time, or later than that, is no lost answer', async () => {
-    for (const late of [false, true]) {
-      const c = await connected();
-      await renew(c.refresh_token).expect(200);
-      if (late) w.db.prepare('UPDATE mcp_cloud_tokens SET spent_at = spent_at - 31000 WHERE spent_at IS NOT NULL').run(); else await renew(c.refresh_token).expect(200);
-      assert.equal((await renew(c.refresh_token)).body.error, 'invalid_grant');
-      assert.equal(row(c.access.id).enabled, 0);
-    }
+  it('later than that is no lost answer', async () => {
+    const c = await connected();
+    await renew(c.refresh_token).expect(200);
+    w.db.prepare('UPDATE mcp_cloud_tokens SET spent_at = spent_at - 31000 WHERE spent_at IS NOT NULL').run();
+    assert.equal((await renew(c.refresh_token)).body.error, 'invalid_grant');
+    assert.equal(row(c.access.id).enabled, 0);
+  });
+  it('somebody else who got the answer as well is found out with the next renewal, whoever of the two is first', async () => {
+    const c = await connected();
+    const one = (await renew(c.refresh_token).expect(200)).body;
+    const other = (await renew(c.refresh_token).expect(200)).body;
+    const next = (await renew(other.refresh_token).expect(200)).body;
+    await mcp(c.link.path, next.access_token).expect(200);
+    w.db.prepare('UPDATE mcp_cloud_tokens SET spent_at = spent_at - 6000 WHERE spent_at IS NOT NULL').run();
+    w.db.prepare('DELETE FROM notifications').run();
+    assert.equal((await renew(one.refresh_token)).body.error, 'invalid_grant');
+    await mcp(c.link.path, next.access_token).expect(401);
+    assert.ok(w.db.prepare("SELECT 1 FROM notifications WHERE event_type = 'mcp_access_off'").get(), 'and she hears of it');
+  });
+  it('the database alone gives no key away', async () => {
+    const c = await connected();
+    const two = (await renew(c.refresh_token).expect(200)).body;
+    const all = JSON.stringify(w.db.prepare('SELECT * FROM mcp_cloud_tokens').all());
+    for (const k of [c.access_token, c.refresh_token, two.access_token, two.refresh_token]) assert.ok(!all.includes(k) && !all.includes(k.slice(4)));
   });
   it('15 minutes, 14 days unused, never longer than the access', async () => {
     const c = await connected();
@@ -305,6 +322,13 @@ describe('the end', () => {
     await mcp(c.link.path).expect(404);
     assert.notEqual(S.open(kim.id, pk).path, c.link.path);
   });
+  it('once she is not connected any more, the next address is another', async () => {
+    const c = await connected();
+    w.db.prepare('UPDATE mcp_accesses SET enabled = 0 WHERE id = ?').run(c.access.id);
+    const next = S.open(kim.id, pk).path;
+    assert.notEqual(next, c.link.path);
+    assert.equal(S.open(kim.id, pk).path, next, 'not while this one is open');
+  });
   it('connecting anew takes the place of the one before, whose keys go', async () => {
     const a = await connected();
     const b = await connected();
@@ -331,6 +355,25 @@ describe('its name', () => {
     assert.equal((await supertest(w.app).get('/oauth/authorize').query({ client_id: S.CLIENT })).status, 404);
     assert.equal((await form('/oauth/token', { client_id: S.CLIENT })).status, (await supertest(w.app).post('/not/there').type('form').send({})).status, 'like any address that is not there');
     assert.equal((await at('get', '/login')).status, 200, 'the name means nothing');
+  });
+  it('while everything is stopped, without a licence and with a dot at its end there is nothing under it either', async () => {
+    assert.equal((await supertest(w.app).get('/login').set('Host', `${HOST}.`)).status, 404);
+    assert.equal((await supertest(w.app).get('/login').set('Host', `${HOST}.:443`)).status, 404);
+    const c = await connected();
+    await kim.post(`${B}/stop`).expect(200);
+    for (const p of ['/login', '/health', `/mcp/${c.link.path}`, `/.well-known/oauth-protected-resource/mcp/${c.link.path}`]) assert.equal((await at('get', p)).status, 404, p);
+    assert.equal((await mcp(c.link.path, c.access_token)).status, 404);
+  });
+  it('calls without a key or an address of somebody do not use up what Claude has', async () => {
+    const c = await connected();
+    let n = 0;
+    for (; n < 700; n += 1) if ((await at('get', '/nothing')).status === 429) break;
+    assert.equal(n, 600);
+    await mcp(c.link.path, c.access_token).expect(200);
+    await mcp(c.link.path).expect(401);
+    for (n = 0; n < 300; n += 1) if ((await renew(`gcr_${'0'.repeat(64)}`)).status === 429) break;
+    assert.equal(n, 240);
+    await renew(c.refresh_token).expect(200);
   });
   it('a body is read only with a key, and not more than it may be', async () => {
     const c = await connected();

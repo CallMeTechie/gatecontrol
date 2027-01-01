@@ -36,6 +36,7 @@ function name() { try { const r = row(); return r && r.on_at !== null && NAME_RE
 // ─── The name ───
 
 const clean = (v) => { const s = typeof v === 'string' ? v.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/.]+$/, '') : ''; return NAME_RE.test(s) ? s : null; };
+/** The name GateControl itself has: its entry at the DNS provider is right. */
 const management = () => { try { return new URL(require('../../../config/default').app.baseUrl).hostname.toLowerCase(); } catch { return null; } };
 /** claude.<a domain of this server>. */
 function suggestion() {
@@ -48,10 +49,10 @@ function suggestion() {
 }
 /** Is the name somebody's already? */
 function taken(domain) {
-  if (db().prepare('SELECT 1 FROM routes WHERE lower(domain) = ?').get(domain)) return true;
+  if (db().prepare('SELECT 1 FROM routes WHERE lower(domain) = ?').get(domain) || require('../hosts').usesName(domain)) return true;
   return !!require('../routeDomainPolicy').checkDomainPolicy(domain, { currentDomain: name(), skipBaseVerification: true }).error;
 }
-/** → { domain, ok, code, like } — code: invalid, taken, not_public, or what the DNS says (tlsGuard). like: a name whose entry is right. */
+/** → { domain, ok, code } — code: invalid, taken, not_public, or what the DNS says (tlsGuard). */
 async function check(given) {
   const domain = clean(given);
   if (!domain) return { domain: null, ok: false, code: 'invalid' };
@@ -59,10 +60,8 @@ async function check(given) {
   let r;
   try { r = await require('../tlsGuard').preflight(domain); } catch (e) { logger.warn({ err: e.message }, 'mcp cloud: name not checked'); r = { ok: false, code: 'resolver_unreachable' }; }
   const ok = r.ok === true && r.code !== 'not_public';
-  return { domain, ok, code: ok ? 'ok' : r.code, like: management() };
+  return { domain, ok, code: ok ? 'ok' : r.code };
 }
-
-check.like = management;
 
 // ─── A person ───
 
@@ -77,6 +76,8 @@ function passkeys(userId) {
 }
 const accessOf = (userId) => store.accesses().find((a) => accesses.isCloud(a) && a.owner_user_id === userId) || null;
 
+const keyName = (a) => { const p = require('../adminPasskeys').list(a.owner_user_id).find((x) => x.id === a.passkey_id); return p ? p.name : null; };
+
 /** For the page. Whoever looks sees her own address only, and only while it waits. */
 function view(userId, now = Date.now()) {
   const on = name();
@@ -84,7 +85,7 @@ function view(userId, now = Date.now()) {
   return {
     licensed: accesses.licensed(), stopped: !!accesses.stopped(), on: !!on, domain: on || suggestion(), passkeys: passkeys(userId), sections: require('./cloud').NAMES,
     waiting: link && link.until > now ? { address: `https://${on}/mcp/${link.path}`, until: new Date(link.until).toISOString(), secondsLeft: Math.ceil((link.until - now) / 1000) } : null,
-    accesses: store.accesses().filter(accesses.isCloud).map((a) => accesses.view(a, userId)).sort((a, b) => Number(!!(b.owner && b.owner.self)) - Number(!!(a.owner && a.owner.self))),
+    accesses: store.accesses().filter(accesses.isCloud).map((a) => ({ ...accesses.view(a, userId), passkey: keyName(a) })).sort((a, b) => Number(!!(b.owner && b.owner.self)) - Number(!!(a.owner && a.owner.self))),
   };
 }
 
@@ -168,4 +169,4 @@ function site(proxy) {
   };
 }
 
-module.exports = { RANGES, PATHS, fromClaude, name, check, suggestion, passkeys, view, begin, open, cancel, off, site };
+module.exports = { RANGES, PATHS, fromClaude, name, management, check, suggestion, passkeys, view, begin, open, cancel, off, site };
