@@ -1855,16 +1855,18 @@
       b.disabled = true;
       const res = await req('POST', base + '/check', body);
       b.disabled = false;
-      if (!res.ok) { toast(res.error, 'error'); return; }
+      if (!res.ok) { toast(res.error, 'error'); await rerender(); return; }
       toast(t(res.result.sent ? 'plugins.areas.check_sent' : res.result.missing ? 'plugins.areas.check_missing' : 'plugins.areas.check_fine', { count: res.result.sent }));
       await rerender();
     };
     const out = [el('div', { class: 'pgx-inline pgx-area-scan' }, [
       el('small', { class: 'pgx-muted', text: c.at ? t('plugins.areas.check_at', { at: fmtDateTime(c.at) }) : t('plugins.areas.check_never') }),
       btn(t('plugins.areas.check_now'), { small: true, ghost: true, icon: I.refresh, action: 'check', onClick: (e) => run(e, {}) })])];
+    if (c.error) out.push(el('p', { class: 'pgx-stg-err', 'data-check-error': a.area, text: t('plugins.areas.check_failed') + ' ' + stgErrorText(c.error) }));
+    else if (c.unclear) out.push(el('p', { class: 'pgx-hint', text: t(c.unclear === 1 ? 'plugins.areas.check_unclear_one' : 'plugins.areas.check_unclear', { count: c.unclear }) }));
     if (c.none) {
       out.push(el('div', { class: 'pgx-area-warn', role: 'alert' }, [
-        el('p', { text: t('plugins.areas.check_none', { target: a.target.label, here: c.here, count: c.missing }) }),
+        el('p', { text: t(c.missing < c.files ? 'plugins.areas.check_most' : 'plugins.areas.check_none', { target: a.target.label, here: c.here, count: c.missing, files: c.files }) }),
         c.here ? btn(t('plugins.areas.check_send'), { small: true, action: 'check-send', onClick: (e) => run(e, { send: true }) }) : null,
       ]));
     } else if (c.lost) {
@@ -1876,6 +1878,7 @@
         if (!res.ok) { toast(res.error, 'error'); return; }
         b.remove();
         if (res.files.length) names.appendChild(el('ul', { class: 'pgx-area-lost' }, res.files.map((f) => el('li', { text: f.path + (f.version ? ' · ' + t('plugins.areas.check_version', { at: fmtDateTime(f.version) }) : '') + ' · ' + P.fmtBytes(f.bytes) }))));
+        if (res.more) names.appendChild(el('p', { text: t('plugins.areas.check_more', { count: res.more }) }));
         const say = (key, n) => { if (n) names.appendChild(el('p', { text: t('plugins.areas.check_' + key + (n === 1 ? '_one' : ''), { count: n }) })); };
         say(res.sealed ? 'sealed' : 'others', res.others);
         say('nobody', res.nobody);

@@ -240,6 +240,16 @@ Readable areas have their scan. It never deletes anything, no file and no entry.
 - **Missing there, still on this server:** the file goes there again.
 - **Missing there and here:** `plugin_media.lost_at`, the entry stays. Found
   again later, the mark goes.
+- **Maybe the wrong disk:** more than half of what was there at the last good
+  look is missing, and no other area is found there either. Files that came
+  after that look do not count: they may lie in the empty folder of a disk that
+  is not mounted. Then nothing is uploaded and nobody told before the
+  administrator answers. What is missing is looked at twice; a folder target
+  with another disk at the end than at the beginning ends the look.
+- **It did not work:** tried again after 15 minutes, then with growing pauses up
+  to a day (`check_retry`), and the page says why. One file or folder that may
+  not be read does not end it: each such file counts as "could not be looked
+  at". With an open finding the next look is after a day, else after a week.
 - **Names** are for whoever owns the file: an administrator sees their own
   (`GET …/media/areas/<area>/missing`), else only how many; of a sealed area
   nobody sees one. Each person is told how many are missing and finds the names

@@ -1343,20 +1343,20 @@ function cacheStats() {
 async function evict(limit = cacheLimit()) {
   let used = cachedBytes().cached;
   if (used <= limit) return 0;
+  // of these areas files are missing, or nobody has looked yet: the copies here may be the last ones
+  const keeps = JSON.stringify([...require('./mediaCheck').keeps()]);
   const cands = db().prepare(`SELECT pm.id, pm.plugin, pm.area, pm.bytes, pm.target_id, pm.remote_key, pm.stored_form, pm.remote_size FROM ${JOIN_SQL}
     WHERE pm.local = 1 AND pm.target_id IS NOT NULL AND pm.missing_since IS NULL AND pm.target_id NOT IN ${AT_RISK_SQL} AND ${IN_PLACE_SQL}
-    ORDER BY COALESCE(pm.accessed_at, pm.created_at) ASC LIMIT 1000`).all();
+      AND NOT (pm.stored_form = 'blocks' AND pm.plugin || '/' || pm.area IN (SELECT value FROM json_each(?)))
+    ORDER BY COALESCE(pm.accessed_at, pm.created_at) ASC LIMIT 1000`).all(keeps);
   const drop = db().prepare('UPDATE plugin_media SET local = 0 WHERE id = ?');
   const s = slicer();
   const deadline = Date.now() + TICK_BUDGET_MS;
   const scan = new Set(); // "plugin/area" where a readable file is not on the target: looked at once
-  const keeps = require('./mediaCheck').keeps();
   let n = 0;
   for (const c of cands) {
     if (used <= limit || Date.now() > deadline) break;
     if (fetching.has(c.id) || atRisk(c.target_id)) continue;
-    // files of this area are missing, or nobody has looked yet: the copies here may be the last ones
-    if (c.stored_form === 'blocks' && keeps.has(`${c.plugin}/${c.area}`)) continue;
     await s.pause();
     if (!(await confirmed(c, scan))) continue;
     if (fetching.has(c.id) || atRisk(c.target_id)) continue;
