@@ -82,7 +82,7 @@ const ROUTE_FOR_EVENT = {
   gateway_update: 'gateways', gateway_flap: 'gateways',
   gateway_state: 'gateways', peer_connection: 'vpn', peer_lifecycle: 'vpn', peer_expired: 'vpn', peer_access_ended: 'vpn',
   route_state: 'services', route_lifecycle: 'services', route_list: 'services',
-  netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways',
+  netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways', home_choice: 'gateways',
   wlan_attack: 'gateways', wlan_outage: 'gateways',
   uplink_state: 'gateways', uplink_backup: 'gateways',
   dhcp_alarm: 'gateways', dhcp_warn: 'gateways', dhcp_state: 'gateways', dhcp_ha: 'gateways',
@@ -154,6 +154,7 @@ function coreContext(type, details) {
   // the notice of its kind (details.dhcpKey)
   // „Haus-Failover“: one notice per home network for the way (LTE / wieder normal), the router address, the volume
   else if ((type === 'house_lte' || type === 'house_normal') && num(d.home)) collapseKey = `house:${num(d.home)}`;
+  else if (type === 'home_choice' && num(d.home)) collapseKey = `home-choice:${num(d.home)}`;
   else if (type === 'house_router' && num(d.home)) collapseKey = `house-router:${num(d.home)}`;
   else if (type === 'house_volume' && num(d.home)) collapseKey = `house-volume:${num(d.home)}`;
   // „Zigbee-Funk“: per gateway and kind (devices, deCONZ / power, channel)
@@ -827,7 +828,7 @@ function wlanUpdate(collapseKey, push) {
 // uplink:<home>); a second gateway switching updates it in place (updateOpen); "wieder normal" ends it
 // like a recovery (rule.recovery, silent by default).
 
-const UPLINK_EVENTS = new Set(['uplink_state', 'uplink_backup', 'dhcp_alarm', 'dhcp_warn', 'dhcp_state', 'dhcp_ha', 'house_state', 'house_router', 'house_volume']);
+const UPLINK_EVENTS = new Set(['home_choice', 'uplink_state', 'uplink_backup', 'dhcp_alarm', 'dhcp_warn', 'dhcp_state', 'dhcp_ha', 'house_state', 'house_router', 'house_volume']);
 
 function uplinkData(lang, p, peerId, recovery, opts = {}) {
   const data = { route: 'gateways' };
@@ -851,7 +852,7 @@ function uplinkNotice({ type, ev, rule, ctx, lang, title, body, details }) {
   }
   return publish({
     eventId: ev.eventId, eventType: type, topic: ev.topic, source: 'system', priority: rule.priority,
-    title: t, body: b, data: uplinkData(lang, p, ctx.peerId, false), collapseKey: ctx.collapseKey,
+    title: t, body: b, data: uplinkData(lang, p, ctx.peerId, false, type === 'home_choice' ? { portal: `/gateways#gw/${ctx.peerId}/dns` } : {}), collapseKey: ctx.collapseKey,
     target: { recipients: rule.recipients },
   }, { rule, route: { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
 }

@@ -27,6 +27,8 @@ const dev = (mac, extra) => ({ mac, ip: '192.168.10.' + (parseInt(mac.slice(-2),
 const report = (g, body) => supertest(app).post('/api/v1/gateway/netwatch').set('Authorization', 'Bearer ' + g.apiToken).send(body).expect(200);
 const admin = (method, g, path) => agent[method]('/api/v1/gateways/' + g.peer.id + path).set('X-CSRF-Token', csrf);
 const rowOf = (g, mac) => db.prepare('SELECT * FROM netwatch_devices WHERE peer_id = ? AND mac = ?').get(g.peer.id, mac);
+/** In one home and made alike before: no question whose device it is (tests/home_choice.test.js). */
+const alikeBefore = () => require('../src/services/settings').set('home_choice', JSON.stringify({ agreed: [{ ids: [a.peer.id, b.peer.id], at: Date.now() }] }));
 const notices = () => db.prepare("SELECT COUNT(*) AS n FROM activity_log WHERE event_type = 'netwatch_new_device'").get().n;
 
 function clearDevices() {
@@ -186,6 +188,7 @@ describe('merge over the home network (reconcileHomes)', () => {
   }
 
   it('the guest decided last wins — without the owner of the other row', () => {
+    alikeBefore();
     const t0 = Date.now() - 10 * MIN;
     insert(a, VISITOR2, { owner_user_id: annaId, presence: 1, status: 'known', decided_at: t0 });
     insert(b, VISITOR2, { name: 'Handy Besuch', guest: 1, status: 'known', decided_at: t0 + MIN });
@@ -202,6 +205,7 @@ describe('merge over the home network (reconcileHomes)', () => {
   });
 
   it('a person decided later than the guest: the guest mark goes', () => {
+    alikeBefore();
     const t0 = Date.now() - 10 * MIN;
     insert(a, VISITOR2, { guest: 1, status: 'known', decided_at: t0 });
     insert(b, VISITOR2, { owner_user_id: annaId, status: 'known', decided_at: t0 + MIN });

@@ -428,7 +428,7 @@ async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
     let now = null;
     try { now = await (before ? place.asOf(version, look) : look()); is = store.canonical(now); } catch { is = null; }
     // the gateways of a home are not alike (changes/filter.js): nothing is done until they are, whoever changed what
-    if (now && now.differs === true) throw new McpError('home_differs', { step: s.n });
+    if (now && now.differs === true) throw new McpError(now.home && require('../homeChoice').open(now.home[0]) ? 'home_choice' : 'home_differs', { step: s.n });
     // the update may be the reason as well: nobody is told that somebody changed something
     if (is !== s.after) throw new McpError(before ? 'cannot_compare' : 'changed_since', { step: s.n });
   }

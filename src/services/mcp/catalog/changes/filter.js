@@ -28,7 +28,8 @@ function filterOf(g, piece) {
   const ids = homeOf(g);
   return { at: gateway(g), home: ids, differs: new Set(ids.map((id) => JSON.stringify(dns().get(id)))).size > 1, s: dns().get(g) };
 }
-const alike = (now) => { if (now.differs) throw new McpError('home_differs'); };
+// not alike: a person has to say which one holds, or it is only a moment
+const alike = (now) => { if (now.differs) throw new McpError(require('../../../homeChoice').open(now.home[0]) ? 'home_choice' : 'home_differs'); };
 const target = (now, piece) => `dns:${now.home[0]}:${piece}`;
 /** What is true for every change of it: takes effect only when it is on, and goes for the whole home. */
 const general = (g, now) => [...(dns().get(g).enabled ? [] : ['dns_is_off']), ...(now.home.length > 1 ? ['dns_whole_home'] : [])];

@@ -240,6 +240,11 @@ network. For phones and laptops connected by VPN the server filters itself –
 with the plugin "DNS-Schutz"; see [DNS protection](#dns-protection). A profile
 can hold for both.
 
+**A second gateway at home:** The filter goes for all gateways of the home network. If both were
+set up differently before, the tab “DNS filter” asks: “Which ad filter holds at home?” Until you
+choose, each gateway keeps its own. What is replaced is kept for a week, “Bring back” returns it.
+A device that belongs to different people on the two of them is part of the same choice.
+
 ## VPN names in the home network
 
 **What for:** Every VPN device has a name, for example

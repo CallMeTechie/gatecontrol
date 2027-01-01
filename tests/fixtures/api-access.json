@@ -551,6 +551,8 @@
   "POST /gateways/:id/dhcp/start": "+abcfccccccccccccfce",
   "POST /gateways/:id/dhcp/stop": "+abcfccccccccccccfce",
   "POST /gateways/:id/discover": "+abc+cccccccccccc+ce",
+  "POST /gateways/:id/dns/home-choice": "+abcfccccccccccccfce",
+  "POST /gateways/:id/dns/home-choice/restore": "+abcfccccccccccccfce",
   "POST /gateways/:id/dns/profiles": "+abcfccccccccccccfce",
   "POST /gateways/:id/dns/test": "+abcfccccccccccccfce",
   "POST /gateways/:id/house/disable": "+abcfccccccccccccfce",

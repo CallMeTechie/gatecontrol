@@ -656,7 +656,7 @@ describe('notification catalogue', () => {
     const notifications = require('../src/services/notifications');
     const g = notifications.CATALOGUE.find((x) => x.id === 'network');
     // phase 3b adds dns_filter (tests/gateway_dns.test.js), the backup line uplink_state/uplink_backup (tests/uplink_failover.test.js), the DHCP role dhcp_alarm/dhcp_warn/dhcp_state and its failover dhcp_ha (tests/home_dhcp.test.js), the house failover house_state/house_router/house_volume (tests/home_failover.test.js)
-    assert.deepEqual(g.events.map((e) => e.id), ['netwatch_new_device', 'inet_outage', 'ups_state', 'dns_filter', 'uplink_state', 'uplink_backup', 'dhcp_alarm', 'dhcp_warn', 'dhcp_state', 'dhcp_ha', 'house_state', 'house_router', 'house_volume']);
+    assert.deepEqual(g.events.map((e) => e.id), ['netwatch_new_device', 'inet_outage', 'ups_state', 'dns_filter', 'home_choice', 'uplink_state', 'uplink_backup', 'dhcp_alarm', 'dhcp_warn', 'dhcp_state', 'dhcp_ha', 'house_state', 'house_router', 'house_volume']);
     const c = require('../src/services/notify/constants');
     assert.ok(c.CORE_TOPICS.includes('network'));
     assert.ok(c.ADMIN_ONLY_TOPICS.has('network'));
