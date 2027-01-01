@@ -6,6 +6,7 @@ const portalConfig = require('../../../services/portalConfig');
 const settings = require('../../../services/settings');
 const peers = require('../../../services/peers');
 const clientPolicy = require('../../../services/clientPolicy');
+const installation = require('../../../services/installation');
 
 const router = Router();
 
@@ -37,7 +38,7 @@ function householdInfo(req) {
 // GET /api/v1/client/ping — health check, confirms auth works.
 router.get('/ping', (req, res) => {
   const { version } = require('../../../../package.json');
-  res.json({ ok: true, version, timestamp: new Date().toISOString() });
+  res.json({ ok: true, version, timestamp: new Date().toISOString(), ...installation.forDevice(req) });
 });
 
 // GET /api/v1/client/permissions — scopes/permissions of the current token.
@@ -61,6 +62,8 @@ router.get('/permissions', (req, res) => {
       rdp: hasScope('client:rdp') && hasFeature('remote_desktop'),
     },
     scopes,
+    // which installation this is (services/installation.js); missing: not known
+    ...installation.forDevice(req),
     // a narrow key for the VPN service of a PC can be fetched (POST /client/service-key)
     serviceKey: req.tokenAuth === true && req.tokenPeerId != null,
     // DNS protection of the VPN devices: null, or the plugin that serves the apps

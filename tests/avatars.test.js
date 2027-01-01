@@ -275,6 +275,9 @@ describe('client API /api/v1/client/me/*', () => {
     // since the user profile the answer carries the profile, too (tests/user_profile.test.js)
     assert.equal(r.body.profile.userId, anna);
     delete r.body.profile;
+    // … and which installation this is (tests/client_installation.test.js)
+    assert.match(r.body.installation, /^[0-9a-f]{64}$/);
+    delete r.body.installation;
     assert.deepEqual(r.body, {
       ok: true,
       user: { id: anna, name: 'Anna Berg', initials: 'AB', color: def.key, colorHex: def.hex, avatarUrl: null },
