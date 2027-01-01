@@ -139,6 +139,16 @@ function fmt(args) {
 const EventEmitter = require('node:events');
 const sockets = new Map();
 
+/**
+ * A connection of the host failed. Who listens for 'error' gets it. Without a listener the event would end the whole process: then the
+ * host writes it down (runtime.js 'unheard') and the connection is closed; 'close' comes as always.
+ */
+function connectionError(c, kind, m, text, close) {
+  if (c.listenerCount('error')) { c.emit('error', Object.assign(new Error(m.error || text), { code: 'ERR_NET' })); return; }
+  send({ t: 'unheard', kind, id: c.id, code: m.code });
+  close();
+}
+
 class PluginSocket extends EventEmitter {
   constructor(id, info) {
     super();
@@ -161,7 +171,7 @@ function onSocketEvent(m) {
   if (!s) return;
   if (m.ev === 'data') s.emit('data', Buffer.from(String(m.b64 || ''), 'base64'));
   else if (m.ev === 'timeout') s.emit('timeout');
-  else if (m.ev === 'error') s.emit('error', Object.assign(new Error(m.error || 'socket error'), { code: 'ERR_NET' }));
+  else if (m.ev === 'error') connectionError(s, 'socket', m, 'socket error', () => s.destroy());
   else if (m.ev === 'close') { s.closed = true; sockets.delete(m.id); s.emit('close'); }
 }
 
@@ -187,7 +197,7 @@ function onWebSocketEvent(m) {
   const w = websockets.get(m.id);
   if (!w) return;
   if (m.ev === 'message') w.emit('message', typeof m.b64 === 'string' ? Buffer.from(m.b64, 'base64') : String(m.text || ''));
-  else if (m.ev === 'error') w.emit('error', Object.assign(new Error(m.error || 'websocket error'), { code: 'ERR_NET' }));
+  else if (m.ev === 'error') connectionError(w, 'websocket', m, 'websocket error', () => w.close());
   else if (m.ev === 'close') { w.closed = true; websockets.delete(m.id); w.emit('close', m.code, m.reason || ''); }
 }
 

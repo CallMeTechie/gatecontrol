@@ -1028,7 +1028,10 @@ Buffer)` and `close(code, reason)`. Options: `headers` (the handshake headers
 `timeoutMs` (handshake, ≤ 30 s). Limits: 8 open WebSockets per plugin, 256 KB
 per message sent, 1 MB per message received, 200 messages per second from the
 server (more closes the connection with 1008); all of them close when the
-plugin process ends. A plugin that also runs on older versions checks
+plugin process ends. An `error` is followed by `close`. Without a listener for
+`error` the connection is closed and the failure stands in the plugin's log
+(the same for sockets); in older versions it ended the plugin process, so
+listen for it. A plugin that also runs on older versions checks
 `typeof gc.http.websocket === 'function'` first.
 
 The install step *Berechtigungen* shows this in plain words, e.g.

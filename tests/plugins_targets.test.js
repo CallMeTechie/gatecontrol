@@ -219,6 +219,23 @@ describe('assigned by the administrator', () => {
       assert.match(http2.body.error, /does not allow HTTP/);
     } finally { netPolicy._setTestPrivateForTest(null); srv.close(); }
   });
+  it('TCP: the other side breaks it off and the plugin does not listen for the error: the plugin goes on, and its log says so', async (t) => {
+    const srv = net.createServer((s) => { s.on('error', () => {}); s.on('data', () => s.resetAndDestroy()); });
+    const ok = await new Promise((r) => { srv.once('error', () => r(false)); srv.listen(6444, '127.0.0.1', () => r(true)); });
+    if (!ok) { t.skip('port 6444 in use'); return; }
+    netPolicy._setTestPrivateForTest(['127.0.0.1']);
+    try {
+      await assign('device', [{ kind: 'peer', peerId: peer('Heizung', '127.0.0.1') }]).expect(200);
+      await call('/tcp', { target: 'device', send: 'x' });
+      await new Promise((r) => { setTimeout(r, 200); });
+      const { crashes, state } = require('../src/services/plugins/runtime').info('hello');
+      assert.deepEqual([crashes, state], [0, 'running']);
+      const l = require('../src/db/connection').getDb().prepare("SELECT message FROM plugin_logs WHERE message LIKE '%does not listen%'").all();
+      assert.equal(l.length, 1);
+      assert.match(l[0].message, /\(hello\): socket failed \(ECONNRESET\)/);
+      assert.doesNotMatch(l[0].message, /127\.0\.0\.1|6444/);
+    } finally { netPolicy._setTestPrivateForTest(null); srv.close(); }
+  });
   it('local discovery needs the administrator’s grant and declared ports', async (t) => {
     let r = await call('/discover', { ports: [6445] }).expect(502);
     assert.match(r.body.error, /not granted/);

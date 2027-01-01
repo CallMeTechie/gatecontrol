@@ -81,10 +81,11 @@ module.exports = {
           const out = await new Promise((resolve) => {
             const got = [];
             let closed = null;
-            const done = () => resolve({ got, closed });
+            let failed = null;
+            const done = () => resolve({ got, closed, ...(failed ? { failed } : {}) });
             ws.on('message', (m) => { got.push(Buffer.isBuffer(m) ? { b64: m.toString('base64') } : m); if (got.length >= want && !req.body.waitClose) done(); });
             ws.on('close', (code, reason) => { closed = { code, reason }; done(); });
-            ws.on('error', () => {}); // 'close' follows; an 'error' nobody listens to ends the process
+            if (!req.body.deaf) ws.on('error', (e) => { failed = e.code; }); // 'close' follows; an 'error' nobody listens to ends the process
             setTimeout(done, 2000);
             for (const s of req.body.send || []) ws.send(typeof s === 'string' ? s : Buffer.from(String(s.b64), 'base64')).catch((e) => got.push({ sendError: e.code || e.message }));
           });
