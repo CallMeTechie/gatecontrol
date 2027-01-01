@@ -29,7 +29,7 @@ const { slice } = require('../streams');
 
 const BIN = process.env.GC_SMBCLIENT || 'smbclient';
 const OP_TIMEOUT_MS = 60 * 1000;
-// how much smbclient may say: an answer, a list of files
+// how much smbclient may say: an answer, a list of files (about two million)
 const SHORT_OUT = 4 * 1024 * 1024;
 const LONG_OUT = 256 * 1024 * 1024;
 
@@ -128,8 +128,8 @@ function create(cfg, secret) {
       const statuses = checked.match(/NT_STATUS_[A-Z_]+/g) || [];
       const bad = statuses.find((s) => !allow.includes(s));
       if (bad) throw new StorageError(codeOf(bad), `${bad}`);
-      // half a list would read as if the rest had been deleted
-      if (long && size > LONG_OUT) throw new StorageError('protocol', 'too many files');
+      // never half of it: what a list does not name counts as not there
+      if (size > (long ? LONG_OUT : SHORT_OUT)) throw new StorageError('protocol', 'smbclient said too much');
       if (cut) return { out: text, side: null, cut };
       if (res.code !== 0) throw new StorageError('failed', `smbclient exited with ${res.code}`);
       return { out: text, side: side ? await side : null };
@@ -245,7 +245,11 @@ function create(cfg, secret) {
   // one line of `ls`: name (may hold spaces), attributes, size, date
   const LS_RE = /^ {2}(.+?)\s+([A-Za-z]*)\s+(\d+)\s+(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4})\s*$/;
 
-  /** Every file below `prefix` (recurse ls) → [{ key, size, mtime }]; [] when the folder is missing. */
+  /**
+   * Every file below `prefix` (recurse ls) → [{ key, size, mtime }]; [] with `none` when the folder is missing. Half of a list is an error,
+   * never a list: what it does not name counts as not there.
+   * max, within (ms): then it stops and `more` of the list says so — only to show how many there are (plugins/mediaFound.js), never to compare.
+   */
   async function list(prefix, { max = Infinity, within = null } = {}) {
     const rel = String(prefix || '').replace(/^\/+|\/+$/g, '');
     const start = smbPath(rel);
@@ -253,8 +257,13 @@ function create(cfg, secret) {
     try {
       r = await run(['recurse ON', 'prompt OFF', `ls ${q((start ? start + '\\' : '') + '*')}`], { long: true, within, allow: ['NT_STATUS_NO_SUCH_FILE'] });
     } catch (e) {
-      if (e.code === 'not_found') return [];
-      throw e;
+      if (e.code !== 'not_found') throw e;
+      const there = (p) => run([`cd ${q(p)}`]).then(() => true, (x) => { if (x.code === 'not_found') return false; throw x; });
+      // one of its folders went while it was read
+      if (!start || await there(start)) throw new StorageError('failed', 'the list ends early');
+      // the share, or the target's own folder in it
+      if (root.length ? !(await there(root.join('\\'))) : await run(['ls']).then(() => false)) throw e;
+      return Object.assign([], { none: true });
     }
     const rootLen = root.length ? root.join('\\').length + 1 : 0;
     const out = [];
