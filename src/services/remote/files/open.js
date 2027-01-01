@@ -35,6 +35,8 @@ function serverScript(start, none, paths = module.exports._paths || SERVER_PATHS
 /**
  * Open a channel and hand it to `use` within the callback of ssh2: the end of a short command arrives in the same
  * moment and would be lost a tick later. A channel that opens after `timeoutMs` is closed at once.
+ * exec: "exec_refused" only when the device says why it opens no channel (ssh2: err.reason; no more sessions allowed). The channel
+ * was there and nothing started in it (no room for another process), or it just closed: "exec_failed", which is no answer.
  */
 function channel(client, how, arg, timeoutMs, use) {
   return new Promise((resolve, reject) => {
@@ -47,7 +49,7 @@ function channel(client, how, arg, timeoutMs, use) {
       client[how](arg, (err, ch) => {
         done();
         if (late) { if (ch) { ch.on('error', () => {}); try { ch.close(); } catch { /* closed */ } } return; }
-        if (err) reject(new SftpError(how === 'subsys' ? 'no_sftp' : 'exec_refused')); else resolve(use(ch));
+        if (err) reject(new SftpError(how === 'subsys' ? 'no_sftp' : Number.isInteger(err.reason) ? 'exec_refused' : 'exec_failed')); else resolve(use(ch));
       });
     } catch { done(); reject(new SftpError('closed')); }
   });
@@ -73,7 +75,7 @@ async function openPlain(client, { timeoutMs = START_MS } = {}) {
  *   no_sudo           the account may not use sudo       sudo_limited      sudo allows other commands only
  *   account_locked    the device says so, or refuses without a question
  *   sudo_tty          sudo only in a terminal            sudo_missing      no sudo on the device
- *   no_sftp           no sftp-server on the device       sudo_failed | timeout | closed | exec_refused
+ *   no_sftp           no sftp-server on the device       sudo_failed | timeout | closed | exec_refused | exec_failed
  * err.sent: true — the password was written before it failed. Then the device may have counted a wrong login.
  */
 async function openRoot(client, o) {

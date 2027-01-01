@@ -176,9 +176,40 @@ module.exports = (ctx) => {
             await ctx.shot(m, '54-admin-phone-bin-unread-' + theme, false);
             step(`files as administrator on a phone (${theme}): the bin of an account that cannot be read says so`, await wide(m) <= 0 && await m.getByText('Beende „Als Administrator“ und starte es neu.').isVisible());
             await m.unroute('**/do', gone);
+            // not in order: what root has there is still listed, with the reason above it
+            const spoilt = async (r) => { if (r.request().postDataJSON().op === 'bin') await r.fulfill({ json: { ok: true, more: false, items: [{ id: 'Yg.1', name: 'bild.png', from: '/home/kim/web', at: Date.now() - 3600e3, own: true, type: 'file', size: 5, whose: 'root' }], unread: 'account_trash' } }); else await r.fallback(); };
+            await m.route('**/do', spoilt);
+            await m.getByRole('button', { name: 'Neu laden' }).click();
+            await m.getByText('Der Papierkorb dieses Kontos hat unsichere Rechte, oder etwas anderes liegt an seiner Stelle.').waitFor();
+            await ctx.shot(m, '54-admin-phone-bin-spoilt-' + theme, false);
+            step(`files as administrator on a phone (${theme}): the bin of an account that is not in order, and the one of root below it`, await wide(m) <= 0 && await m.locator('.rf-row.is-bin').count() === 1 && await m.getByRole('button', { name: 'Papierkorb leeren' }).count() === 0 && await m.getByRole('button', { name: /bild\.png.*endgültig|endgültig.*bild\.png/ }).count() === 1);
+            await m.unroute('**/do', spoilt);
             await m.unroute('**/do', h);
             await m.getByRole('button', { name: 'Zu den Dateien' }).click();
             await row(m, 'kontakt.html').waitFor();
+            // uploaded with the rights of the account: what it could not do is said
+            let bin = true;
+            const up = async (r) => {
+              const { op, name } = r.request().postDataJSON();
+              if (op === 'upload') await r.fulfill(bin ? { json: { ok: true, upload: 'a1', part: 1e6, name } } : { status: 409, json: { ok: false, error: 'no_own_trash' } });
+              else if (op === 'upload_finish') await r.fulfill({ json: { ok: true, id: 'YQ', group: 1 } });
+              else if (op === 'upload_cancel') await r.fulfill({ json: { ok: true } });
+              else await r.fallback();
+            };
+            await m.route('**/do', up);
+            const send = async () => {
+              await m.locator('input[type=file]').first().setInputFiles({ name: 'leer.txt', mimeType: 'text/plain', buffer: Buffer.alloc(0) });
+              await dlg(m).getByRole('button', { name: 'Hochladen' }).click(); // whose it shall be
+            };
+            await send();
+            await dlg(m).getByText('Eine Datei gehört jetzt zu einer anderen Gruppe als vorher.').waitFor();
+            await ctx.shot(m, '54-admin-phone-upload-group-' + theme, false);
+            await dlg(m).getByRole('button', { name: 'Schließen' }).click();
+            bin = false;
+            await send();
+            await m.getByText('Hier gibt es keinen Papierkorb, deshalb lässt sich die alte Datei nicht ersetzen.').waitFor();
+            step(`files as administrator on a phone (${theme}): a group that could not stay, and an account without a bin, are said after an upload`, await wide(m) <= 0);
+            await m.unroute('**/do', up);
           }
           // what the device would say to a system folder and without a bin: answered here
           const asked = [];
