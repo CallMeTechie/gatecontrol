@@ -591,6 +591,147 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         if (way0.bin) { await w.rootOn(PW); a = w.root; assert.equal(at(c, 'x')[3], 'alt', 'the next administrator brings it back, over a new channel of the account'); assert.ok(log.some(([x, d]) => x === 'restore' && d.by === 'gcwkim'), JSON.stringify(log)); } else { await end(); await area(); }
       });
 
+      const paste = async (from, n, to, o = {}) => {
+        const { job } = await a.paste(id(from), [].concat(n).map(id), id(to), o);
+        for (;;) { const r = await a.pasteGo(job); if (r.state === 'done') return r; assert.notEqual(r.state, 'ask'); }
+      };
+      const own = (f) => { const q = fs.lstatSync(f); return [q.uid, q.gid, (q.mode & 0o7777).toString(8)]; };
+      const scene = (n) => list.find((x) => x.name === n);
+
+      it('copied and moved, from every kind of folder to every other: over which channel, whose it is, and into whose bin the original goes', async () => {
+        const kim6 = scene('6 the home');
+        const tom6 = scene('6 in a closed home');
+        const closed = p('nurroot');
+        fs.mkdirSync(closed, { mode: 0o755 });
+        const inner = path.join(kim6.dir, 'ziel');
+        fs.mkdirSync(inner); fs.chownSync(inner, kim6.owner.uid, kim6.owner.gid);
+        const kim = [kim6.owner.uid, kim6.owner.gid];
+        const tom = [tom6.owner.uid, tom6.owner.gid];
+        // from, whose the file is, to, whose the copy is, by which channel, is that said
+        const cases = [
+          [kim6.dir, kim, inner, kim, 'gcwkim', 0], [kim6.dir, kim, tom6.dir, tom, 'gcwtom', 1], [closed, [0, 0], inner, kim, 'gcwkim', 1],
+          [kim6.dir, kim, closed, kim, undefined, 0], [closed, kim, inner, kim, 'gcwkim', 0],
+          // of somebody else in the folder of an account: it could have put it there, every owner stays
+          [kim6.dir, [0, 0], inner, [0, 0], undefined, 0], [kim6.dir, [0, 0], tom6.dir, [0, 0], undefined, 0], [kim6.dir, tom, inner, tom, undefined, 0],
+        ];
+        for (const [from, whose, to, will, by, given] of cases) {
+          for (const move of [false, true]) {
+            for (const dir of [false, true]) {
+              const said = `${from} ${whose} → ${to} move ${move} dir ${dir}`;
+              const f = path.join(from, 'd');
+              const all = dir ? [f, path.join(f, 'x'), path.join(f, 'u'), path.join(f, 'u', 'y')] : [f];
+              if (dir) { fs.mkdirSync(f); fs.writeFileSync(all[1], 'x'); fs.mkdirSync(all[2]); fs.writeFileSync(all[3], 'y'); } else fs.writeFileSync(f, 'inhalt');
+              for (const q of all) { fs.chownSync(q, ...whose); fs.chmodSync(q, fs.statSync(q).isDirectory() ? 0o755 : 0o640); }
+              log.length = 0;
+              const r = await paste(from, 'd', to, { move });
+              assert.deepEqual([r.error, r.failed, r.done.length], [undefined, [], 1], `${said} ${JSON.stringify(r)}`);
+              const t = path.join(to, 'd');
+              for (const q of all) assert.deepEqual(own(path.join(t, path.relative(f, q))).slice(0, 2), will, said);
+              if (!dir) assert.equal(fs.readFileSync(t, 'utf8'), 'inhalt');
+              assert.equal(fs.existsSync(f), !move || !!r.kept.length, said);
+              const line = log.find(([x]) => x === (move ? 'move' : 'copy'));
+              // moving within the folders of one account is a rename of it, whosever the file is
+              const within = move && !dir && from === kim6.dir && to === inner;
+              assert.equal(line && line[1].by, within ? 'gcwkim' : by, `${said} ${JSON.stringify(log)}`);
+              if (!within && !(dir && move)) assert.equal(!!r.given, !!given, said);
+              for (const q of [f, t]) fs.rmSync(q, { recursive: true, force: true });
+              for (const q of [from, to]) assert.deepEqual(fs.readdirSync(q).filter((x) => x.startsWith('.gc-')), [], said);
+            }
+          }
+        }
+        fs.rmSync(inner, { recursive: true });
+      });
+
+      it('a secret of root is never readable in a copy for the account that could have slipped it in', async () => {
+        const c = scene('6 everybody may write as well');
+        const closed = p('nurroot');
+        const kim = world.id.gcwkim;
+        const t = path.join(world.home('gcwkim'), 'ziel');
+        fs.mkdirSync(t); fs.chownSync(t, kim.uid, kim.gid);
+        fs.writeFileSync(path.join(closed, 'geheim'), 'geheim', { mode: 0o600 });
+        const reads = (f) => { const q = fs.lstatSync(f); return q.uid === kim.uid || !!(q.mode & 0o004) || (q.gid === kim.gid && !!(q.mode & 0o040)); };
+        // a folder of the account is exchanged for a link to the closed one at any request, for good and for a moment
+        for (const back of [0, 2]) {
+          let k = 1;
+          for (; k < 400; k++) {
+            fs.rmSync(c.dir, { recursive: true, force: true }); fs.mkdirSync(c.dir); fs.chownSync(c.dir, kim.uid, kim.gid); fs.chmodSync(c.dir, 0o777);
+            put(c, 'geheim', 'harmlos');
+            fs.rmSync(path.join(t, 'geheim'), { force: true });
+            const s = await a.accounts.get({ ...c.owner, groups: [c.owner.gid], home: Buffer.from(world.home(c.owner.name)) });
+            let n = 0;
+            const undo = [a.sftp, s].map((x) => { const { _ask } = x; x._ask = (...y) => { n++; if (n === k) { fs.renameSync(c.dir, c.dir + '-e'); fs.symlinkSync(closed, c.dir); } if (back && n === k + back && fs.existsSync(c.dir + '-e')) { fs.unlinkSync(c.dir); fs.renameSync(c.dir + '-e', c.dir); } return _ask.apply(x, y); }; return () => { x._ask = _ask; }; });
+            const code = await codeOf(ok(paste(c.dir, 'geheim', t)));
+            undo.forEach((u) => u());
+            if (fs.existsSync(c.dir + '-e')) { fs.unlinkSync(c.dir); fs.renameSync(c.dir + '-e', c.dir); }
+            const f = path.join(t, 'geheim');
+            if (fs.existsSync(f) && fs.readFileSync(f, 'utf8') === 'geheim') assert.ok(!reads(f), `request ${k}, back ${back}: ${code} ${own(f)}`);
+            assert.equal(fs.readFileSync(path.join(closed, 'geheim'), 'utf8'), 'geheim');
+            if (n < k) { assert.equal(code, 'ok'); break; }
+          }
+          assert.ok(k > 10 && k < 400, String(k));
+        }
+        fs.rmSync(t, { recursive: true });
+      });
+
+      it('a group the account may not set: the copy says it, and its own group may do no more than everybody', async () => {
+        const c = scene('6 the home');
+        const t = path.join(c.dir, 'ziel');
+        fs.mkdirSync(t); fs.chownSync(t, c.owner.uid, c.owner.gid);
+        const f = put(c, 'g'); fs.chownSync(f, c.owner.uid, world.id.gcwtom.gid); fs.chmodSync(f, 0o664);
+        const r = await ok(paste(c.dir, 'g', t));
+        assert.deepEqual([r.group, own(path.join(t, 'g'))], [1, [c.owner.uid, c.owner.gid, '644']]);
+        fs.rmSync(t, { recursive: true }); fs.rmSync(f);
+      });
+
+      it('downloaded and packed: what is the account’s comes over its channel; a file that hangs costs only that one', async () => {
+        const c = scene('6 the home');
+        const read = async (key) => { const d = await a.downloadTake(key); const b = []; for await (const x of d.body) b.push(x); return Buffer.concat(b); };
+        put(c, 'mein', 'inhalt');
+        fs.writeFileSync(path.join(c.dir, 'fremd'), 'root');
+        log.length = 0;
+        assert.equal((await read((await a.downloadAsk(id(c.dir), id('mein'))).download)).toString(), 'inhalt');
+        assert.equal((await read((await a.downloadAsk(id(c.dir), id('fremd'))).download)).toString(), 'root');
+        assert.deepEqual(log.filter(([x]) => x === 'download').map(([, d]) => d.by), ['gcwkim', undefined]);
+        const zip = async () => read((await a.zipAsk(id(c.dir), [id('mein'), id('fremd')], { seen: ['file', 'file'] })).download);
+        assert.ok((await zip()).includes(Buffer.from('fremd')));
+        // exchanged for a pipe between the look and the opening: its own channel waits for nobody, and is closed
+        const s = await a.accounts.get({ ...c.owner, groups: [c.owner.gid], home: Buffer.from(c.dir) });
+        const { openFile } = s;
+        s.timeoutMs = 300;
+        s.openFile = (...x) => { const f = path.join(c.dir, 'mein'); fs.rmSync(f, { force: true }); spawnSync('mkfifo', [f]); fs.chownSync(f, c.owner.uid, c.owner.gid); return openFile.apply(s, x); };
+        assert.equal(await codeOf(a.downloadAsk(id(c.dir), id('mein')).then((x) => read(x.download))), 'account_lost');
+        assert.ok(!a.sftp.closed && s.closed);
+        assert.equal((await read((await a.downloadAsk(id(c.dir), id('fremd'))).download)).toString(), 'root');
+        for (const n of ['mein', 'fremd']) fs.rmSync(path.join(c.dir, n));
+        await end(); await area();
+      });
+
+      it('the channel ends in the middle of copying and moving: said for that entry, others go on, the original is there', async () => {
+        const c = scene('6 the home');
+        const o = scene('6 in a closed home');
+        const closed = p('nurroot');
+        for (const move of [false, true]) {
+          for (const k of [1, 4, 9, 15, 22, 30]) {
+            put(c, 'x', 'alt'); fs.writeFileSync(path.join(closed, 'r'), 'root');
+            const s = await a.accounts.get({ ...o.owner, groups: [o.owner.gid], home: Buffer.from(world.home(o.owner.name)) });
+            const { _ask } = s;
+            let n = 0;
+            s._ask = (...y) => { if (++n === k) s.close(); return _ask.apply(s, y); };
+            const r = await paste(c.dir, 'x', o.dir, { move });
+            s._ask = _ask;
+            const t = path.join(o.dir, 'x');
+            const said = `move ${move} request ${k}: ${JSON.stringify(r)}`;
+            if (n >= k) assert.ok(!r.error && r.failed.every((f) => f.code === 'account_lost') && (r.failed.length === 1 || r.done.length === 1), said);
+            assert.ok(fs.existsSync(path.join(c.dir, 'x')) || fs.readFileSync(t, 'utf8') === 'alt', said);
+            if (fs.existsSync(t)) assert.equal(fs.readFileSync(t, 'utf8'), 'alt', said);
+            assert.ok(!a.sftp.closed, said);
+            await ok(paste(closed, 'r', c.dir));
+            for (const f of [path.join(c.dir, 'x'), path.join(c.dir, 'r'), t]) fs.rmSync(f, { force: true });
+            await end(); await area();
+          }
+        }
+      });
+
       it('its home open to others: no bin of its own, the page may ask, and never the one of root', async () => {
         const c = list.find((x) => x.name === '6 everybody may write as well');
         const home = world.home('gcwkim');
