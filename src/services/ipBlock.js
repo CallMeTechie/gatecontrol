@@ -799,13 +799,13 @@ function exportBackup() {
   return activeBans().filter((b) => b.manual).map((b) => ({ ip: b.ip, reason: b.reason, detail: b.detail, created_at: b.created_at, expires_at: b.expires_at }));
 }
 
-/** publish: false inside a transaction; then rebuild() once it is through */
-function restoreBackup(list, { publish = true } = {}) {
+/** publish: false inside a transaction; then rebuild() once it is through. skip(reason, name): one that is not taken over */
+function restoreBackup(list, { publish = true, skip = () => {} } = {}) {
   if (!Array.isArray(list)) return 0;
   let n = 0;
   for (const b of list) {
     const p = parseAddress(b && b.ip);
-    if (!p) continue;
+    if (!p) { skip('no address', b && b.ip); continue; }
     const exp = b.expires_at == null ? null : Number(b.expires_at);
     if (exp != null && !(exp > now())) continue;
     db().prepare(`INSERT OR REPLACE INTO ip_blocks (ip, manual, level, reason, detail, hits, created_at, expires_at, created_by)

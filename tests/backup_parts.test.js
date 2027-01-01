@@ -73,6 +73,38 @@ describe('parts that do not come back', () => {
     assert.deepEqual([r.missing, n('api_tokens')], [[{ what: 'api_tokens', names: ['App'], count: 1 }], 0]);
   });
 
+  /** One row of each kind that cannot be taken over → [what, change, name] */
+  const ODD = [
+    ['user_phones', (d) => { d.user_phones[0].kind = 'x'; }, 'kim'], ['user_emails', (d) => { d.user_emails[0].state = 'x'; }, 'kim'], ['user_places', (d) => { d.user_places[0].lat = 900; d.user_place_usage = []; }, 'kim'],
+    ['user_avatars', (d) => { d.user_avatars[0].avatar_id = 'x'; }, 'kim'], ['users', (d) => { d.users.push({ username: 'leer', password_hash: '' }); }, 'leer'],
+    ['groups', (d) => { d.groups.push({ group_ref: 99, name: 'ohne Art' }); }, 'ohne Art'], ['group_members', (d) => { d.group_members.push({ group_ref: 1, user_name: 'weg' }); }, 'weg'], ['group_invites', (d) => { d.group_invites[0].token_hash = 'x'; }],
+    ['directories', (d) => { d.directories.push({ directory_ref: 99, name: 'ohne Art' }); }, 'ohne Art'], ['directory_links', (d) => { Object.assign(d.directory_links[0], { user_ref: 9999, user_name: 'weg' }); }, 'weg'], ['directory_conflicts', (d) => { d.directory_conflicts[0].external_id = ''; }],
+    ['storage_targets', (d) => { d.storage_targets[0].kind = 'x'; }, 'Platte'], ['gateway_meta', (d) => { d.gateway_meta.push({ ...d.gateway_meta[0], peer_name: 'weg' }); }, 'weg'], ['api_tokens', (d) => { d.api_tokens[0].peer_name = 'weg'; }, 'App'],
+    ['gateway_locations', (d) => { d.gateway_locations.push({}); }], ['tags', (d) => { d.tags.push({}); }], ['peer_owner', (d) => { d.peers.find((p) => p.name === 'altes-handy').user_id = 9999; }, 'altes-handy'],
+    ['route_auth', (d) => { d.route_auth.push({ ...d.route_auth[0], route_domain: 'weg.example.com' }); }, 'weg.example.com'], ['route_peer_acl', (d) => { d.routes[0].acl_peer_names = ['weg']; }, 'app.example.com'], ['route_group_acl', (d) => { d.routes[0].group_refs = [9999]; }, 'app.example.com'],
+    ['remote_vault', (d) => { d.remote_vault[0].handle = 'x'; }], ['remote_host_keys', (d) => { d.remote_host_keys[0].sha256 = 'x'; }, 't1'], ['core_key_lines', (d) => { d.core_key_lines[0].kind = 'x'; }, 'gc'],
+    ['ip_blocks', (d) => { d.security.ip_blocks_manual.push({ ip: 'quatsch' }); }, 'quatsch'], ['scan_exceptions', (d) => { d.security.scan_exceptions = [{ sha256: 'x', name: 'datei' }]; }, 'datei'], ['route_guard_acks', (d) => { d.security.route_guard_acks = [{ domain: 'weg.example.com', kind: 'x' }]; }, 'weg.example.com'],
+    ['ai', (d) => { d.ai = { providers: [{ id: 'gibtsnicht' }], policy: [] }; }, 'gibtsnicht'], ['settings', (d) => { d.settings.push({ key: 'a b', value: '1' }); }, 'a b'],
+    ['builtin', (d) => { d.builtin_integrations = { ...d.builtin_integrations, midea_device_owners: [{ midea_device_id: 1, user_name: 'weg' }] }; }, 'weg'],
+  ];
+  for (const [what, change, name] of ODD) {
+    it(`${what}: a row that does not fit is named, the rest comes back`, async () => {
+      fresh();
+      const b = copy(whole);
+      change(b.data);
+      assert.deepEqual((await backup.restoreBackup(b)).missing, [{ what, names: name ? [name] : [], count: 1 }]);
+      await backup.restoreBackup(copy(whole));
+    });
+  }
+
+  it('names are short words, and not too many', () => {
+    const c = parts.collector();
+    c.lost('tags', 'x', 'a'.repeat(3000)); c.lost('tags', 'x', { a: 1 }); c.lost('tags', 'x', '  ');
+    for (let i = 0; i < 30; i++) c.lost('settings', 'x', `n${i}`);
+    const [t, s] = c.list();
+    assert.deepEqual([t.names.map((x) => x.length), t.count, s.names.length, s.count], [[60], 3, 20, 30]);
+  });
+
   it('groups in a circle, and a setting without a valid name', async () => {
     const b = copy(whole);
     const g = b.data.groups[0];
@@ -95,10 +127,12 @@ describe('parts that do not come back', () => {
   it('every kind is decided and has a word, and nothing is skipped past it', () => {
     const src = fs.readFileSync(path.join(__dirname, '../src/services/backup.js'), 'utf8');
     const used = { must: new Set(), lost: new Set() };
-    for (const [, how, what] of src.matchAll(/parts\.(must|lost)\('(\w+)'/g)) used[how].add(what);
+    for (const [, how, what] of src.matchAll(/parts\.(must|lost|skip)\('(\w+)'/g)) used[how === 'must' ? 'must' : 'lost'].add(what);
     for (const w of used.must) assert.ok(parts.MUST.includes(w), w);
-    for (const w of used.lost) assert.ok([...parts.LOST, 'api_tokens', 'ip_blocks'].includes(w), w);
+    for (const w of used.lost) assert.ok([...parts.LOST, ...parts.MUST].includes(w), w);
     for (const l of ['de', 'en']) for (const w of [...parts.MUST, ...parts.LOST]) assert.ok(require(`../src/i18n/${l}.json`)[`st.bk.part.${w}`], `${l} ${w}`);
     assert.doesNotMatch(src, /restore skipped'/);
+    // a row that does not fit: one of each kind above, but for what has no rows of its own
+    for (const w of used.lost) assert.ok([...ODD.map(([x]) => x), 'offsite', 'plugins', 'bridges', 'service_bundles', 'rdp_routes'].includes(w), w);
   });
 });

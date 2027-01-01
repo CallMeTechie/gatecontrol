@@ -1,0 +1,111 @@
+'use strict';
+
+// Files of earlier versions of GateControl (tests/fixtures/backups/<commit>.json, written by these versions themselves, test data only):
+// each goes in on an empty server and once more on the one it is from then, without an error, and nobody loses an access.
+
+process.env.GC_ENCRYPTION_KEY = 'a'.repeat(64); // theirs
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { setup, teardown } = require('./helpers/setup');
+
+const DIR = path.join(__dirname, 'fixtures', 'backups');
+const read = (f) => JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'));
+const KINDS = ['peers', 'routes', 'users', 'groups', 'group_members', 'group_invites', 'directories', 'directory_links', 'storage_targets', 'api_tokens', 'gateway_meta', 'route_auth', 'rdp_routes', 'service_bundles', 'user_phones', 'user_emails', 'user_places', 'tags'];
+
+let db, backup;
+const count = (t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
+const empty = () => {
+  db.exec('UPDATE groups SET parent_id = NULL');
+  for (const t of ['routes', 'peers', 'api_tokens', 'groups', 'directories', 'storage_targets', 'tags', 'gateway_pools', 'domains']) db.prepare(`DELETE FROM ${t}`).run();
+  db.prepare("DELETE FROM users WHERE username <> 'admin'").run();
+};
+const accesses = () => db.prepare('SELECT p.name AS device, t.token_hash AS hash, t.scopes, u.username AS person, o.username AS owner FROM api_tokens t LEFT JOIN peers p ON p.id = t.peer_id LEFT JOIN users u ON u.id = t.user_id LEFT JOIN users o ON o.id = p.user_id ORDER BY t.token_hash').all();
+
+before(async () => {
+  await setup();
+  db = require('../src/db/connection').getDb();
+  backup = require('../src/services/backup');
+  require('../src/services/peers').rewriteWgConfig = async () => {};
+  require('../src/services/routes').syncToCaddy = async () => {};
+});
+after(() => teardown());
+
+describe('files of earlier versions', () => {
+  for (const f of fs.readdirSync(DIR).sort()) {
+    it(`${f.slice(0, 8)}, format ${read(f).version}: on an empty server and twice on its own`, async () => {
+      empty();
+      const { data } = read(f);
+      let was = null;
+      for (const time of ['empty', 'again', 'once more']) {
+        assert.deepEqual(backup.validateBackup(read(f)), [], time);
+        await backup.restoreBackup(read(f));
+        for (const k of KINDS) if (Array.isArray(data[k])) assert.ok(count(k) >= data[k].length, `${time}: ${k} ${data[k].length} → ${count(k)}`);
+        assert.equal(db.pragma('foreign_key_check').length, 0, time);
+        // from the second time on it is its own server: everybody has what they had
+        if (was) { const now = accesses(); assert.deepEqual(now, was, time); }
+        was = accesses();
+      }
+    });
+  }
+});
+
+describe('a file without the numbers of its people', () => {
+  const file = async () => { const b = JSON.parse(JSON.stringify(await backup.createBackup())); for (const u of b.data.users) delete u.user_ref; return b; };
+  let kim, tim, phone;
+  const row = (sql, ...a) => db.prepare(sql).get(...a);
+  const user = async (n) => (await require('../src/services/users').create({ username: n, password: 'TestPass123!x', role: 'user' })).id;
+  const world = async () => {
+    empty();
+    db.prepare("INSERT OR IGNORE INTO users (username, password_hash, role) VALUES ('admin', 'x', 'admin')").run();
+    const enc = require('../src/utils/crypto').encrypt('x');
+    [kim, tim] = [await user('kim'), await user('tim')];
+    phone = Number(db.prepare("INSERT INTO peers (name, public_key, private_key_encrypted, preshared_key_encrypted, allowed_ips, enabled, user_id, last_user_id) VALUES ('handy', 'h', ?, ?, '10.8.0.20/32', 1, ?, ?)").run(enc, enc, kim, kim).lastInsertRowid);
+    db.prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id) VALUES ('App', 'heute', '[\"client\",\"full-access\"]', ?, ?)").run(kim, phone);
+  };
+  const now = () => row('SELECT t.token_hash AS hash, t.scopes, u.username AS person, o.username AS owner FROM api_tokens t JOIN peers p ON p.id = t.peer_id LEFT JOIN users u ON u.id = t.user_id LEFT JOIN users o ON o.id = p.user_id WHERE p.name = ?', 'handy');
+  const all = { hash: 'heute', scopes: '["client","full-access"]', person: 'kim', owner: 'kim' };
+
+  it('the device keeps its person and its access of today, twice', async () => {
+    await world();
+    const b = await file();
+    b.data.api_tokens[0].token_hash = 'damals';
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(backup.getBackupSummary(b).owners, []);
+      await backup.restoreBackup(JSON.parse(JSON.stringify(b)));
+      assert.deepEqual(now(), all);
+    }
+  });
+
+  it('no access in the file says whose it is: the first time by the number of today, then it is nobody\'s and named', async () => {
+    await world();
+    const b = await file();
+    b.data.api_tokens = [];
+    for (const named of [[], ['handy']]) {
+      assert.deepEqual(backup.getBackupSummary(b).owners, named);
+      await backup.restoreBackup(JSON.parse(JSON.stringify(b)));
+      assert.deepEqual(now(), named.length ? { hash: 'heute', scopes: '["client"]', person: null, owner: null } : all);
+    }
+  });
+
+  it('with the numbers, twice as well', async () => {
+    await world();
+    const b = JSON.parse(JSON.stringify(await backup.createBackup()));
+    for (let i = 0; i < 2; i++) { assert.deepEqual(backup.getBackupSummary(b).owners, []); await backup.restoreBackup(JSON.parse(JSON.stringify(b))); assert.deepEqual(now(), all); }
+  });
+
+  it('its person is not in the file, or it is somebody else\'s there: the app stays connected, for nobody and with no more than an app may; said before', async () => {
+    for (const change of [(b) => { b.data.users = b.data.users.filter((u) => u.username !== 'kim'); }, (b) => { b.data.peers[0].user_id = tim; b.data.api_tokens[0].user_name = 'tim'; }]) {
+      await world();
+      const b = JSON.parse(JSON.stringify(await backup.createBackup()));
+      change(b);
+      b.data.users.forEach((u) => { if (u.username === 'kim') u.created_at = '2020-01-01 00:00:00'; });
+      assert.deepEqual(backup.getBackupSummary(b).owners, ['handy']);
+      await backup.restoreBackup(b);
+      const t = now();
+      assert.deepEqual([t.hash, t.scopes, t.person, t.owner === 'kim'], ['heute', '["client"]', null, false]);
+    }
+  });
+});

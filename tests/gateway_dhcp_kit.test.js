@@ -204,3 +204,25 @@ describe('a reservation for an address another device has', () => {
     assert.deepEqual(K.usedByOthers(view, [{ mac: 'a', ip: '192.0.2.5' }, { mac: 'b', ip: '192.0.2.6' }, { mac: 'y', ip: '192.0.2.6' }, { mac: 'c', ip: '192.0.2.7' }]), [{ ip: '192.0.2.6', name: 'Kamera' }]);
   });
 });
+
+describe('two gateways hand out addresses: what is said before one of them stops', () => {
+  const view = (more) => ({ twice: [{ id: 2, name: 'pi-dachboden', online: true }], settings: { reservations: [] }, ha: { members: [] }, ...more });
+  const keys = (v) => K.twiceLines(v, 'pi-keller').map((x) => x.key);
+  it('only what is true there', () => {
+    assert.deepEqual(keys(view()), ['gdh.twice.then']);
+    assert.deepEqual(keys(view({ settings: { reservations: [{}] } })), ['gdh.twice.then', 'gdh.twice.fixed_one']);
+    assert.deepEqual(keys(view({ settings: { reservations: [{}, {}] }, ha: { members: [{ role: 'primary', name: 'pi-keller' }, { role: 'standby', name: 'nas' }] } })), ['gdh.twice.then', 'gdh.twice.fixed', 'gdh.twice.partners']);
+  });
+  it('the other one cannot be reached: perhaps nobody does it then', () => {
+    assert.deepEqual(keys(view({ twice: [{ id: 2, name: 'a', online: false }] })), ['gdh.twice.then', 'gdh.twice.offline']);
+    assert.deepEqual(keys(view({ twice: [{ id: 2, name: 'a', online: false }, { id: 3, name: 'b', online: true }] })), ['gdh.twice.then_more']);
+  });
+  it('the other one reports a fault, or this one is offline itself', () => {
+    const other = (x) => view({ twice: [{ id: 2, name: 'a', online: true, ...x }] });
+    assert.deepEqual(keys(other({ trouble: true })), ['gdh.twice.then', 'gdh.twice.trouble']);
+    assert.deepEqual(keys({ ...other({}), online: false }), ['gdh.twice.then', 'gdh.twice.me_offline']);
+  });
+  it('every sentence is there in both languages', () => {
+    for (const k of ['me_offline', 'trouble', 'disabled', 'sent_later', 'title', 'title_more', 'text', 'text_more', 'here', 'to', 'ask', 'then', 'then_more', 'fixed', 'fixed_one', 'partners', 'offline', 'ok', 'sent']) assert.ok(de['gdh.twice.' + k] && en['gdh.twice.' + k], k);
+  });
+});

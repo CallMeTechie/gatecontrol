@@ -2991,11 +2991,19 @@
     if (!r.ok) { box.appendChild(empty(O.errorText(r))); return; }
     const files = r.files || [];
     if (!files.length) { box.appendChild(empty(t('premig.empty'))); return; }
-    files.forEach((f) => box.appendChild(el('li', { class: 'st-li', 'data-name': f.name }, [
-      el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: f.kind === 'restore' ? t('premig.restore') : t('premig.versions', { from: f.from_version || '?', to: f.to_version || '?' }) }), el('div', { class: 'st-li-sub st-mono', text: f.name })]),
-      el('span', { class: 'st-li-sub', text: O.fmtBytes(f.size) + ' · ' + O.fmtDateTime(f.created_at, lang) }),
-      downloadButton(BK + '/pre-migration/' + encodeURIComponent(f.name), f.name),
-    ])));
+    files.forEach((f) => {
+      const rm = el('button', { type: 'button', class: 'st-icon-btn', 'aria-label': t('st.bk.delete_label', { name: f.name }), title: t('st.bk.delete_label', { name: f.name }) }, [icon(ICON_TRASH)]);
+      rm.addEventListener('click', async () => {
+        if (!(await D.confirm({ title: t('st.bk.delete_title'), message: t('premig.confirm_delete'), okLabel: t('common.delete'), danger: true }))) return;
+        const res = await del(BK + '/pre-migration/' + encodeURIComponent(f.name));
+        if (res.ok) loadPremig(); else toast(errText(res), 'error');
+      });
+      box.appendChild(el('li', { class: 'st-li', 'data-name': f.name }, [
+        el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: f.kind === 'restore' ? t('premig.restore') : t('premig.versions', { from: f.from_version || '?', to: f.to_version || '?' }) }), el('div', { class: 'st-li-sub st-mono', text: f.name })]),
+        el('span', { class: 'st-li-sub', text: O.fmtBytes(f.size) + ' · ' + O.fmtDateTime(f.created_at, lang) }),
+        el('div', { class: 'st-li-actions' }, [downloadButton(BK + '/pre-migration/' + encodeURIComponent(f.name), f.name), rm]),
+      ]));
+    });
   }
   SECTIONS.backup = {
     async load() {
@@ -3091,7 +3099,7 @@
     const out = [];
     if (has(h.keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(h.keeps) }) });
     if (has(s.locked)) out.push({ text: t('st.bk.home_locked', { names: names(s.locked) }) });
-    for (const k of ['admins', 'opens', 'bares', 'accesses', 'unlocked']) if (has(s[k])) out.push({ warn: true, text: t('st.bk.' + k, { names: names(s[k]) }) });
+    for (const k of ['admins', 'opens', 'bares', 'accesses', 'owners', 'unlocked']) if (has(s[k])) out.push({ warn: true, text: t('st.bk.' + k, { names: names(s[k]) }) });
     if (has(s.people)) out.push({ warn: true, text: t('st.bk.home_people', { names: names(s.people) }) });
     if (has(h.bare)) out.push({ warn: true, text: t('st.bk.home_bare', { names: names(h.bare) }) }, { warn: true, text: t('st.bk.home_bare_dhcp') });
     if (has(h.gone)) out.push({ warn: true, text: t('st.bk.home_gone', { names: names(h.gone) }) });
@@ -3151,6 +3159,7 @@
       const x = r.restored;
       const bare = x.home && x.home.bare && x.home.bare.length ? [t('st.bk.home_done_bare', { names: x.home.bare.join(', ') })] : [];
       if (x.people && x.people.length) bare.push(t('st.bk.home_people', { names: x.people.join(', ') }));
+      if (x.owners && x.owners.length) bare.push(t('st.bk.owners', { names: x.owners.join(', ') }));
       if (x.accounts && (x.accounts.passkeys || x.accounts.connected)) bare.push(t('st.bk.done_accounts'));
       if (x.targets && x.targets.off.length) bare.push(t('st.bk.targets_off', { names: x.targets.off.join(', ') }));
       if (x.targets && x.targets.fewer.length) bare.push(t('st.bk.targets_fewer', { names: x.targets.fewer.join(', ') }));

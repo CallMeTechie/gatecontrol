@@ -186,14 +186,18 @@ function snapshotBeforeMigrations(db, { dbPath, fromVersion, toVersion, logger, 
 
 /**
  * The same before a backup goes in: in steps, for the server is running (`db.backup`). Throws { code: 'copy_failed' | 'no_space' },
- * then nothing is restored. → null without a database file
+ * then nothing is restored. → null without a database file. The older ones go only after the restore (pruneRestores): one that fails
+ * takes its copy away again (removeSnapshot) and pushes none out.
  */
 async function snapshotBeforeRestore(db, { logger, now } = {}) {
   const dbPath = db.name;
   if (!isFileDb(dbPath)) return null;
   const dir = preMigrationDir(dbPath);
   const version = db.prepare('SELECT COALESCE(MAX(version), 0) AS v FROM migration_history').get().v;
-  const name = `gatecontrol-restore-v${version}-${utcStamp(now)}.db`;
+  // never over one that is there
+  let at = now || new Date();
+  let name = `gatecontrol-restore-v${version}-${utcStamp(at)}.db`;
+  while (fs.existsSync(path.join(dir, name))) { at = new Date(at.getTime() + 1000); name = `gatecontrol-restore-v${version}-${utcStamp(at)}.db`; }
   const finalPath = path.join(dir, name);
   const tmpPath = path.join(dir, `.${name}.${crypto.randomBytes(6).toString('hex')}.partial`);
   try {
@@ -209,15 +213,24 @@ async function snapshotBeforeRestore(db, { logger, now } = {}) {
     await db.backup(tmpPath, { progress: ({ remainingPages }) => { if (remainingPages > last) restarts++; last = remainingPages; return restarts >= 5 ? 0x7fffffff : 1000; } });
     dropPrivateHistory(db, tmpPath);
     fs.chmodSync(tmpPath, PRIVATE_FILE_MODE);
-    fs.renameSync(tmpPath, finalPath);
+    fs.linkSync(tmpPath, finalPath); // fails when somebody else has the name by now
+    fs.unlinkSync(tmpPath);
   } catch (err) {
     try { fs.unlinkSync(tmpPath); } catch { /* not created */ }
     throw Object.assign(new Error(`copy of the database before the restore failed: ${err.message}`), { code: err.code === 'no_space' || err.code === 'ENOSPC' || err.code === 'SQLITE_FULL' ? 'no_space' : 'copy_failed', cause: err });
   }
   const size = fs.statSync(finalPath).size;
   if (logger) logger.info({ file: finalPath, size }, 'Database copy before a restore written');
-  prune(dir, KEEP, logger, 'restore');
   return { name, path: finalPath, size };
+}
+/** The newest KEEP copies before a restore stay. */
+function pruneRestores(dbPath, { logger } = {}) { if (isFileDb(dbPath)) prune(preMigrationDir(dbPath), KEEP, logger, 'restore'); }
+/** → false when there is none of that name */
+function removeSnapshot(dbPath, name) {
+  const p = snapshotPath(dbPath, name);
+  if (!p) return false;
+  fs.unlinkSync(p);
+  return true;
 }
 
 module.exports = {
@@ -229,5 +242,7 @@ module.exports = {
   snapshotPath,
   snapshotBeforeMigrations,
   snapshotBeforeRestore,
+  pruneRestores,
+  removeSnapshot,
   _utcStamp: utcStamp,
 };

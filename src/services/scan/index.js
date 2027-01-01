@@ -791,11 +791,11 @@ function stop() {
 function exportBackup() {
   try { return db().prepare('SELECT sha256, finding, name, created_at FROM scan_exceptions').all(); } catch { return []; }
 }
-function restoreBackup(list) {
+function restoreBackup(list, skip = () => {}) {
   if (!Array.isArray(list)) return 0;
   let n = 0;
   for (const e of list) {
-    if (!e || !/^[0-9a-f]{64}$/.test(String(e.sha256))) continue;
+    if (!e || !/^[0-9a-f]{64}$/.test(String(e.sha256))) { skip('not valid', e && e.name); continue; }
     db().prepare('INSERT OR REPLACE INTO scan_exceptions (sha256, finding, name, created_at, created_by) VALUES (?, ?, ?, ?, NULL)').run(e.sha256, e.finding || null, e.name || null, Number(e.created_at) || Date.now());
     n++;
   }

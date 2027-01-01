@@ -20,6 +20,7 @@
 //   kept.settle(table, fromFile, id)    the row was inserted as `id` → the number it has from now on
 //   kept.sameId(id)                     a device that keeps its row?
 //   kept.clearTokens(), .hasToken(t)    the accesses of the devices that stay, and whether one of the file is left out for them
+//   kept.numbers(userIdByName)          for a file without the numbers of its people: Map(number → account now)
 //   kept.done({ userIdByName })         everything is back
 //   known(data)                         { peer, route }: Map(number today → row in the file), for backupRules.js
 
@@ -98,6 +99,7 @@ const KINDS = {
   },
 };
 
+const appOnly = (scopes) => { let l; try { l = JSON.parse(scopes); } catch { l = []; } const app = (Array.isArray(l) ? l : []).filter((x) => x === 'client' || String(x).startsWith('client:')); return JSON.stringify(app.length ? app : ['client']); };
 const lockedAccount = (today, f) => today.find((t) => !t.enabled && ((personKey(t, true) && personKey(t, true) === personKey(f, false)) || lower(t.username) === lower(f.username))) || null;
 const once = (rows, keyOf) => { const m = new Map(); for (const r of rows) { const k = keyOf(r); if (k) m.set(k, m.has(k) ? null : r); } return m; };
 /** → Map of the row in the file → the row of today that is the same */
@@ -149,6 +151,7 @@ function assigns(id) { try { return require('./homeDhcp').settingsOf(id).stage =
  *   opens      entries that are reached from the internet by the file, and not today
  *   bares      entries that are, and ask for less than today: no sign-in, no list, no certificate
  *   accesses   accesses without a device that do not exist today
+ *   owners     devices that stay and belong to nobody or to somebody else afterwards
  *   accounts   { passkeys, connected }  accounts that keep what they have today
  *   people     people of today who are not in the file, but own devices or are in a profile: the devices stay in it, without them
  */
@@ -187,10 +190,14 @@ function look(data) {
   // „!“ is no password. Without one only who is surely the same and keeps a passkey
   const passkey = db.prepare('SELECT 1 FROM admin_passkeys WHERE user_id = ?');
   const canSignIn = (f) => !String(f.password_hash).startsWith('!') || (users.same.has(f) && users.same.get(f).role === 'admin' && !!passkey.get(users.same.get(f).id));
+  const numbers = withoutNumbers(d) ? namesOfNumbers(d, users.today, peers.same.size > 0) : null;
+  const accountOf = (n) => (n == null ? null : users.file.find((f) => (numbers ? f.username === numbers.get(Number(n)) : f.user_ref === Number(n)))) || null;
+  const samePerson = (f, t) => !!f && !!t && ((!!personKey(t, true) && personKey(t, true) === personKey(f, false)) || f.username === t.username);
+  const owners = !list(d.users).length ? [] : [...peers.same].filter(([f, t]) => t.peer_type !== 'gateway' && t.user_id != null && !samePerson(accountOf(f.user_id), users.today.find((u) => u.id === t.user_id))).map(([f]) => f.name);
   const hashes = new Set(db.prepare('SELECT token_hash FROM api_tokens').all().map((t) => t.token_hash));
   const accesses = list(d.api_tokens).filter((t) => !t.peer_name && !hashes.has(t.token_hash)).map((t) => t.name || '–');
   return {
-    unlocked: [...new Set(unlocked)], admins: [...new Set(admins)], opens: [...new Set(opens)], accesses, bares, no_admin: list(d.users).length > 0 && !users.file.some((f) => f.role === 'admin' && !f.system_account && active(f) && canSignIn(f)),
+    unlocked: [...new Set(unlocked)], admins: [...new Set(admins)], opens: [...new Set(opens)], accesses, owners, bares, no_admin: list(d.users).length > 0 && !users.file.some((f) => f.role === 'admin' && !f.system_account && active(f) && canSignIn(f)),
     home: { keeps: gateways.then.filter((p) => peers.same.has(p)).map((p) => p.name), bare: gateways.then.filter((p) => !peers.same.has(p)).map((p) => p.name), gone: gone.map((g) => g.name), assigns: gone.filter((g) => assigns(g.id)).map((g) => g.name) },
     locked: [...new Set(locked)], accounts: { passkeys: count('admin_passkeys'), connected: count('cloud_connections') }, people: missing(db, users),
   };
@@ -203,6 +210,25 @@ function missing(db, users) {
   for (const r of [...db.prepare('SELECT settings FROM gateway_dns').all(), ...db.prepare('SELECT settings FROM vpn_dns').all()]) { try { for (const p of JSON.parse(r.settings).profiles || []) for (const u of p.users || []) used.add(u); } catch { /* none */ } }
   return users.today.filter((u) => used.has(u.id) && !names.has(u.username) && !keys.has(personKey(u, true))).map((u) => u.display_name || u.username);
 }
+const withoutNumbers = (d) => list(d.users).length > 0 && !list(d.users).some((u) => Number.isSafeInteger(u.user_ref) && u.user_ref > 0);
+/**
+ * A file from before the numbers of its people were in it → Map(number → user name). The accesses of the devices tell: they have the
+ * name, and the device the number. Else, when it is from this server (here), it is the account that has the number today, for none is
+ * given twice. today: [{ id, username }]
+ */
+function namesOfNumbers(d, today, here) {
+  const said = new Map();
+  for (const p of list(d.peers)) {
+    if (p.user_id == null) continue;
+    const n = said.get(Number(p.user_id)) || new Set();
+    for (const t of list(d.api_tokens)) if (t.peer_name === p.name && t.user_name) n.add(t.user_name);
+    said.set(Number(p.user_id), n);
+  }
+  const out = new Map(here ? today.map((u) => [u.id, u.username]) : []);
+  for (const [n, names] of said) if (names.size) { if (names.size === 1) out.set(n, [...names][0]); else out.delete(n); }
+  return out;
+}
+
 /** → (number in the file) → is it a device that keeps its row? */
 function sameId(data) { const ids = new Set([...same(getDb(), 'peers', data || {}).same.values()].map((t) => t.id)); return (id) => ids.has(Number(id)); }
 
@@ -249,6 +275,7 @@ function keep(db, data) {
 
   return {
     sameId: (id) => stays.has(Number(id)),
+    numbers: (byName) => new Map([...namesOfNumbers(data, [...names.values()], stays.size > 0)].filter(([, name]) => byName.has(name)).map(([n, name]) => [n, byName.get(name)])),
     clearTokens() { db.prepare(`DELETE FROM api_tokens WHERE id NOT IN (${tokens.map(() => '?').join(',')})`).run(...tokens.map((t) => t.id)); },
     hasToken: (t) => !!t && (t.peer_name ? stayNames.has(t.peer_name) : tokens.some((x) => x.token_hash === t.token_hash)),
     clear(table) {
@@ -265,14 +292,23 @@ function keep(db, data) {
       db.prepare(`UPDATE ${table} SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map((c) => now[c]), mine);
       return mine;
     },
-    done({ userIdByName }) {
+    done({ userIdByName, parts }) {
       const { person, sure } = personOf(db, names, userIdByName);
       const put = (t, r) => { const c = Object.keys(r); db.prepare(`INSERT OR IGNORE INTO ${t} (${c.join(', ')}) VALUES (${c.map(() => '?').join(', ')})`).run(...c.map((k) => r[k])); };
       people(db, owners, person, frozen);
       // a pause goes by the name as well, more time only to who is surely the same
       for (const x of pauses) { const u = x.kind === 'pause' ? person(x.user_id) : sure(x.user_id); if (u) put('home_internet', { ...x, user_id: u }); }
-      // gone with an account of another name: back for whoever it is surely; an access of somebody who is nobody now ends
-      for (const t of tokens) { const u = t.user_id == null ? null : sure(t.user_id); if (t.user_id == null || u) put('api_tokens', { ...t, user_id: u, set_up_by: t.set_up_by == null ? null : sure(t.set_up_by) }); }
+      // gone with its account: back for whoever it is surely, or has the same name and by the file the device or its access as well. Else it is nobody's, and may
+      // only do what an app does: without a person nothing else holds it back. Of a device that stays none ever goes
+      for (const t of tokens) {
+        const owner = t.peer_id ? (db.prepare('SELECT user_id AS u FROM peers WHERE id = ?').get(t.peer_id) || {}).u : null;
+        const named = t.user_id == null ? null : person(t.user_id);
+        const device = [...found.peers.same].find(([, x]) => x.id === t.peer_id);
+        const his = named && (named === owner || list(data.api_tokens).some((x) => device && x.peer_name === device[0].name && userIdByName.get(x.user_name) === named));
+        const u = t.user_id == null ? null : sure(t.user_id) || (his ? named : null);
+        if (t.user_id != null && !u && !t.peer_id) { parts.lost('api_tokens', 'its person is not surely there', t.name); continue; }
+        put('api_tokens', { ...t, user_id: u, scopes: t.user_id != null && !u ? appOnly(t.scopes) : t.scopes, set_up_by: t.set_up_by == null ? null : sure(t.set_up_by) });
+      }
       if (found.users.file.length) strangers(db, [...names.keys()].filter((id) => sure(id) !== id));
       for (const x of consents) if (sure(x.user_id)) put('presence_consent', { ...x, user_id: sure(x.user_id) });
       // the accesses of the devices come from the file, with other numbers
