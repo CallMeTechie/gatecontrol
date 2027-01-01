@@ -40,6 +40,8 @@ const OTHER = Object.freeze({
   covered: ['POST /gateway-pools/:id/members', 'PUT /gateway-pools/:id/members/:peerId', 'DELETE /gateway-pools/:id/members/:peerId', 'DELETE /gateway-pools/:id', 'POST /gateway-pools/:id/migrate-routes', 'GET /logs/events/item', 'GET /logs/problems/item', 'POST /routes/batch', 'POST /routes/relocate', 'PUT /routes/:id/toggle', 'POST /settings/route-guard/routes/:id/vpn-only', 'PUT /gateways/:id/wlan/devices/:mac/name'],
   // GET, but it does something (makes the key pair when there is none): looked at like a change (pending until then)
   acts: ['GET /settings/backup/ssh-key', 'GET /settings/vpn-cert/test', 'GET /tls/preflight/:host', 'GET /peers/:id/support-bundles/:bundleId'],
+  // names of the files of everybody: for the administrator's eyes, not for the model
+  names: ['GET /plugins/:id/media/areas/:area/missing'],
   // pages of the handbook: long HTML for people
   handbook: ['GET /gateways/handbook', 'GET /plugins/:id/handbook'],
   // the API of the plugins behind one endpoint (part H)

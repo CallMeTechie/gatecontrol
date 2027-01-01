@@ -239,6 +239,8 @@ describe('areas on a storage target', () => {
     db().prepare('UPDATE settings SET value = ? WHERE key = ?').run(String(realMin), areas.CACHE_SETTING);
     const fake = db().prepare('UPDATE plugin_media SET bytes = ? WHERE id = ?');
     fake.run(realMin + 1, id); // pretend it is big
+    assert.equal(await areas.evict(), 0, 'nobody has looked yet whether everything is at the target (mediaCheck.js)');
+    await require('../src/services/plugins/mediaCheck').run();
     assert.ok(await areas.evict() >= 1);
     fake.run(plain.length, id);
     assert.equal(rowOf(id).local, 0);
@@ -369,7 +371,7 @@ describe('admin API', () => {
   it('the notification catalogue has storage_problem', () => {
     const n = require('../src/services/notifications');
     const ev = (n.CATALOGUE || []).flatMap((g) => g.events).find((e) => e.id === 'storage_problem');
-    assert.deepEqual(ev.types, ['storage_target_unreachable', 'storage_target_recovered']);
+    assert.deepEqual(ev.types, ['storage_target_unreachable', 'storage_target_recovered', 'storage_files_missing']);
   });
 });
 
