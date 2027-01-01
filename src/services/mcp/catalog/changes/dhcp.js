@@ -11,7 +11,12 @@ const { GW, no, gateway, is, later, mayKnow, line, homeOf, marks } = require('./
 
 const service = () => require('../../../homeDhcp');
 const telemetry = (id) => { const f = require('../../../gatewayFeatures'); return f.telemetryOf(f.needGateway(id)); };
-const FIELD = { range_required: 'range_start', range_outside: 'range_start', range_order: 'range_end', range_empty: 'range_start', self_in_range: 'range_start', router_in_range: 'range_start', exclude_outside: 'keep_free', duplicate_ip: 'address', reservation_outside: 'address', reservation_taken: 'address' };
+const FIELD = { range_required: 'range_start', range_outside: 'range_start', range_order: 'range_end', range_empty: 'range_start', self_in_range: 'range_start', router_in_range: 'range_start', exclude_outside: 'keep_free', duplicate_ip: 'address', reservation_outside: 'address', reservation_taken: 'address', reservation_gateway: 'address', reservation_house: 'address', gateway_in_range: 'range_start', house_in_range: 'range_start' };
+/** What helps, where the word alone does not say it. */
+const HELP = {
+  ha_first_offline: 'The gateway that hands out the addresses is offline, and one that stands by does it now. It would stop at once, and nobody would hand out addresses. Wait until the first one is back.',
+  gateway_in_range: 'The fixed address of another gateway is in that range. Take another range, or name that address in keep_free.', house_in_range: 'The address of the failover of the house is in that range. Take another range, or name that address in keep_free.',
+};
 /** What the service would save for it. Throws params { field, reason: its own word }. */
 function after(id, patch, field = null) {
   const s = service();
@@ -20,7 +25,7 @@ function after(id, patch, field = null) {
     const next = { ...was };
     for (const [k, v] of Object.entries(patch)) next[k] = s.patchField(k, v);
     return s.finalize(id, was, next, patch, telemetry(id));
-  } catch (e) { if (!e.code) throw e; throw no(field || FIELD[e.code] || 'gateway', e.code); }
+  } catch (e) { if (!e.code) throw e; throw new McpError('params', { field: field || FIELD[e.code] || 'gateway', reason: e.code, ...(HELP[e.code] ? { say: HELP[e.code] } : {}) }); }
 }
 const target = (now, piece) => `dhcp:${now.home[0]}:${piece}`;
 const at = (g) => { const d = service().settingsOf(g); return { ...gateway(g), home: homeOf(g), stage: d.stage, other: (service().roleHolder(g) || { id: null }).id }; };
@@ -79,10 +84,12 @@ module.exports = {
       const want = p.address || null;
       if ((now.is ? now.is.ip : null) === want) throw new McpError('no_change');
       after(p.gateway, { reservations: reserved(p, now) }, 'address');
+      const holder = want ? require('../../../homeFailover').holderOf(p.gateway, want, now.mac) : null;
       return {
         target: target(now, `fixed:${now.mac}`), claims: want ? [`dhcp-ip:${now.home[0]}:${want}`] : [], did: [want ? 'dhcp_fixed' : 'dhcp_fixed_gone', { device: now.label || now.own }],
-        lines: [line(p.gateway), ['device', { device: names.inHome(`lan:${now.mac}`, 'home.rename_device', { label: now.label, own: now.own }) }], ['dhcp_address_was', now.is ? now.is.ip : { word: 'dhcp_any' }], ['dhcp_address_is', want || { word: 'dhcp_any' }]],
-        warnings: [now.stage === 'on' ? 'dhcp_next_time' : 'dhcp_not_on'], undo: { function: 'home.dhcp_fixed', params: { gateway: p.gateway, device: p.device, ...(now.is ? { address: now.is.ip } : {}) } },
+        lines: [line(p.gateway), ['device', { device: names.inHome(`lan:${now.mac}`, 'home.rename_device', { label: now.label, own: now.own }) }], ['dhcp_address_was', now.is ? now.is.ip : { word: 'dhcp_any' }], ['dhcp_address_is', want || { word: 'dhcp_any' }],
+          ...(holder ? [['dhcp_has_now', { device: names.inHome(`lan:${holder.mac}`, 'home.rename_device', { label: holder.name, own: holder.mac }) }, 'warn']] : [])],
+        warnings: [...(holder ? ['dhcp_address_used'] : []), now.stage === 'on' ? 'dhcp_next_time' : 'dhcp_not_on'], undo: { function: 'home.dhcp_fixed', params: { gateway: p.gateway, device: p.device, ...(now.is ? { address: now.is.ip } : {}) } },
       };
     },
     reached: (p, now) => (now.is ? now.is.ip : null) === (p.address || null),

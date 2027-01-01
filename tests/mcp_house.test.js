@@ -142,6 +142,29 @@ describe('address assignment', () => {
     assert.equal(is().length, 3);
   });
 
+  it('an address somebody keeps is refused, one a device has right now is named', async () => {
+    dhcpOn();
+    const [tab] = [device('Tablet', '198.51.100.130'), device('Kamera', '198.51.100.50')];
+    assert.equal((await change('home.dhcp_fixed', { device: tab, address: IP[2] })).reason, 'reservation_gateway');
+    features.writeHouse(gw, { ...features.get(gw).house, stage: 'on', vip: '198.51.100.220', members: [gw] }, {});
+    assert.equal((await change('home.dhcp_fixed', { device: tab, address: '198.51.100.220' })).reason, 'reservation_house');
+    const r = await change('home.dhcp_fixed', { device: tab, address: '198.51.100.50' });
+    assert.ok((await lines(r)).includes('dhcp_has_now Kamera'), JSON.stringify(await lines(r)));
+    assert.ok((await warnings(r)).includes('dhcp_address_used'));
+    for (const [p, reason] of [[{ range_end: '198.51.100.230' }, 'house_in_range'], [{ range_start: IP[1], range_end: '198.51.100.99' }, 'gateway_in_range']]) {
+      const no = await change('home.dhcp_settings', p);
+      assert.deepEqual([no.field, no.reason, /keep_free/.test(no.say)], ['range_start', reason, true]);
+    }
+  });
+
+  it('the first gateway is away: its partners are not touched, for one of them hands out now', async () => {
+    dhcpOn();
+    setDhcp(gw, { ha: { standby: gws[1], backup: gws[2] } });
+    says(gw, telemetry(IP[0]), 0, Date.now() - 600000);
+    for (const p of [{}, { standby: gws[2] }, { standby: gws[1] }]) assert.equal((await change('home.dhcp_partners', p)).reason, 'ha_first_offline', JSON.stringify(p));
+    assert.ok(dhcp.settingsOf(gw).ha);
+  });
+
   it('gateways that stand by, and the third one that takes over', async () => {
     dhcpOn();
     const ha = () => { const h = dhcp.settingsOf(gw).ha; return h ? [h.standby.id, h.backup ? h.backup.id : null] : null; };
@@ -209,6 +232,27 @@ describe('backup line and Wi-Fi guard', () => {
     await thereAndBack('home.backup_line_limits', { check_minutes: 10, month_mb: 0 }, is, [10, 0]);
   });
 
+  it('a lower limit says that it stops the tunnel, and is refused when that would be now', async () => {
+    const used = (mb, active = 'lan') => says(gw, telemetry(IP[0], { uplink: { enabled: true, state: active === 'lan' ? 'standby' : 'failover', active, bytes: { gwToday: 1, ...(mb === null ? {} : { gwMonth: mb * 1048576 }) } } }));
+    used(10);
+    assert.deepEqual(await warnings(await change('home.backup_line_limits', { month_mb: 300 })), ['uplink_limit_stops']);
+    used(400);
+    drop();
+    assert.deepEqual(await warnings(await change('home.backup_line_limits', { month_mb: 300 })), ['uplink_limit_used']);
+    for (const mb of [400, null]) { used(mb, 'backup'); assert.equal((await change('home.backup_line_limits', { month_mb: 300 })).reason, 'used_up', String(mb)); }
+    used(400, 'backup');
+    drop();
+    for (const mb of [450, 900, 0]) { drop(); assert.equal((await change('home.backup_line_limits', { month_mb: mb })).state, 'waiting', String(mb)); }
+  });
+
+  it('the backup line off while devices of the house depend on it: said', async () => {
+    features.set(gw, { uplink: { enabled: true, router: '198.51.100.2' } });
+    assert.ok(!(await warnings(await change('home.backup_line', { on: false }))).includes('uplink_off_house'));
+    features.writeHouse(gw, { ...features.get(gw).house, stage: 'on', vip: '198.51.100.220', members: [gw] }, {});
+    drop();
+    assert.ok((await warnings(await change('home.backup_line', { on: false }))).includes('uplink_off_house'));
+  });
+
   it('the guard: on and off; a second one of the home goes off and is named, then there is no way back', async () => {
     const is = () => { const x = features.get(gw).wlanguard; return [x.enabled, x.minDown]; };
     await thereAndBack('home.wlan_guard_switch', { on: true, alarm_from: 3 }, is, [true, 3]);
@@ -239,5 +283,17 @@ describe('backup line and Wi-Fi guard', () => {
     for (const x of [d, 999999]) for (const [f, p] of [['home.dhcp_fixed', { address: '198.51.100.51' }], ['home.house_devices', { on: true }], ['home.wlan_guard_device', { on: true }]]) out.push(await change(f, { device: x, ...p }));
     assert.equal(new Set(out.map((x) => JSON.stringify(x))).size, 1, JSON.stringify(out));
     assert.equal(out[0].error, 'not_available_yet');
+    // an address a device has, and one nobody has: the same answer, and the page says it
+    const got = [];
+    for (const address of ['198.51.100.50', '198.51.100.49']) { drop(); const r = await change('home.house_settings', { address }); got.push(r); if (address.endsWith('.50')) assert.ok((await warnings(r)).includes('house_address_used')); }
+    assert.deepEqual(got.map((x) => x.state), ['waiting', 'waiting']);
+    const guest = device('Handy Besuch', '198.51.100.60', { guest: 1 });
+    house.save(gw, { allowGuests: true, devices: [w.db.prepare('SELECT mac FROM netwatch_devices WHERE id = ?').get(guest).mac] });
+    drop();
+    const g1 = await change('home.house_settings', { guests: false });
+    assert.ok((await warnings(g1)).includes('house_guest_inside'));
+    assert.equal((await yes(g1)).state, 'failed');
+    areas({ home: 'alone', personal: 'ask' });
+    assert.equal((await change('home.house_settings', { guests: false })).reason, 'guest_device');
   });
 });

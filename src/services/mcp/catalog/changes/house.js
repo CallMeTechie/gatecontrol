@@ -6,12 +6,23 @@
 const { getDb } = require('../../../../db/connection');
 const { McpError } = require('../../errors');
 const names = require('../../names');
-const { GW, no, gateway, is, later: laterAt, mayKnow, line, homeOf, marks } = require('./homekit');
+const { GW, no, gateway, is, later: laterAt, mayKnow, knows, line, homeOf, marks } = require('./homekit');
 
 const service = () => require('../../../homeFailover');
 const later = (e) => laterAt(e, { home: true });
 /** Runs it as the service would, without saving; its own word is the reason. */
 const checked = (field, fn) => { try { return fn(); } catch (e) { if (!e.code || e instanceof McpError) throw e; throw no(field, e.code); } };
+/**
+ * These words tell which devices are at home. Without the right to know that, the person is asked as always, and the page says
+ * that it cannot work like this; it is refused only then.
+ */
+const TELLS = { vip_taken: 'house_address_used', device_address: 'house_address_used', guest_device: 'house_guest_inside', device_unknown: 'house_address_used' };
+/** → [] or the warning instead of the refusal. Throws params. */
+const allowed = (field, ctx, reasons) => {
+  const open = reasons.filter((x) => knows(ctx) || !TELLS[x]);
+  if (open.length) throw no(field, open[0]);
+  return [...new Set(reasons.map((x) => TELLS[x]))];
+};
 const owned = (g) => { const h = service().houseOf(g); return { owner: h ? h.owner : Number(g), s: h ? h.settings : service().normalizeSettings(null) }; };
 const at = (g) => { const { owner, s } = owned(g); const me = gateway(g); return { name: me.name, up: me.on, home: homeOf(g), owner, on: s.stage === 'on', s }; };
 const target = (now, piece) => `house:${now.home[0]}:${piece}`;
@@ -20,7 +31,7 @@ const most = (v) => (v === 0 ? Infinity : v);
 const amount = (word, n) => (n === 0 ? { word: 'no_limit' } : { word, n });
 const devicesOf = (s) => s.devices.map((d) => ({ mac: d.mac, name: d.name || null, via: d.via }));
 const named = (d, word, kind) => [word, { device: names.inHome(`lan:${d.mac}`, 'home.rename_device', { label: d.name, own: d.mac }) }, ...(kind ? [kind] : [])];
-const ready = (g, s) => { const n = service().homeNet(g); const r = service().readiness(g, s, n); if (!r.ok) throw no('gateway', r.problems[0]); };
+const ready = (g, s, ctx) => { const r = service().readiness(g, s, service().homeNet(g)); return allowed('gateway', ctx, r.problems); };
 const SETTINGS = ['vip', 'vipB', 'members', 'allowGuests', 'limitMb', 'dayLimitMb', 'rateKbit'];
 const settings = (s) => Object.fromEntries(SETTINGS.map((k) => [k, s[k]]));
 
@@ -35,13 +46,14 @@ module.exports = {
       month_mb: MB('Megabytes a month over the backup router'), day_mb: MB('Megabytes a day for each device'), speed_kbit: MB('Most speed for each device in kbit/s') },
     clean: (p) => { if (Object.keys(p).length < 2) throw no('address', 'missing'); return p; },
     state: ({ gateway: g }) => { const { s, ...rest } = at(g); return { ...rest, is: settings(s) }; },
-    plan(p, now) {
+    plan(p, now, ctx) {
       is({ on: now.up });
       const patch = patchOf(p, now.is);
       const was = now.is;
       const turned = Object.keys(patch).filter((k) => JSON.stringify(patch[k]) !== JSON.stringify(was[k]));
       if (!turned.length) throw new McpError('no_change');
-      checked(FIELD[turned[0]], () => service().planned(p.gateway, patch));
+      let hidden = [];
+      try { service().planned(p.gateway, patch); } catch (e) { if (!e.code) throw e; hidden = allowed(FIELD[turned[0]], ctx, [e.code]); }
       const t = (k) => turned.includes(k);
       const more = ['limitMb', 'dayLimitMb', 'rateKbit'].some((k) => t(k) && most(patch[k]) > most(was[k]));
       return {
@@ -49,7 +61,7 @@ module.exports = {
         lines: [line(p.gateway), ...(t('vip') ? [['house_address_was', was.vip || '–'], ['house_address_is', patch.vip || '–']] : []), ...(t('vipB') ? [['house_second', patch.vipB || '–']] : []),
           ...(t('members') ? patch.members.filter((x) => !was.members.includes(x)).map((x) => ['house_gateway_in', { device: names.deviceOf(x) }]) : []), ...(t('members') ? was.members.filter((x) => !patch.members.includes(x)).map((x) => ['house_gateway_out', { device: names.deviceOf(x) }, 'warn']) : []),
           ...(t('allowGuests') ? [['house_guests', { word: patch.allowGuests ? 'switched_on' : 'switched_off' }]] : []), ...(t('limitMb') ? [['house_month', amount('megabytes', patch.limitMb)]] : []), ...(t('dayLimitMb') ? [['house_day', amount('megabytes', patch.dayLimitMb)]] : []), ...(t('rateKbit') ? [['house_speed', amount('kbit', patch.rateKbit)]] : [])],
-        warnings: [...(now.on ? ['house_now'] : ['house_not_on']), ...(t('vip') && now.on ? ['house_address_new'] : []), ...(more ? ['house_more_data'] : []), 'house_one'],
+        warnings: [...hidden, ...(now.on ? ['house_now'] : ['house_not_on']), ...(t('vip') && now.on ? ['house_address_new'] : []), ...(more ? ['house_more_data'] : []), 'house_one'],
         undo: { function: 'home.house_settings', params: { gateway: p.gateway, ...backOf(p, patch, was, turned) } },
       };
     },
@@ -82,11 +94,11 @@ module.exports = {
   'home.house_on': later({
     route: 'POST /gateways/:id/house/enable', area: 'home', effect: 'hard',
     de: 'Haus-Ausfallschutz einschalten', en: 'Switch on the failover of the house', params: { gateway: GW }, state: ({ gateway: g }) => switchOf(g),
-    plan(p, now) {
+    plan(p, now, ctx) {
       is({ on: now.up });
       if (now.on) throw new McpError('no_change');
-      ready(p.gateway, owned(p.gateway).s);
-      return { target: target(now, 'on'), single: true, did: ['house_on', { device: now.name }], lines: [line(p.gateway), ['house_address_is', now.vip], ...now.members.map((x) => ['house_gateway_in', { device: names.deviceOf(x) }]), ...now.devices.map((d) => named(d, 'house_device'))], warnings: ['house_way', 'house_more_data', 'house_one'], undo: { function: 'home.house_off', params: { gateway: p.gateway } } };
+      const hidden = ready(p.gateway, owned(p.gateway).s, ctx);
+      return { target: target(now, 'on'), single: true, did: ['house_on', { device: now.name }], lines: [line(p.gateway), ['house_address_is', now.vip], ...now.members.map((x) => ['house_gateway_in', { device: names.deviceOf(x) }]), ...now.devices.map((d) => named(d, 'house_device'))], warnings: [...hidden, 'house_way', 'house_more_data', 'house_one'], undo: { function: 'home.house_off', params: { gateway: p.gateway } } };
     },
     reached: (p, now) => now.on,
     call: (p) => ({ params: { id: p.gateway } }), out: () => ({ on: true }),
@@ -106,13 +118,13 @@ module.exports = {
   'home.house_share_on': later({
     route: 'POST /gateways/:id/house/lb/enable', area: 'home', effect: 'change',
     de: 'Haus-Ausfallschutz: Last auf zwei Gateways verteilen', en: 'Failover of the house: share the load between two gateways', params: { gateway: GW }, state: ({ gateway: g }) => switchOf(g),
-    plan(p, now) {
+    plan(p, now, ctx) {
       is({ on: now.up });
       if (now.lb) throw new McpError('no_change');
       const { s } = owned(p.gateway);
       const r = service().lbReadiness(p.gateway, s, service().homeNet(p.gateway));
-      if (!r.ok) throw no('gateway', r.problems[0]);
-      return { target: target(now, 'on'), single: true, did: ['house_share_on', { device: now.name }], lines: [line(p.gateway), ['house_second', s.vipB], ...now.members.slice(0, 2).map((x) => ['house_gateway_in', { device: names.deviceOf(x) }])], warnings: ['dhcp_next_time'], undo: { function: 'home.house_share_off', params: { gateway: p.gateway } } };
+      const hidden = allowed('gateway', ctx, r.problems);
+      return { target: target(now, 'on'), single: true, did: ['house_share_on', { device: now.name }], lines: [line(p.gateway), ['house_second', s.vipB], ...now.members.slice(0, 2).map((x) => ['house_gateway_in', { device: names.deviceOf(x) }])], warnings: [...hidden, 'dhcp_next_time'], undo: { function: 'home.house_share_off', params: { gateway: p.gateway } } };
     },
     reached: (p, now) => now.lb,
     call: (p) => ({ params: { id: p.gateway } }), out: () => ({ on: true }),

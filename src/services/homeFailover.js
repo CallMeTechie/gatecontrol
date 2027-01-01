@@ -316,6 +316,17 @@ function takenAddresses(peerId, n, now = Date.now()) {
   return out;
 }
 
+/** Which other device has this address right now: by the leases, else by the network watch. → { mac, name } | null */
+function holderOf(peerId, ip, mac, now = Date.now()) {
+  const n = homeNet(peerId);
+  const watch = watchDevices(peerId);
+  const nameOf = (m) => { const d = watch.get(m); return (d && (d.name || d.hostname)) || null; };
+  const cutoff = now - SEEN_DAYS * 24 * 3600 * 1000;
+  const holders = [...[...leaseMap(n)].filter(([, l]) => l.ip === ip).map(([m]) => m), ...[...watch.values()].filter((d) => String(d.ip || '').trim() === ip && Number(d.last_seen) >= cutoff).map((d) => d.mac)];
+  const other = holders.find((m) => m !== mac);
+  return other ? { mac: other, name: nameOf(other) } : null;
+}
+
 /**
  * The router address against the home network → [code] (empty = fine). `own`: the address the house failover already
  * uses — the network watch sees it on the gateway holding it, that does not make it taken.
@@ -1149,7 +1160,7 @@ function badge(peerId) {
 }
 
 module.exports = {
-  normalizeSettings, parsePatch, save, planned, homeNet, enable, disable, tick, configPayload, dhcpPart, ipv4OnlyFor, parseEvent, onEvent, view, badge, status,
+  normalizeSettings, parsePatch, save, planned, holderOf, homeNet, enable, disable, tick, configPayload, dhcpPart, ipv4OnlyFor, parseEvent, onEvent, view, badge, status,
   houseOf, candidate, vipProblems, suggestVip, readiness, drainState, pushFor, houseTel, vridFor,
   lbEnable, lbDisable, lbReadiness, lbDrainState, lbCapable, proposal, keepVia, vridBFor, potOf, blockFor, potTick,
   newAuth, HouseError, DEFAULTS, CAPABILITY, CAPABILITY_LB, MIN_GATEWAY, MIN_GATEWAY_LB, PRIOS, PRIOS_B, LB_PREEMPT_S, MAX_DEVICES, MAX_MEMBERS, _homeState: homeState,
