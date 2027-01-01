@@ -325,7 +325,7 @@ Vorprüfung wie `host_create`, dazu:
 Ablauf, jeder Punkt erst nach dem vorigen:
 
 1. `hosts.create(…, external_enabled: false)`, notiert wie in Paket 1.
-2. Anmeldung setzen: `email_code` an genau diese Adresse, Sitzung 24 Stunden, `app_login` aus, keine Gastlinks. Abgleich mit dem Webserver; anders als im Portal ist ein gescheiterter Abgleich hier ein Fehler.
+2. Anmeldung setzen: `email_code` an genau diese Adresse, Sitzung 24 Stunden, `app_login` aus, keine Freigabe-Links. Abgleich mit dem Webserver; anders als im Portal ist ein gescheiterter Abgleich hier ein Fehler.
 3. Zertifikat abwarten (höchstens 2 Minuten; Not-Aus und „Anhalten“ beenden das Warten). Ohne Zertifikat lässt sich der nächste Punkt nicht prüfen.
 4. **Prüfen, dass die Anmeldung greift** (siehe unten), solange die Adresse noch zu ist.
 5. Direkt vor dem Öffnen, ohne Warten dazwischen, noch einmal: Not-Aus, beide Bereiche, Assistent, Rolle, „Anhalten“, Eintrag und Anmeldung genau wie von diesem Schritt gesetzt.
@@ -355,7 +355,7 @@ Sonst: `publish_not_closed`, der Schritt steht auf `attention`, der Plan auf `ne
 
 ### Niemand sonst zur selben Zeit
 
-Solange ein Schritt an einer Route arbeitet (Anmeldung setzen bis zur zweiten Prüfung, Schließen, „Erneut prüfen“), lehnt GateControl Änderungen von Hand an dieser Route, ihrem Host, ihrer Domain, ihrer Anmeldung und ihren Gastlinks ab: 409 `route_busy` (`services/routeHold.js`). Die Sperre sitzt in den Diensten, gilt also auf jedem Weg dorthin. Zurücknehmen und „Erneut prüfen“ antworten in dieser Zeit ebenso, bevor sich am Plan etwas ändert. Eine Nummer in `/routes/:id` besteht nur aus Ziffern, alles andere, das eine Zahl wäre (`7.0`, `0x7`), ist 400. Lesen geht weiter. Nur im Speicher; nach einem Neustart arbeitet kein Schritt mehr.
+Solange ein Schritt an einer Route arbeitet (Anmeldung setzen bis zur zweiten Prüfung, Schließen, „Erneut prüfen“), lehnt GateControl Änderungen von Hand an dieser Route, ihrem Host, ihrer Domain, ihrer Anmeldung und ihren Freigabe-Links ab: 409 `route_busy` (`services/routeHold.js`). Die Sperre sitzt in den Diensten, gilt also auf jedem Weg dorthin. Zurücknehmen und „Erneut prüfen“ antworten in dieser Zeit ebenso, bevor sich am Plan etwas ändert. Eine Nummer in `/routes/:id` besteht nur aus Ziffern, alles andere, das eine Zahl wäre (`7.0`, `0x7`), ist 400. Lesen geht weiter. Nur im Speicher; nach einem Neustart arbeitet kein Schritt mehr.
 
 ### Aktion `host_publish`
 
@@ -370,13 +370,13 @@ Geht nur, wenn (sonst `reason`):
 | nicht GateControl selbst, sein Portal oder die Adresse, über die gerade gearbeitet wird, und nicht von CON10ER verwaltet | `publish_own`, `route_managed` |
 | keine Personen- oder Geräteliste (`acl_enabled`): Sie ließe von außen ohnehin niemanden durch | `publish_acl` |
 | keine eigene Passwortabfrage (Basic Auth): Die Anmeldung von GateControl wirkt daneben nicht | `publish_basic` |
-| keine Anmeldung nur über Gastlinks (`share`) | `publish_share` |
+| keine Anmeldung nur über Freigabe-Links (`share`) | `publish_share` |
 | verschlüsselt (HTTPS an) | `publish_plain` |
 | genau eine Webadresse dieses Namens | `route_two`, `publish_none` |
 | öffentlicher Name, DNS, Mailversand, Lizenz | wie oben |
 
 - **Hat sie schon eine Anmeldung** (Code per E-Mail, E-Mail mit Passwort, Authenticator), bleibt genau diese. Das Feld E-Mail entfällt, der Plan nennt die Art. Geändert wird dann nur `external_enabled`.
-- **Hinweise im Plan:** Die Anmeldung gilt danach auch im VPN (`publish_vpn_too`), Apps ohne Browser kommen nicht mehr hinein (`publish_apps`), noch gültige Gastlinks gelten dann auch von außen (`publish_links`, mit Anzahl), ebenso schon bestehende Anmeldungen, wenn die Anmeldung bleibt (`publish_sessions`, mit Anzahl und längster Dauer), weitere Einträge derselben Adresse bleiben, wie sie sind (`publish_other`).
+- **Hinweise im Plan:** Die Anmeldung gilt danach auch im VPN (`publish_vpn_too`), Apps ohne Browser kommen nicht mehr hinein (`publish_apps`), noch gültige Freigabe-Links gelten dann auch von außen (`publish_links`, mit Anzahl), ebenso schon bestehende Anmeldungen, wenn die Anmeldung bleibt (`publish_sessions`, mit Anzahl und längster Dauer), weitere Einträge derselben Adresse bleiben, wie sie sind (`publish_other`).
 - Ablauf: Punkte 2 bis 7 von oben. Verglichen vor dem Schritt und vor der Rücknahme: die ganze Route mit Anmeldung, Listen und Filtern als Prüfsumme (`guards()` aus `actions/routes.js`).
 - **Rücknahme:** schließen, prüfen, dass jeder Weg wieder eine Absenderadresse aus dem VPN verlangt, dann die Anmeldung entfernen, falls dieser Schritt sie gesetzt hat. Sitzungen und Codes der Anmeldung verfallen dabei. Schon offene Verbindungen (WebSocket) laufen weiter, bis der Webserver sie beendet (`GC_CADDY_STREAM_CLOSE_DELAY`, Vorgabe 1 Stunde); Plan und Bericht sagen das.
 - **Seitdem geändert:** 409 `undo_changed` wie bei jedem Plan, auch bei geändertem `app_login` oder geänderter Sitzungsdauer. Steht die Adresse dabei gerade ohne Anmeldung offen, sagt die Meldung genau das und nennt den Weg zum Schließen.

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.390.1] — 2027-01-01
+
+### Fixes
+- Hat der Webserver eine Änderung noch nicht, sagt GateControl es und versucht es weiter (#755)
+
+---
+
 ## [1.390.0] — 2027-01-01
 
 ### Features
