@@ -72,10 +72,14 @@ module.exports = (ctx) => {
         ctx.allow((p) => p.scenario === 'homechoice' && (p.status === 409 || /409/.test(p.text || '')));
         await page.click('[data-fk="gwh-choice"]');
         step('home-choice: both sides, nothing chosen', await until(page, () => document.querySelectorAll('.gwh-side').length === 2 && !document.querySelector('.gwh-side input:checked') && document.querySelector('[data-fk="gwh-choice-ok"]').disabled));
+        await page.waitForTimeout(400);
+        const top = () => page.evaluate(() => { let n = document.querySelector('.gwh-sides'); const out = []; for (; n; n = n.parentElement) if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)) out.push(n.scrollTop); return Math.max(0, ...out.slice(0, 1)); });
+        step('home-choice: the dialog begins at its first sentence', await top() === 0 && await page.isVisible('.gwh-choicedlg .gwe-intro'), String(await top()));
+        await shot(page, 'homechoice-3-anfang-390', false);
         await page.click('.gwh-side >> nth=0');
         const said = await page.textContent('.gwh-choicedlg');
         step('home-choice: chosen: what changes at the other one', /Tablet Kind ist nicht mehr Gast und gehört/.test(said) && /Ausnahme lernen\.example\.com fällt weg/.test(said), said.slice(-500));
-        for (const [name, w, hh] of [['homechoice-3-wahl-390', 390, 1700], ['homechoice-3-wahl', 1280, 1000]]) { await page.setViewportSize({ width: w, height: hh }); await page.waitForTimeout(300); await shot(page, name, false); }
+        for (const [name, w, hh] of [['homechoice-3-wahl-390', 390, 1700], ['homechoice-3-wahl', 1280, 1000]]) { await page.setViewportSize({ width: w, height: hh }); await page.evaluate(() => document.querySelector('.gwh-choicedlg .gwe-intro').scrollIntoView({ block: 'center' })); await page.waitForTimeout(300); await shot(page, name, false); }
         await page.setViewportSize({ width: 390, height: 900 });
         step('home-choice: 390 px without sideways scroll', await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 1);
         await page.click('[data-fk="gwh-choice-ok"]');
