@@ -199,6 +199,21 @@ describe('nothing is lost unasked, and nothing that opens is left out', () => {
     assert.deepEqual([prof(a, 'Kinder').safeSearch, prof(b, 'Kinder').safeSearch], [false, true]);
   });
 
+  it('one brings along what another one changed while it was away: both changed, so it is asked', async () => {
+    on(a);
+    meet(a, b, c);
+    apart(); meet(a, b); await wait();
+    dns.setGeneral(c.peer.id, { allowAll: ['von-c.example.com'] }); await wait();
+    ops.reconcileHomes(); await wait(); // a and b go on
+    apart(); meet(a, c);
+    assert.deepEqual([(await view(a)).choice, dns.get(a.peer.id).allowAll], [null, ['von-c.example.com']]);
+    await wait();
+    dns.setGeneral(b.peer.id, { allowAll: ['von-b.example.com'] });
+    apart(); meet(a, b);
+    assert.ok((await view(a)).choice);
+    assert.deepEqual([dns.get(a.peer.id).allowAll, dns.get(b.peer.id).allowAll], [['von-c.example.com'], ['von-b.example.com']]);
+  });
+
   it('one was made alike with somebody in another home: back again it is asked, and nothing at home is gone', async () => {
     const d = await gateways.createGateway({ name: 'pi-ferienhaus' });
     dns.setGeneral(a.peer.id, { enabled: true });

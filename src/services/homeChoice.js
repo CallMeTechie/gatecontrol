@@ -138,9 +138,14 @@ const alikeAll = (agreed, ids) => ids.every((a, i) => ids.slice(i + 1).every((b)
 function agree(s, home) {
   const here = (id) => home.includes(id);
   // one that is away right now stays alike with these, from back then: only when it was with every one of them. Else one of these has
-  // been made alike with a stranger to it, and what it has now is not from that home
-  const stays = ({ ids: [a, b] }) => { if (here(a) === here(b)) return !here(a); const away = here(a) ? b : a; return home.every((id) => pairOf(s.agreed, id, away)); };
-  const kept = s.agreed.filter(stays);
+  // been made alike with a stranger to it, and what it has now is not from that home. From back then: the time of whoever was with it
+  // first, for they all have now what that one brought along
+  const kept = s.agreed.flatMap((x) => {
+    const [a, b] = x.ids;
+    if (here(a) === here(b)) return here(a) ? [] : [x];
+    const with_ = home.map((id) => pairOf(s.agreed, id, here(a) ? b : a));
+    return with_.every(Boolean) ? [{ ids: x.ids, at: Math.min(...with_.map((p) => p.at)) }] : [];
+  });
   const now = Date.now();
   const ids = home.slice().sort((a, b) => a - b);
   s.agreed = [...kept, ...ids.flatMap((a, i) => ids.slice(i + 1).map((b) => ({ ids: [a, b], at: now })))];
