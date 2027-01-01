@@ -303,8 +303,15 @@ auf der Seite, denn dahinter stehen dieselben `handlers()`. Alle Regeln dieses D
   und Übertragungen gelten je Person, Browser und Apps zusammen.
 - **Ungeöffnete Tickets:** höchstens 20 je Person, Terminals und Bildschirme mitgezählt (`limit`). Jedes verfällt nach seiner Zeit zum Öffnen (Dateien und
   Terminals des Plugins: zwei Minuten).
-  **Bekannte Grenze:** Geöffnete Tickets zählen dabei nicht. Sie bleiben bis zu 8 Stunden im gemeinsamen Vorrat von 500. Eine angemeldete Person mit Recht
-  auf SSH, die jedes gleich öffnet, kann ihn also füllen. Ältere Tickets zu verdrängen, würde offene Sitzungen treffen.
+- **Tickets überhaupt:** höchstens 60 je Person, geöffnete mitgezählt. Beim nächsten geht das, das am längsten nicht benutzt wurde. Nie eines, durch das
+  gerade etwas läuft, nie ein geteilter Bildschirm und nie eines, das in den letzten zwei Minuten benutzt wurde (Netzwechsel, Neuladen): Dann heißt es
+  `limit`. Von den 500 Plätzen für alle sind 20 für Administratoren; was sie davon
+  belegen, nimmt den anderen nichts weg.
+  Sind alle vergeben, geht nach derselben Regel eines der Person mit den meisten, wenn sie mindestens doppelt so viele hat wie der Durchschnitt.
+  **Bekannte Grenze:** Füllen mehrere Personen den Vorrat gleichmäßig (mindestens acht mit je 60), heißt es für die nächste `limit`, bis Tickets
+  verfallen oder enden. Den Administratoren bleiben auch dann ihre 20.
+- **`bye`** (Reiter oder Fenster zu) gibt das Ticket einer App frei, die nur Dateien offen hatte, sobald kein Download mehr läuft. Neu öffnen heißt neues
+  Ticket. Im Browser bleibt es zwei Minuten, denn beim Neuladen schickt die Seite ebenfalls `bye`. Neben einem Terminal bleibt es immer.
 - **Protokoll** wie sonst, mit `via: app`.
 - **Gateways nicht:** Ihre Tickets gehören dem Kern und gehen nie an eine App (`claimApp`).
 

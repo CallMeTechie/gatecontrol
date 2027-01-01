@@ -154,7 +154,7 @@ function forRequest(t, req) {
   if (!t || !t.files) return null;
   if (req.ip) t.clientIp = req.ip;
   const op = req.body && req.body.op;
-  return op === 'bye' ? { person: t.userId, turn: (fn) => fn(), bye: () => bye(t.ref) } : of(t, op === 'start');
+  return op === 'bye' ? { person: t.userId, turn: (fn) => fn(), bye: () => bye(t) } : of(t, op === 'start');
 }
 
 function shut(a, reason) {
@@ -163,10 +163,11 @@ function shut(a, reason) {
 }
 
 /** The page was closed: at once, or when a download that is still running is through. */
-function bye(ref) {
-  const a = areas.get(ref);
-  if (!a) return;
-  if (a.w.transfers) a.bye = true; else leave(ref);
+function bye(t) {
+  const a = areas.get(t.ref);
+  if (a && a.w.transfers) { a.bye = true; return; }
+  leave(t.ref);
+  sessions().left(t);
 }
 
 /** The page closed, or nobody used it: the area goes, the ticket stays. */
@@ -181,7 +182,7 @@ function leave(ref, reason = 'normal') {
 function check(now = Date.now()) {
   for (const [ref, a] of [...areas]) {
     if (now >= a.ticket.expiresAt) leave(ref, 'time_limit');
-    else if (a.bye && !a.w.transfers) leave(ref);
+    else if (a.bye && !a.w.transfers) bye(a.ticket);
     else if (idle(a, now)) leave(ref, a.ticket.core ? 'idle' : 'normal');
     else if (a.sid) sessions().heartbeat(a.sid);
   }

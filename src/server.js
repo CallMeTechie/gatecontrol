@@ -266,6 +266,7 @@ async function start() {
 
     // Accesses of apps without a device: said once. Never throws.
     require('./services/deviceAccess').report();
+    require('./services/deviceAccess').reportEnded();
     // what the running interface still holds of devices that are off
     require('./services/peers').settleWg().catch((err) => logger.warn({ err: err.message }, 'WireGuard not settled at the start'));
 
