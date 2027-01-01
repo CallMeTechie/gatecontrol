@@ -477,6 +477,27 @@ function update(peerId, deviceId, patch, { ip, user } = {}) {
 }
 
 /**
+ * What stops holding for a device when it is forgotten, for the question before: the profiles of the DNS filter it is in
+ * (by itself or through its person), and the running pause of its person. → { profiles: [name], paused }
+ */
+function losesWith(peerId, deviceId) {
+  const id = Number(deviceId);
+  const cur = Number.isSafeInteger(id) ? db().prepare('SELECT * FROM netwatch_devices WHERE id = ? AND peer_id = ?').get(id, peerId) : null;
+  if (!cur) throw new NetwatchError('not_found', 'device not found');
+  const ids = homeIds(peerId);
+  const rows = rowsOfMac(ids, cur.mac);
+  if (!rows.some((r) => r.id === cur.id)) rows.push(cur);
+  const dns = require('./homeDns');
+  const profiles = [...new Set([...ids, cur.peer_id])].map((gw) => {
+    const s = dns.get(gw);
+    const pid = dns.assignment(gw, s, rows).get(cur.mac);
+    return pid ? s.profiles.find((p) => p.id === pid).name : null;
+  }).filter(Boolean);
+  const owners = [...new Set(rows.map((r) => r.owner_user_id).filter((x) => x != null))];
+  return { profiles: [...new Set(profiles)].sort(), paused: owners.some((u) => !!require('./homeInternet').current(u).pause) };
+}
+
+/**
  * Forget a device — on every gateway of the home network (a row left on the
  * other gateway would hand its decisions straight back). It comes back as
  * new when a gateway sees it again.
@@ -494,9 +515,8 @@ function remove(peerId, deviceId) {
     for (const r of rows) del.run(r.id);
   })();
   const counting = rows.filter((r) => r.presence === 1);
-  if (counting.length) {
-    try { require('./homePresence').onDeviceChanged(counting.map((r) => r.peer_id), counting.map((r) => r.owner_user_id)); } catch { /* best-effort */ }
-  }
+  // every gateway of the home network, always: its profile and its pause end with the device as well (homeDns, homeInternet)
+  try { require('./homePresence').onDeviceChanged([...ids, ...rows.map((r) => r.peer_id)], counting.map((r) => r.owner_user_id)); } catch (e) { logger.warn({ err: e.message }, 'gateways not told about a forgotten device'); }
   return { removed: true, gateways: rows.length };
 }
 
@@ -582,6 +602,6 @@ async function scan(peerId) {
 function _resetForTest() { for (const t of timers.values()) clearTimeout(t); timers.clear(); }
 
 module.exports = {
-  NetwatchError, MAX_DEVICES, NOTICE_GAP_MS, ingest, list, update, remove, scan, scheduleNotice, sendNotice, flushPending, reconcileHomes,
+  NetwatchError, MAX_DEVICES, NOTICE_GAP_MS, ingest, list, update, remove, losesWith, scan, scheduleNotice, sendNotice, flushPending, reconcileHomes,
   homeIds, stopTimers: _resetForTest, _resetForTest, _gapMs: null,
 };

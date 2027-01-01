@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.388.0] — 2027-01-01
+
+### Features
+- Freigaben eines Geräts gehen nicht mit zu einer anderen Person (#758)
+
+---
+
 ## [1.387.0] — 2026-12-31
 
 ### Features

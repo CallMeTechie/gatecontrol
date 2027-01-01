@@ -121,7 +121,8 @@
   }
 
   function messageNodes(d, o) {
-    if (o.message != null && o.message !== '') d.body.appendChild(el('p', { class: 'zn-dialog-msg gcd-msg', text: String(o.message) }));
+    // a list: one paragraph each
+    for (const m of Array.isArray(o.message) ? o.message : [o.message]) if (m != null && m !== '') d.body.appendChild(el('p', { class: 'zn-dialog-msg gcd-msg', text: String(m) }));
     if (o.detail) d.body.appendChild(el('p', { class: 'zn-dialog-detail gcd-detail', text: String(o.detail) }));
   }
 
