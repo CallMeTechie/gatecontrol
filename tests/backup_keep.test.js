@@ -388,6 +388,39 @@ describe('devices, people and entries that are the same today', () => {
       assert.deepEqual(tokens(), []);
     });
 
+    describe('new keys for devices that were all made in the same second', () => {
+      const all = (sql) => db.prepare(`UPDATE peers SET ${sql} WHERE peer_type = 'regular'`).run();
+      let a, b, file;
+      const set = (id, sql) => db.prepare(`UPDATE peers SET ${sql} WHERE id = ?`).run(id);
+      const same = async () => { await backup.restoreBackup(file); return [idOf('tablet') === a, idOf('handy') === b]; };
+      beforeEach(async () => { [a, b] = [device('tablet'), device('handy')]; all("created_at = '2026-04-04 04:04:04'"); file = await copy(); all("public_key = 'neu' || id"); });
+      it('by the name or the address', async () => {
+        set(a, "name = 'anders'"); set(b, "allowed_ips = '10.8.0.241/32'");
+        assert.deepEqual(await same(), [true, true]);
+        assert.deepEqual([row('SELECT public_key AS k FROM peers WHERE id = ?', a).k, row('SELECT public_key AS k FROM peers WHERE id = ?', b).k], [`neu${a}`, `neu${b}`]);
+      });
+      it('the name of one and the address of another: neither', async () => {
+        const [x, y] = [a, b].map((id) => row('SELECT allowed_ips AS i FROM peers WHERE id = ?', id).i);
+        set(a, `allowed_ips = '${y}'`); set(b, `allowed_ips = '${x}'`);
+        assert.deepEqual(await same(), [false, false]);
+      });
+      it('a name and address that are there twice, on either side', async () => {
+        const e = device('tablet', 'dritt');
+        set(e, `created_at = '2026-04-04 04:04:04', allowed_ips = (SELECT allowed_ips FROM peers WHERE id = ${a})`);
+        assert.deepEqual(await same(), [false, true]);
+      });
+      it('two of the file for one of today: neither', async () => {
+        set(a, `name = 'handy', allowed_ips = (SELECT allowed_ips FROM peers WHERE id = ${a})`);
+        db.prepare('DELETE FROM peers WHERE id = ?').run(b);
+        await backup.restoreBackup(file);
+        assert.ok(![idOf('tablet'), idOf('handy')].includes(a));
+      });
+      it('another kind of device', async () => {
+        file.data.peers.find((p) => p.name === 'tablet').peer_type = 'gateway';
+        assert.deepEqual(await same(), [false, true]);
+      });
+    });
+
     it('an end stays the sooner one, and that of a file counts when it is sooner', async () => {
       const [a, b, c] = ['a1', 'b1', 'c1'].map((x) => device(x));
       const set = (id, x) => db.prepare('UPDATE peers SET expires_at = ? WHERE id = ?').run(x, id);

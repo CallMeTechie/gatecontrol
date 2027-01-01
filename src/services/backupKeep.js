@@ -57,8 +57,8 @@ const TABLES = Object.freeze({
 /** Number and the moment it was made: the same account, whatever it is called now. */
 const personKey = (r, today) => { const n = today ? r.id : r.user_ref; return n && r.created_at ? `${n} ${r.created_at}` : null; };
 const address = (r) => String(r.allowed_ips || '').split(',')[0].split('/')[0].trim();
-/** The same kind of device, made in the same moment */
-const made = (r) => (r.created_at ? `${r.peer_type || 'regular'} ${r.created_at}` : null);
+/** The same kind of device, made in the same moment, with this */
+const made = (r, x) => (r.created_at && x ? `${r.peer_type || 'regular'} ${r.created_at} ${x}` : null);
 const ends = (x) => { const t = x ? Date.parse(/Z|[+-]\d\d:?\d\d$/.test(x) || !/\d:\d/.test(x) ? x : `${x.replace(' ', 'T')}Z`) : NaN; return Number.isNaN(t) ? Infinity : t; };
 const sooner = (a, b) => (ends(a) <= ends(b) ? a || b || null : b);
 const on = (x) => !(x === 0 || x === false || x === '0');
@@ -73,9 +73,9 @@ const KINDS = {
   peers: {
     rows: (d) => { const hash = new Map(list(d.gateway_meta).map((m) => [m.peer_name, m.api_token_hash])); return list(d.peers).map((p) => ({ ...p, _from: p, _hash: p.peer_type === 'gateway' ? hash.get(p.name) : null })); },
     today: (db) => db.prepare('SELECT p.*, gm.api_token_hash AS _hash FROM peers p LEFT JOIN gateway_meta gm ON gm.peer_id = p.id ORDER BY p.id').all(),
-    keys: [(r) => r.public_key && `${r.peer_type || 'regular'} ${r.public_key}`, (r) => r.peer_type === 'gateway' && r._hash, made],
-    // with other keys: nobody else was made in that moment, and the name or the address in the VPN is the same
-    also: (f, t) => lower(f.name) === lower(t.name) || (!!address(f) && address(f) === address(t)),
+    keys: [(r) => r.public_key && `${r.peer_type || 'regular'} ${r.public_key}`, (r) => r.peer_type === 'gateway' && r._hash],
+    // with other keys: made in the same moment, with the same name or the same address in the VPN; nobody else like that on either side
+    moment: [(r) => made(r, lower(r.name)), (r) => made(r, address(r))],
     free: (db, id) => db.prepare("UPDATE peers SET public_key = 'restore:' || id, hostname = NULL WHERE id = ?").run(id),
     // locked today: stays so, whatever the file says
     over: (was, row) => ({ public_key: was.public_key, private_key_encrypted: was.private_key_encrypted, preshared_key_encrypted: was.preshared_key_encrypted, keys_rotated_at: was.keys_rotated_at, keys_fetched_at: was.keys_fetched_at, expires_at: sooner(was.expires_at, row.expires_at),
@@ -106,10 +106,18 @@ function same(db, kind, data) {
   const taken = new Set();
   for (const key of K.keys) {
     const then = once(file, (r) => key(r, false));
-    for (const [k, t] of once(today, (r) => key(r, true))) { const f = t && then.get(k); if (f && !out.has(f._from || f) && !taken.has(t.id) && (key !== made || K.also(f, t))) { out.set(f._from || f, t); taken.add(t.id); } }
+    for (const [k, t] of once(today, (r) => key(r, true))) { const f = t && then.get(k); if (f && !out.has(f._from || f) && !taken.has(t.id)) { out.set(f._from || f, t); taken.add(t.id); } }
   }
-  // the key of one gateway and the sign-in of another: neither
   if (kind === 'peers') {
+    const by = K.moment.map((key) => [key, once(file, key), once(today, key)]);
+    const hits = new Map();
+    for (const f of file.filter((x) => !out.has(x._from))) {
+      const ts = new Set(by.map(([key, then, now]) => (key(f) && then.get(key(f)) === f ? now.get(key(f)) : null)).filter((t) => t && !taken.has(t.id)));
+      // the name of one and the address of another: neither
+      if (ts.size === 1) { const [t] = ts; hits.set(t, hits.has(t) ? null : f); }
+    }
+    for (const [t, f] of hits) if (f) { out.set(f._from, t); taken.add(t.id); }
+    // the key of one gateway and the sign-in of another: neither
     const [key, hash] = K.keys.slice(0, 2).map((k) => once(today, (r) => k(r, true)));
     for (const f of file) { const [a, b] = [key.get(K.keys[0](f)), hash.get(K.keys[1](f))]; if (a && b && a.id !== b.id) out.delete(f._from); }
   }

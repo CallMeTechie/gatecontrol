@@ -191,7 +191,7 @@ describe('time rules and a restore', () => {
     const file = await copy();
     db.prepare('DELETE FROM peers WHERE id = ?').run(guest);
     db.prepare('DELETE FROM access_rules').run();
-    db.prepare("UPDATE peers SET public_key = 'neu', name = 'kind', allowed_ips = '10.8.0.51/32' WHERE id = ?").run(d);
+    db.prepare("UPDATE peers SET public_key = 'neu', name = 'kind', allowed_ips = '10.8.0.51/32', created_at = '2020-01-01 00:00:00' WHERE id = ?").run(d);
     closed('peer', d, { schedule: 'Mi 00:00-23:59' });
     assert.deepEqual(lib.look(file.data).lost, ['kind']);
     await backup.restoreBackup(file);
