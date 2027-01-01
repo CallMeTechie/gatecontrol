@@ -1016,7 +1016,7 @@ class Workspace {
     const u = typeof id === 'string' ? this.uploads.get(id) : null;
     if (!u) throw new SftpError('not_found');
     let by;
-    try { by = await this._channelOf(u, s); } catch (e) { if (e.code !== 'account_lost') throw e; this._left(u); this.uploads.delete(id); return {}; }
+    try { by = await this._channelOf(u, s); } catch (e) { if (!['account_lost', 'account_none'].includes(e.code)) throw e; this._left(u); this.uploads.delete(id); return {}; }
     await u.cancel(by.s); // the connection may be another one than it was begun with
     await this._giveBack(u, s);
     this.uploads.delete(id);
