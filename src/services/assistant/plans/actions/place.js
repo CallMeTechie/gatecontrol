@@ -58,7 +58,7 @@ function gatewayAddresses() {
   const add = (v) => { const ip = plain(v); if (ip) out.add(ip); };
   for (const r of getDb().prepare('SELECT lan_ip, local_address, endpoint_host, last_health FROM gateway_meta').all()) {
     const tel = json(r.last_health).telemetry || {};
-    [r.lan_ip, r.local_address, r.endpoint_host, tel.lan_ip].forEach(add);
+    [r.lan_ip, r.local_address, r.endpoint_host, tel.lan_ip, ...require('../../../homeNetwork').gatewayAddresses(r.last_health, r.lan_ip)].forEach(add);
     for (const s of Array.isArray(tel.lan_subnets) ? tel.lan_subnets.slice(0, 16) : []) if (s && typeof s === 'object') [s.address, s.ip].forEach(add);
   }
   for (const r of getDb().prepare('SELECT vip_ip FROM egress_routes').all()) add(r.vip_ip);

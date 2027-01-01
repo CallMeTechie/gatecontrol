@@ -212,6 +212,16 @@
     }));
   }
 
-  return { STEPS, PLATFORMS, steps, current, done, readinessRows, statusTag, stateLine, guideOrder, parseExcludes, fmtExcludes, pickSuggestions, hours, isV4,
+  /** New reservations (keep) whose address another device has right now, by the leases → [{ ip, name }] */
+  function usedByOthers(view, keep) {
+    const had = new Set((((view || {}).settings || {}).reservations || []).map((r) => r.mac + ' ' + r.ip));
+    const leases = (((view || {}).leases || {}).list) || [];
+    return (keep || []).filter((r) => !had.has(r.mac + ' ' + r.ip)).map((r) => {
+      const l = leases.find((x) => x.ip === r.ip && x.mac !== r.mac && !(Date.parse(x.expires) < Date.now()));
+      return l ? { ip: r.ip, name: l.name || l.hostname || l.mac } : null;
+    }).filter(Boolean);
+  }
+
+  return { usedByOthers, STEPS, PLATFORMS, steps, current, done, readinessRows, statusTag, stateLine, guideOrder, parseExcludes, fmtExcludes, pickSuggestions, hours, isV4,
     weakNote, haMemberLine, haSyncLine, haNotices, haOptions, skew };
 });
