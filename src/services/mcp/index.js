@@ -60,7 +60,7 @@ function view(r, who) {
   const busy = requests.waitsForTrial(r);
   return {
     id: r.id, state: r.state, code: r.code, digest: r.digest, stage: r.stage, reason: r.reason,
-    access: access ? { id: access.id, account: access.account, peerId: access.peer_id, computer: (accesses.peer(access.peer_id) || {}).name || null } : null, byPerson: r.by_person === 1,
+    access: access ? { id: access.id, cloud: accesses.isCloud(access), account: access.account, peerId: access.peer_id, computer: (accesses.peer(access.peer_id) || {}).name || null } : null, byPerson: r.by_person === 1,
     createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), startedAt: iso(r.started_at), endedAt: iso(r.ended_at),
     decision: r.decided_at ? { by: r.decided_name, via: r.via, method: r.method, at: iso(r.decided_at) } : null,
     can: { approve: r.state === 'open' && own && !same && !itself && !busy, reject: r.state === 'open' },
@@ -140,7 +140,7 @@ function log(id, lang, who) {
     .filter((r) => r.d.accessId === id || r.type === 'mcp_stopped' || r.type === 'mcp_resumed')
     .map((r) => {
       const u = Number.isSafeInteger(r.d.userId) && !r.d.reason ? name.get(r.d.userId) : null;
-      const kind = r.type === 'mcp_access_changed' ? (r.d.enabled ? 'changed' : (['identity', 'moved'].includes(r.d.reason) ? r.d.reason : 'off')) : r.type.replace(/^mcp_(access_)?/, '');
+      const kind = r.type === 'mcp_access_changed' ? (r.d.enabled ? 'changed' : (['identity', 'moved', 'over'].includes(r.d.reason) ? r.d.reason : 'off')) : r.type.replace(/^mcp_(access_)?/, '');
       const looks = ['created', 'changed'].includes(kind) && r.d.areas ? r.d.areas.read : null;
       if (r.type.startsWith('mcp_grant_')) return { at: r.at, kind, grant: String(r.d.kind), ...(r.d.minutes ? { minutes: r.d.minutes } : {}), ...(r.d.reason ? { reason: String(r.d.reason) } : {}), by: Number.isSafeInteger(r.d.userId) ? (name.get(r.d.userId) || {}).display_name || (name.get(r.d.userId) || {}).username || null : null };
       return { at: r.at, kind, ...(kind === 'web_closed' ? { what: String(r.d.domain) } : {}), ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };
@@ -159,12 +159,14 @@ function log(id, lang, who) {
 function notFromThere(plan, who) {
   if (plan.asks && accesses.sameComputer(who.ip, accesses.peer(plan.peerId))) throw new McpError('same_computer');
 }
+/** The passkey that confirms for an access without a computer; null: any factor that counts. */
+const passkeyOf = (id) => { const a = id === null ? null : store.access(id); return accesses.isCloud(a) ? a.passkey_id || 0 : null; };
 /** Begin the confirmation of exactly this change. */
 async function beginAccess(id, body, who) {
   const plan = accesses.plan(id, body, who.userId);
   notFromThere(plan, who);
   if (!plan.asks) throw new McpError('invalid', { field: 'body' });
-  return requests.begin(who, accesses.purposeOf(plan));
+  return requests.begin(who, accesses.purposeOf(plan), passkeyOf(id));
 }
 async function saveAccess(id, body, who) {
   let plan = accesses.plan(id, body, who.userId);
@@ -181,7 +183,7 @@ async function saveAccess(id, body, who) {
   if (!plan.enabled) requests.cancel('off', saved);
   for (const kind of [...(plan.enabled ? [] : [grants.FULL]), ...(plan.enabled && plan.areas.personal === 'ask' ? [] : KINDS)]) grants.endAll(plan.enabled ? 'area' : 'off', { accessId: saved, kind, who });
   notices.log(id === null ? 'mcp_access_created' : 'mcp_access_changed', `Access for Claude Code ${id === null ? 'created' : 'changed'}`,
-    { accessId: saved, peerId: plan.peerId, account: plan.account, enabled: plan.enabled, areas: plan.areas, webDomain: plan.webDomain || null, userId: who.userId, method }, { ip: who.ip, severity: plan.asks ? 'warning' : 'info' });
+    { accessId: saved, peerId: plan.peerId, account: plan.account, enabled: plan.enabled, areas: plan.areas, ...(plan.sees ? { sees: plan.sees } : {}), webDomain: plan.webDomain || null, userId: who.userId, method }, { ip: who.ip, severity: plan.asks ? 'warning' : 'info' });
   // switched on, new or looser: the person hears of it on every device, whoever sat there
   if (plan.asks) notices.access(store.access(saved), true);
   return accesses.view(store.access(saved), who.userId);
@@ -203,6 +205,7 @@ function checkFull(id, body, who) {
   if (!grants.MINUTES.includes(minutes)) throw new McpError('invalid', { field: 'minutes' });
   const a = store.access(id);
   if (!a || a.revoked_at) throw new McpError('not_found');
+  if (accesses.isCloud(a)) throw new McpError('no_access');
   if (!accesses.admin(who.userId) || a.owner_user_id !== who.userId) throw new McpError('not_yours');
   if (accesses.sameComputer(who.ip, accesses.peer(a.peer_id))) throw new McpError('same_computer');
   const why = accesses.problemOf(a);
@@ -300,6 +303,8 @@ function stopAll(who) {
   const person = accesses.admin(who.userId);
   if (!accesses.stopped()) accesses.setStopped({ by: person ? person.name : null, at: Date.now() });
   const canceled = requests.cancel('stopped');
+  // „Wieder erlauben“ brings back the computers, never this: it begins anew with the sign-in of Claude
+  for (const a of store.accesses()) if (accesses.isCloud(a)) store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
   grants.endAll('stopped', { who });
   notices.log('mcp_stopped', 'Claude Code stopped everywhere', { userId: who.userId, canceled }, { ip: who.ip, severity: 'warning' });
 }
