@@ -155,14 +155,47 @@ describe('time rules and a restore', () => {
     assert.equal(denied('peer', peer('tablet')), false);
   });
 
-  it('a damaged rule stops the restore, and nothing changes', async () => {
+  it('a rule nobody can read: the preview says so already, and the restore changes nothing', async () => {
     const d = device('tablet', 50);
     closed('peer', d);
-    const file = await copy();
-    file.data.peers[0].access_rules[0].mode = 'x';
+    const good = await copy();
     db.prepare('DELETE FROM access_rules').run();
-    await assert.rejects(backup.restoreBackup(file), /time rule/);
-    assert.equal(peer('tablet'), d);
+    const all = 'Mo-So 00:00-23:59';
+    for (const bad of [{ mode: 'x' }, { mode: 'block', schedule: 'quatsch' }, { mode: 'block', schedule: '' }, { mode: 'block', schedule: 'Mo-So 25:00-26:00' }, { mode: 'block', schedule: `${all}; Xx 1` }, { schedule: null }, { schedule: [all] }]) {
+      const file = JSON.parse(JSON.stringify(good));
+      Object.assign(file.data.peers[0].access_rules[0], bad);
+      assert.match(backup.validateBackup(file).join(), /Peer #1: a time rule cannot be read/, JSON.stringify(bad));
+      await assert.rejects(backup.restoreBackup(file), /time rule/);
+      assert.equal(peer('tablet'), d);
+    }
+    for (const bad of ['x', {}, null, [null]]) { const file = JSON.parse(JSON.stringify(good)); file.data.peers[0].access_rules = bad; assert.equal(backup.validateBackup(file).length, 1, JSON.stringify(bad)); }
+  });
+
+  it('an older way to write it, days nobody can read, no word about on or off: it closes', async () => {
+    const d = device('tablet', 50);
+    closed('peer', d);
+    const good = await copy();
+    for (const odd of [{ schedule: '"Mo-So 00:00-23:59"' }, { enabled: undefined }, { valid_until: 5 }, { valid_until: [1] }, { valid_until: 'nie' }, { valid_from: '9999' }]) {
+      const file = JSON.parse(JSON.stringify(good));
+      Object.assign(file.data.peers[0].access_rules[0], { mode: 'block', schedule: 'Mo-So 00:00-23:59', ...odd });
+      db.prepare('DELETE FROM access_rules').run();
+      await backup.restoreBackup(JSON.parse(JSON.stringify(file)));
+      assert.equal(denied('peer', peer('tablet')), true, JSON.stringify(odd));
+    }
+  });
+
+  it('only perhaps the same, and the row in the backup has its own rules: those', async () => {
+    const d = device('tablet', 50);
+    const guest = device('gast', 51);
+    closed('peer', guest);
+    const file = await copy();
+    db.prepare('DELETE FROM peers WHERE id = ?').run(guest);
+    db.prepare('DELETE FROM access_rules').run();
+    db.prepare("UPDATE peers SET public_key = 'neu', name = 'kind', allowed_ips = '10.8.0.51/32' WHERE id = ?").run(d);
+    closed('peer', d, { schedule: 'Mi 00:00-23:59' });
+    assert.deepEqual(lib.look(file.data).lost, ['kind']);
+    await backup.restoreBackup(file);
+    assert.deepEqual([denied('peer', peer('gast')), rules.listRules('peer', peer('gast')).length], [true, 1]);
   });
 
   it('nobody is said to be let in by the new numbers', async () => {
