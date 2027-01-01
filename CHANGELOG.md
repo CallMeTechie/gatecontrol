@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.410.2] — 2027-01-01
+
+### Fixes
+- Umzug zwischen zwei Wegen zum selben Speicherort (#817)
+
+---
+
+## [1.410.1] — 2027-01-01
+
+### Änderungen
+- Verwaltung des Webservers nur noch intern erreichbar (#813)
+
+---
+
+## [1.410.0] — 2027-01-01
+
+### Features
+- „MCP-Zugang“ steht jetzt in den Einstellungen statt als „Claude Code“ im Menü (#810)
+
+---
+
+## [1.409.4] — 2027-01-01
+
+### Fixes
+- Die Dateiliste eines Speicherziels ist vollständig oder ein Fehler (#808)
+
+---
+
 ## [1.409.3] — 2027-01-01
 
 ### Fixes

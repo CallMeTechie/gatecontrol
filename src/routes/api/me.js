@@ -107,7 +107,7 @@ router.get('/devices', (req, res) => {
   try {
     const { withPeers } = require('../../services/tokenPeers');
     const own = withPeers(tokens.listByUserId(req.meUserId));
-    const here = require('../../services/deviceAccess').deviceAt(req.ip);
+    const here = require('../../services/deviceAccess').deviceAt(require('../../utils/doors').sender(req));
     const devices = own.filter(isDeviceToken).map((t) => ({
       ...(here != null && t.peer_id === here ? { this_device: true } : {}),
       id: t.id,

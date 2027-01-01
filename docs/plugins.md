@@ -1170,7 +1170,7 @@ module.exports = {
 | `gc.homeCache.offer({ mediaId, kind, userIds, priority })` / `.withdraw(mediaId)` / `.lanHint(sha256 \| { mediaId }, req)` | since 1.231.0: keep the plugin's files on the gateways' home caches and send an app in the home network there (`homeCache`) — see "Home cache"; since 1.249.0 also GateControl's previews of them (`preview`, `.lanHints([…], req)`) |
 | `gc.vpnDns.status()` / `.get()` / `.set(patch)` / `.devices()` / `.lists()` / `.stats()` / `.test(domain, who)` / `.pause(target)` / `.resume(target)` / `.pauses()` / `.log(query)` / `.restart()` / `.on(handler)` … | since 1.264.0: the DNS protection of the VPN devices — the host filters (its own filter service behind dnsmasq), the plugin sets lists, own entries and profiles for groups, people and devices, suspends the protection and reads counters; changes on behalf of a signed-in person or `{ actor }` (`vpnDns`) — see "DNS protection" |
 | `gc.bridges.status()` / `.configure(patch)` / `.login.flows(userId, network)` / `.login.start(…)` / `.login.step(…)` / `.login.cancel(…)` / `.logins(userId, network)` / `.logout(userId, network, loginId)` | preview: the bridges to outside messengers (WhatsApp first) that run next to the server — their state, the administrator's switch, and a person's **own** link; since version 3 messages, since version 4 files (`media.fetch`) and a new chat by number (`resolve`, `createDm`), since version 5 older messages (`history.*`) and the state of the logins (`health`), since version 6 a new chat with a contact (`contacts`, `matchNumbers`, `createDmByRef`), since version 8 accounts among the contacts (`matchAccounts`), since version 9 the person's consent to be recognised by the own WhatsApp (`recognition`); the plugin never sees an address, a token or a session key (`bridges`) — see "Messenger bridges" |
-| `gc.ai.available({ capability })` / `gc.ai.status()` | since 1.214.0: is AI usable for the plugin (asks no provider) / `{ available, mediaAllowed, capabilities, budgetLeftCents }` (`ai`) — see "AI requests" |
+| `gc.ai.available({ capability })` / `gc.ai.status()` | since 1.214.0: is AI usable for the plugin (asks no provider) / `{ available, mediaAllowed, capabilities, budgetLeftCents, recipients }` (`ai`) — see "AI requests" |
 | `gc.ai.extract({ task, user, instructions, input, schema, maxOutputTokens, timeoutMs })` / `gc.ai.generate({ … })` | since 1.214.0: structured data checked against a schema / free text from the AI provider set up in GateControl → `{ ok, data \| text, provider, model, usage, fallback }` (`ai`) — see "AI requests" |
 | `gc.groups.list/get/members/isMember/leadersOf(…)` | the person groups of GateControl (`groups`) — see "Groups" |
 | `gc.groups.ensure({ key, name, kind, parentKey, members })` / `gc.groups.remove(key)` | the plugin's own groups (`groups: "manage"`) — see "Groups" |
@@ -4199,8 +4199,12 @@ await gc.ai.available();                          // → true | false (capabilit
 await gc.ai.available({ capability: 'vision' });  // a provider with pictures, and "Bilder an KI senden" on
 
 await gc.ai.status();
-// → { available: true, mediaAllowed: false, capabilities: ['text'], budgetLeftCents: 812.5 }
-//   (not available: { available: false, mediaAllowed, capabilities: [], budgetLeftCents: null })
+// → { available: true, mediaAllowed: false, capabilities: ['text'], budgetLeftCents: 812.5,
+//     recipients: [{ name: 'Example AI', local: false }] }
+//   (not available: { available: false, mediaAllowed, capabilities: [], budgetLeftCents: null, recipients: [] })
+// recipients (a GateControl before it has none: undefined): who may get a text request of this plugin as the settings are
+// now, in the order they are asked — the provider, its fallback, the local AI. local: a model in the home network
+// (name: null). Nothing leaves the house only when every entry is local. Say it before private content goes out.
 
 // Structured extraction: the answer is checked against the schema
 const r = await gc.ai.extract({
@@ -5285,8 +5289,8 @@ process — TCP sockets, WebSockets and, since 1.216.0, IMAP sessions
   sent its first message, everything the frame asks is kept and then sent
   once, in order. Chosen over a declarative JSON UI because it is general enough
   for the existing Smart Home / Klimaanlage / Fahrzeuge pages.
-  With `permissions.remote`, `window.GC.openClaudeCode(peerId)` opens GateControl's own page „Claude Code“ of that
-  computer (`/peers/<id>/claude`, [feature-mcp.md](feature-mcp.md)), on admin pages only: only the number goes along,
+  With `permissions.remote`, `window.GC.openClaudeCode(peerId)` opens GateControl's own page „MCP-Zugang“ of that
+  computer (`/settings/mcp/computers/<id>`, [feature-mcp.md](feature-mcp.md)), on admin pages only: only the number goes along,
   the plugin neither reads nor changes the access.
   `window.GC.navigate(pageId)` opens another of the plugin's pages and (since
   1.185.0) `window.GC.openSettings()` its settings tab (with `permissions.remote`

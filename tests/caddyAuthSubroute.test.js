@@ -18,6 +18,7 @@ describe('caddyAuthSubroute: buildRouteAuthProxy', () => {
         handler: 'reverse_proxy',
         upstreams: [{ dial: '127.0.0.1:3000' }],
         load_balancing: { try_duration: '10s', try_interval: '250ms' },
+        headers: { request: { set: { 'X-Forwarded-Host': ['{http.request.hostport}'], 'X-GC-Sender': ['{http.request.remote.host}'] }, delete: ['X-GC-Portal-Peer-IP', 'X-Route-Domain', 'X-Forwarded-Method', 'X-Forwarded-Uri'] } },
       }],
     });
   });

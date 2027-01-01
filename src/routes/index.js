@@ -1,7 +1,7 @@
 'use strict';
 
 const { Router } = require('express');
-const { requireAuth, requireAdmin, guestOnly } = require('../middleware/auth');
+const { requireAuth, requireAdmin, guestOnly, safeClaudeLink } = require('../middleware/auth');
 const { csrfProtection } = require('../middleware/csrf');
 const { adminPageLimiter, loginLimiter, passkeyLoginLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter } = require('../middleware/rateLimit');
 const config = require('../../config/default');
@@ -10,6 +10,7 @@ const { stringsWithPrefix } = require('../middleware/i18n');
 
 const express = require('express');
 const router = Router();
+const doors = require('../utils/doors');
 
 // ─── Branding assets (public, no auth) ─────────────
 // Only serves whitelisted image extensions to prevent stored-XSS if a file slips past upload validation.
@@ -179,17 +180,13 @@ router.get('/metrics', async (req, res) => {
   }
 });
 
-// TCP-probe Caddy's admin API on 127.0.0.1:2019 — if it answers, Caddy
-// is alive. Fast, no HTTP round-trip. NODE_ENV=test returns true by
-// design (see PR #38): the container uses network_mode:host, so a real
-// TCP probe from a host-side test process would hit the LIVE production
-// Caddy. Returning true keeps the check inert in tests without
-// weakening the real-world behaviour.
-function checkCaddyLiveness(timeoutMs = 500) {
-  if (process.env.NODE_ENV === 'test') return Promise.resolve(true);
+// Is the web server there, and does it reach the app? Its administration answers, and a request of our own through it comes back (the way
+// every page goes; services/caddyAppUpstream.js probeServer). update.sh waits for /health and goes back to the version before when it
+// does not get well: a version nobody can open must not count as well. NODE_ENV=test returns true by design (see PR #38): with
+// network_mode host a test would otherwise ask the live Caddy of this computer.
+function connects(at, timeoutMs) {
   return new Promise((resolve) => {
-    const net = require('node:net');
-    const sock = net.connect({ host: '127.0.0.1', port: 2019 });
+    const sock = require('node:net').connect(at);
     let settled = false;
     const done = (ok) => { if (!settled) { settled = true; sock.destroy(); resolve(ok); } };
     sock.setTimeout(timeoutMs);
@@ -198,6 +195,21 @@ function checkCaddyLiveness(timeoutMs = 500) {
     sock.once('timeout', () => done(false));
   });
 }
+function throughCaddy(timeoutMs) {
+  return new Promise((resolve) => {
+    const req = require('node:http').get({ socketPath: doors.PROBE_SOCKET, path: '/', headers: { Host: 'localhost' }, signal: AbortSignal.timeout(timeoutMs) }, (res) => { res.resume(); resolve(res.statusCode === 204); });
+    req.on('error', () => resolve(false));
+  });
+}
+async function checkCaddyLiveness(timeoutMs = 500) {
+  if (process.env.NODE_ENV === 'test') return true;
+  const at = require('../services/caddyAdminClient').adminAt();
+  if (!(await connects(at.socketPath ? { path: at.socketPath } : { host: at.host, port: at.port }, timeoutMs))) return false;
+  return !at.socketPath || throughCaddy(2000);
+}
+
+// what the probe above gets
+router.get('/health/app', (req, res) => res.status(204).end());
 
 // ─── Health check (public, no auth) ────────────────
 router.get('/health', async (req, res) => {
@@ -228,7 +240,7 @@ router.get('/health', async (req, res) => {
   // version/uptime/health view without SSH). Anonymous external
   // callers still get only { ok } so automated HTTP monitors can
   // check up/down without exposing internal state publicly.
-  const isLocalhost = req.ip === '127.0.0.1' || req.ip === '::1' || req.ip === '::ffff:127.0.0.1';
+  const isLocalhost = doors.fromHere(req);
   const isAdmin = !!(req.session && req.session.userId);
   if (isLocalhost || isAdmin) {
     res.status(status).json({
@@ -758,43 +770,51 @@ router.get('/users/:id/devices/:peerId', apiLimiter, requireAuth, (req, res) => 
   });
 });
 
-// Access for Claude Code on one computer (docs/feature-mcp.md „Oberfläche“). It leads to confirmations, so no page may
-// show it inside itself. /claude-code is the way there from the menu: straight on with one computer, else a choice.
+// MCP access: one computer, one request, access for a while (docs/feature-mcp.md „Oberfläche“), below its section of the
+// settings. It leads to confirmations, so no page may show it inside itself.
+const MCP_HOME = '/settings/mcp';
 const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.', 'mcp.ask.', 'mcp.line.', 'mcp.word.', 'mcp.warn.', 'mcp.did.', 'mcp.fn.'];
-function claudePage(req, res, peer, request = null, time = null) {
+function claudePage(req, res, { peer = null, request = null, time = null }) {
   const csp = res.getHeader('Content-Security-Policy');
   if (typeof csp === 'string') res.setHeader('Content-Security-Policy', csp.replace(/frame-ancestors [^;]*/, "frame-ancestors 'none'"));
   res.setHeader('X-Frame-Options', 'DENY');
   return res.render(`${res.locals.theme}/pages/claude-code.njk`, {
-    title: 'Claude Code', activeNav: 'claude', claudePeer: peer, claudeRequest: request, claudeTimePage: time,
-    claudeComputers: peer || request || time ? [] : require('../services/mcp').computers(),
+    title: `${res.locals.t('nav.settings')} / ${res.locals.t('st.nav.mcp')}`, activeNav: 'settings', claudePeer: peer, claudeRequest: request, claudeTimePage: time,
     claudeI18n: JSON.stringify(stringsWithPrefix(req.language || res.locals.language, CLAUDE_I18N_PREFIXES)).replace(/</g, '\\u003c'),
   });
 }
-router.get('/peers/:id/claude', apiLimiter, requireAuth, (req, res) => {
+router.get(`${MCP_HOME}/computers/:id`, apiLimiter, requireAuth, (req, res) => {
   if (!adminOrRedirect(req, res)) return undefined;
   const id = positiveId(req.params.id);
   const peer = id && require('../services/mcp/accesses').peer(id);
-  return peer ? claudePage(req, res, { id: peer.id, name: peer.name }) : res.redirect('/peers');
-});
-router.get('/claude-code', apiLimiter, requireAuth, (req, res) => {
-  if (!adminOrRedirect(req, res)) return undefined;
-  const all = require('../services/mcp').computers();
-  return all.length === 1 ? res.redirect(`/peers/${all[0].id}/claude`) : claudePage(req, res, null);
+  return peer ? claudePage(req, res, { peer: { id: peer.id, name: peer.name } }) : res.redirect(MCP_HOME);
 });
 
 /** One request of Claude Code: what it wants to change, to confirm or to refuse. The page says itself when there is none. */
-router.get('/claude-code/:request', apiLimiter, requireAuth, (req, res) => {
+router.get(`${MCP_HOME}/requests/:request`, apiLimiter, requireAuth, (req, res) => {
   if (!adminOrRedirect(req, res)) return undefined;
-  return require('../services/mcp/store').isRequestId(req.params.request) ? claudePage(req, res, null, req.params.request) : res.redirect('/claude-code');
+  return require('../services/mcp/store').isRequestId(req.params.request) ? claudePage(req, res, { request: req.params.request }) : res.redirect(MCP_HOME);
 });
 
 /** Access for a while: switching it on (start), and what it changed (changes). */
-router.get('/claude-code/access/:id/:what', apiLimiter, requireAuth, (req, res) => {
+router.get(`${MCP_HOME}/access/:id/:what`, apiLimiter, requireAuth, (req, res) => {
   if (!adminOrRedirect(req, res)) return undefined;
   const id = positiveId(req.params.id);
   const ok = id && ['start', 'changes'].includes(req.params.what) && require('../services/mcp/store').access(id);
-  return ok ? claudePage(req, res, null, null, { id, what: req.params.what }) : res.redirect('/claude-code');
+  return ok ? claudePage(req, res, { time: { id, what: req.params.what } }) : res.redirect(MCP_HOME);
+});
+
+// The addresses from before, in older notices, bookmarks and logs: put together anew from their checked parts. The browser
+// keeps what stands behind „#“ (the log of an access).
+router.get('/peers/:id/claude', apiLimiter, requireAuth, (req, res) => {
+  const id = positiveId(req.params.id);
+  return res.redirect(id ? `${MCP_HOME}/computers/${id}` : MCP_HOME);
+});
+router.get('/claude-code', apiLimiter, requireAuth, (req, res) => res.redirect(MCP_HOME));
+router.get('/claude-code/:request', apiLimiter, requireAuth, (req, res) => res.redirect(safeClaudeLink(`/claude-code/${req.params.request}`) || MCP_HOME));
+router.get('/claude-code/access/:id/:what', apiLimiter, requireAuth, (req, res) => {
+  const id = positiveId(req.params.id);
+  return res.redirect(id && ['start', 'changes'].includes(req.params.what) ? `${MCP_HOME}/access/${id}/${req.params.what}` : MCP_HOME);
 });
 
 // The browser session page of an old Remote Desktops route: the plugin „Fernzugriff“ opens its sessions

@@ -16,6 +16,7 @@
  */
 
 const { Router } = require('express');
+const { place } = require('../../../utils/doors');
 const pairing = require('../../../services/linuxPairing');
 const logger = require('../../../utils/logger');
 const { appBaseUrl } = require('../../../utils/appBaseUrl');
@@ -54,13 +55,13 @@ router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }
 
 router.post('/start', linuxPairStartLimiter, (req, res) => {
   try {
-    return res.status(201).json({ ok: true, ...pairing.start(req.body, req.ip), link: `${appBaseUrl(req).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent(PAGE)}` });
+    return res.status(201).json({ ok: true, ...pairing.start(req.body, place(req)), link: `${appBaseUrl(req).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent(PAGE)}` });
   } catch (err) { return failed(res, err); }
 });
 
 router.post('/poll', linuxPairPollLimiter, async (req, res) => {
   const b = req.body || {};
-  try { return res.json({ ok: true, ...(await pairing.poll({ pairingId: b.pairingId, pollSecret: b.pollSecret }, req.ip)) }); } catch (err) { return failed(res, err); }
+  try { return res.json({ ok: true, ...(await pairing.poll({ pairingId: b.pairingId, pollSecret: b.pollSecret }, place(req))) }); } catch (err) { return failed(res, err); }
 });
 
 module.exports = router;

@@ -203,10 +203,11 @@ function safeWatchLink(v) {
   return m[5] === 'orders' ? '/approvals?tab=orders' : '/approvals?tab=observations';
 }
 // „Ansehen“ on a request of Claude Code (docs/feature-mcp.md „Oberfläche“): put together anew in the same way.
-const CLAUDE_LINK_RE = /^\/claude-code\/req_([0-9a-f]{12})([0-9a-f]{12})$/;
+// The address from before (/claude-code/…) leads to the one of now.
+const CLAUDE_LINK_RE = /^\/(?:settings\/mcp\/requests|claude-code)\/req_([0-9a-f]{12})([0-9a-f]{12})$/;
 function safeClaudeLink(v) {
   const m = typeof v === 'string' ? CLAUDE_LINK_RE.exec(v) : null;
-  return m ? `/claude-code/req_${hex12(m[1])}${hex12(m[2])}` : null;
+  return m ? `/settings/mcp/requests/req_${hex12(m[1])}${hex12(m[2])}` : null;
 }
 // „Rechner verbinden“ (docs/feature-linux-pairing.md): the QR code of a computer opens it on a phone nobody is signed in on; and the own
 // account („Das war ich nicht“, services/mcp/factors.js). These addresses, nothing behind them.
@@ -301,4 +302,4 @@ function homeFor(user) {
   return user && user.role === 'admin' ? '/dashboard' : '/profile';
 }
 
-module.exports = { requireAuth, requireAdmin, requireAdminSession, requirePerson, guestOnly, safeReturnTo, safeGatewayLink, safePlanLink, safeWatchLink, safeApprovalsLink, SELF_SERVICE_PATHS, extractToken, accessOf, isAdminSession, sessionAllowed, homeFor };
+module.exports = { requireAuth, requireAdmin, requireAdminSession, requirePerson, guestOnly, safeReturnTo, safeGatewayLink, safePlanLink, safeWatchLink, safeClaudeLink, safeApprovalsLink, SELF_SERVICE_PATHS, extractToken, accessOf, isAdminSession, sessionAllowed, homeFor };

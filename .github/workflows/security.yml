@@ -166,6 +166,14 @@ jobs:
           echo "$out"
           [ "$code" -eq 2 ] && grep -q '"code":"bad_input"' <<<"$out"
 
+      # The container as it runs at people's homes: update.sh from a version before to this one, back when it cannot be opened, and
+      # back and forth on the same data (tests/live/container-update.sh).
+      - name: Update, go back and update again
+        timeout-minutes: 20
+        run: |
+          git fetch -q --depth 1 origin 573402507bef54572664da2c4a2cf7a3683780be
+          bash tests/live/container-update.sh gatecontrol:security-scan 573402507bef54572664da2c4a2cf7a3683780be
+
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

@@ -5465,6 +5465,13 @@ const migrations = [
     sql: `UPDATE mcp_accesses SET areas = json_set(areas, '$.maintenance', 'off') WHERE json_valid(areas) AND json_type(areas) = 'object';`,
     detect: () => false,
   },
+  {
+    version: 204,
+    name: 'plugin_media_gone_parked',
+    // the name an old copy has while it is looked whether the file is at its new place (services/plugins/mediaAreas.js removeOld)
+    sql: 'ALTER TABLE plugin_media_gone ADD COLUMN parked TEXT;',
+    detect: (db) => hasColumn(db, 'plugin_media_gone', 'parked'),
+  },
 ];
 
 module.exports = { migrations };

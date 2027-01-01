@@ -79,7 +79,7 @@ function create(cfg, secret) {
   }
 
   async function head(key) {
-    const res = await call('HEAD', urlOf(key));
+    const res = await call('HEAD', urlOf(key), { headers: { 'cache-control': 'no-cache' } });
     await net.drain(res.stream);
     if (res.status === 404) return null;
     if (res.status !== 200) throw failure(res.status, 'head');
@@ -120,25 +120,50 @@ function create(cfg, secret) {
 
   /**
    * Every file below `prefix` → [{ key, size, mtime }] (PROPFIND Depth 1 per
-   * folder — many servers refuse Depth infinity); [] when the folder is missing.
+   * folder — many servers refuse Depth infinity). [] with `none` when the folder is missing. An answer that is not whole is an error, never
+   * a list: what a list does not name counts as not there.
    */
+  function whole(xml) {
+    let end = xml.slice(-4000).trimEnd();
+    while (end.endsWith('-->') && end.includes('<!--')) end = end.slice(0, end.lastIndexOf('<!--')).trimEnd();
+    return /<\/(?:[\w.-]+:)?multistatus>$/i.test(end);
+  }
+  const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+  const unescapeXml = (t) => t.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|lt|gt|quot|apos));/gi, (m, d, h, n) => (n ? NAMED[n.toLowerCase()] : String.fromCodePoint(d ? Number(d) : parseInt(h, 16))));
+  /** The path an href names. Some servers leave %, # and ? in a name as they are. */
+  function pathOf(href) {
+    const t = href.trim();
+    if (t.includes('<')) throw new StorageError('protocol', 'the list has a name that cannot be read');
+    try {
+      return decodeURIComponent(new URL(unescapeXml(t).replace(/%(?![0-9a-f]{2})/gi, '%25').replace(/#/g, '%23').replace(/\?/g, '%3F'), base).pathname);
+    } catch { throw new StorageError('protocol', 'the list has a name that cannot be read'); } // no reason to leave the file out
+  }
+
   async function list(prefix) {
     const out = [];
     const basePath = decodeURIComponent(base.pathname);
-    const queue = [String(prefix || '').replace(/^\/+|\/+$/g, '')];
+    const start = String(prefix || '').replace(/^\/+|\/+$/g, '');
+    const queue = [start];
+    const rootThere = async () => {
+      const res = await call('PROPFIND', base, { headers: { depth: '0', 'content-type': 'application/xml' }, body: PROPS });
+      await net.drain(res.stream);
+      if (res.status !== 207) throw failure(res.status, 'list');
+    };
     while (queue.length) {
       const dir = queue.shift();
       const res = await call('PROPFIND', dir ? urlOf(dir, true) : base, { headers: { depth: '1', 'content-type': 'application/xml' }, body: PROPS });
       const xml = (await net.readBody(res.stream, 64 * 1024 * 1024)).toString('utf8');
-      if (res.status === 404) continue;
+      if (res.status === 404) { if (dir === start) { await rootThere(); out.none = true; } continue; }
       if (res.status !== 207) throw failure(res.status, 'list');
+      if (!whole(xml)) throw new StorageError('protocol', 'the list ends early');
+      let below = 0;
       for (const m of xml.matchAll(RESPONSE_RE)) {
         const block = m[1];
         const href = HREF_RE.exec(block);
-        if (!href) continue;
-        let p;
-        try { p = decodeURIComponent(new URL(href[1].trim().replace(/&amp;/g, '&'), base).pathname); } catch { continue; }
-        if (!p.startsWith(basePath)) continue;
+        if (!href) throw new StorageError('protocol', 'the list has an entry without a name');
+        const p = pathOf(href[1]);
+        if (!`${p}/`.startsWith(basePath)) continue;
+        below++;
         const rel = p.slice(basePath.length).replace(/\/+$/, '');
         if (!rel || rel === dir) continue;
         if (COLLECTION_RE.test(block)) { queue.push(rel); continue; }
@@ -147,6 +172,8 @@ function create(cfg, secret) {
         out.push({ key: rel, size: len ? Number(len[1].trim()) : 0, mtime: mod ? Date.parse(mod[1].trim()) || null : null });
         if (out.length > MAX_LIST) throw new StorageError('protocol', 'too many files');
       }
+      // (the folder itself is always one of them)
+      if (!below) throw new StorageError('protocol', 'the list names another place');
     }
     return out;
   }

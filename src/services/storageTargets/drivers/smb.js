@@ -29,6 +29,9 @@ const { slice } = require('../streams');
 
 const BIN = process.env.GC_SMBCLIENT || 'smbclient';
 const OP_TIMEOUT_MS = 60 * 1000;
+// how much smbclient may say: an answer, a list of files (about two million)
+const SHORT_OUT = 4 * 1024 * 1024;
+const LONG_OUT = 256 * 1024 * 1024;
 
 // SMB file names: no " < > | ? * : \ and no control characters
 const BAD_SEG_RE = /["<>|?*:\\\u0000-\u001f]/;
@@ -99,8 +102,10 @@ function create(cfg, secret) {
         '--option=client min protocol=SMB2', ...encryptArgs(cfg.encrypt === true), '-t', '60'];
       const out = [];
       child = spawn(BIN, args, { stdio: ['pipe', 'pipe', 'pipe'] });
-      child.stdout.on('data', (d) => { if (out.length < 400) out.push(d); });
-      child.stderr.on('data', (d) => { if (out.length < 400) out.push(d); });
+      let size = 0;
+      const keep = (d) => { size += d.length; if (size <= (long ? LONG_OUT : SHORT_OUT)) out.push(d); };
+      child.stdout.on('data', keep);
+      child.stderr.on('data', keep);
       const exited = new Promise((resolve) => {
         child.on('error', (e) => resolve({ code: -1, err: e }));
         child.on('close', (code) => resolve({ code }));
@@ -122,6 +127,8 @@ function create(cfg, secret) {
       const statuses = checked.match(/NT_STATUS_[A-Z_]+/g) || [];
       const bad = statuses.find((s) => !allow.includes(s));
       if (bad) throw new StorageError(codeOf(bad), `${bad}`);
+      // never half of it: what a list does not name counts as not there
+      if (size > (long ? LONG_OUT : SHORT_OUT)) throw new StorageError('protocol', 'smbclient said too much');
       if (res.code !== 0) throw new StorageError('failed', `smbclient exited with ${res.code}`);
       return { out: text, side: side ? await side : null };
     } finally {
@@ -209,8 +216,8 @@ function create(cfg, secret) {
     }
     const size = /stream: \[::\$DATA\], (\d+) bytes/.exec(r.out);
     const wt = /write_time:\s+(.+)/.exec(r.out);
-    if (!size) return null;
-    return { size: Number(size[1]), mtime: wt ? Date.parse(wt[1].trim()) || null : null };
+    // something is there, its size is not known
+    return { size: size ? Number(size[1]) : null, mtime: wt ? Date.parse(wt[1].trim()) || null : null };
   }
 
   async function remove(key) {
@@ -233,7 +240,10 @@ function create(cfg, secret) {
   // one line of `ls`: name (may hold spaces), attributes, size, date
   const LS_RE = /^ {2}(.+?)\s+([A-Za-z]*)\s+(\d+)\s+(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4})\s*$/;
 
-  /** Every file below `prefix` (recurse ls) → [{ key, size, mtime }]; [] when the folder is missing. */
+  /**
+   * Every file below `prefix` (recurse ls) → [{ key, size, mtime }]; [] with `none` when the folder is missing. Half of a list is an error,
+   * never a list: what it does not name counts as not there.
+   */
   async function list(prefix) {
     const rel = String(prefix || '').replace(/^\/+|\/+$/g, '');
     const start = smbPath(rel);
@@ -241,8 +251,13 @@ function create(cfg, secret) {
     try {
       r = await run(['recurse ON', 'prompt OFF', `ls ${q((start ? start + '\\' : '') + '*')}`], { long: true, allow: ['NT_STATUS_NO_SUCH_FILE'] });
     } catch (e) {
-      if (e.code === 'not_found') return [];
-      throw e;
+      if (e.code !== 'not_found') throw e;
+      const there = (p) => run([`cd ${q(p)}`]).then(() => true, (x) => { if (x.code === 'not_found') return false; throw x; });
+      // one of its folders went while it was read
+      if (!start || await there(start)) throw new StorageError('failed', 'the list ends early');
+      // the share, or the target's own folder in it
+      if (root.length ? !(await there(root.join('\\'))) : await run(['ls']).then(() => false)) throw e;
+      return Object.assign([], { none: true });
     }
     const rootLen = root.length ? root.join('\\').length + 1 : 0;
     const out = [];
