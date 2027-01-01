@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.400.0] — 2027-01-01
+
+### Features
+- Vor dem Einspielen entsteht ein ganzes Backup (#791)
+
+---
+
 ## [1.399.0] — 2027-01-01
 
 ### Features
