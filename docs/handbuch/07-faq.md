@@ -495,8 +495,10 @@ erst drei Minuten auf Probe: Drückst du nicht „Passt so“, stellt GateContro
 Bei der Adressvergabe und beim Haus-Failover übernehmen Geräte die Änderung nach und nach.
 
 **Zurück zum Stand davor:** Spiele das Backup von vorher ein (`gatecontrol-before-restore-….json`)
-und wähle im Heimnetz wieder „Aus der Sicherung“. Werbefilter und Geräte sind dann wie vorher. Was
-du am Gateway schon übernommen hattest, übernimmst du dort noch einmal zurück. War ein Gateway
+und wähle im Heimnetz wieder „Aus der Sicherung“. Werbefilter und Geräte sind dann wie vorher.
+Ausnahme: Gehörte ein Gerät an deinen Gateways verschiedenen Personen oder war eine Person gesperrt,
+kann es danach jemand anderem gehören. Sieh dann kurz in der Geräteliste nach. Was du am Gateway
+schon übernommen hattest, übernimmst du dort noch einmal zurück. War ein Gateway
 zwischendurch weg, schaltest du Werbefilter, Adressvergabe, Haus-Failover und Notleitung dort
 selbst wieder ein, zuerst die Adressvergabe: Das Haus-Failover braucht sie.
 

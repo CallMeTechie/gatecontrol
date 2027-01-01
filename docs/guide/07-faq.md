@@ -392,8 +392,10 @@ puts it back by itself. With address assignment and house failover, devices take
 little by little.
 
 **Back to where you were:** restore the backup from before (`gatecontrol-before-restore-….json`) and
-choose “From the backup” for the home network again. DNS filter and devices are as before then. What
-you had taken over at the gateway already, you take over back there once more. If a gateway was gone
+choose “From the backup” for the home network again. DNS filter and devices are as before then. The
+exception: if a device belonged to different people on your gateways, or a person was locked, it may
+belong to somebody else afterwards. Have a quick look at the device list then. What you
+had taken over at the gateway already, you take over back there once more. If a gateway was gone
 in between, you switch DNS filter, address assignment, house failover and backup line on again there
 yourself, the address assignment first: the house failover needs it.
 
