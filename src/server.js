@@ -77,6 +77,9 @@ async function start() {
   try { require('./services/autoUpdate').syncConfigFileOnBoot(); }
   catch (err) { logger.warn({ err: err.message }, 'auto-update config sync skipped'); }
 
+  // Which installation this is, from the first start on, so that it is in every backup (never throws)
+  require('./services/installation').clientId();
+
   // Validate license (never throws — falls back to Community mode internally)
   const licenseInfo = await withTask('boot.license', () => validateLicense());
   logger.info(`License: ${licenseInfo.plan} plan`);

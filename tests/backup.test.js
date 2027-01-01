@@ -63,7 +63,8 @@ describe('backup service', () => {
     assert.ok(result.data.peers[0].preshared_key_encrypted, 'should have encrypted preshared key');
     assert.equal(result.data.peers[0].private_key, undefined, 'should not have plaintext private key');
     assert.equal(result.data.peers[0].preshared_key, undefined, 'should not have plaintext preshared key');
-    assert.equal(result.data.settings.length, 1);
+    // … and which installation it is from (services/installation.js)
+    assert.deepEqual(result.data.settings.map((x) => x.key).sort(), ['plugins.install_secret', 'test_key']);
     assert.equal(result.data.webhooks.length, 1);
   });
 
@@ -141,7 +142,7 @@ describe('backup service', () => {
     const result = await backup.restoreBackup(backupData);
     assert.equal(result.peers, 2);
     assert.equal(result.routes, 1);
-    assert.equal(result.settings, 1);
+    assert.equal(result.settings, 2); // with the one that says which installation it is
     assert.equal(result.webhooks, 1);
 
     // Verify restored data

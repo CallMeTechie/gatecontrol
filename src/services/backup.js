@@ -71,6 +71,8 @@ function pickColumns(row, cols) {
  * missing, with the reason (plugins/backup.incompleteOf).
  */
 async function collectBackup() {
+  // every backup says which installation it is from (services/installation.js)
+  require('./installation').clientId();
   const missing = [];
   const miss = missingParts(missing);
   const tables = exportTables(getDb(), miss);

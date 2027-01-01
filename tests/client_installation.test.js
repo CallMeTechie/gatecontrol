@@ -66,6 +66,14 @@ describe('which installation this is', () => {
 });
 
 describe('with a backup', () => {
+  it('in every backup, also when no app has asked yet, and there from the start of the server', async () => {
+    assert.equal(secret(), null);
+    const file = await copy();
+    assert.match(secret(), /^[0-9a-f]{64}$/);
+    assert.equal(file.data.settings.find((s) => s.key === KEY).value, secret());
+    assert.match(require('node:fs').readFileSync(require.resolve('../src/server'), 'utf8'), /require\('\.\/services\/installation'\)\.clientId\(\);/);
+  });
+
   it('the same on a server that was set up anew, and another one without the backup', async () => {
     const first = await told();
     const file = await copy();
@@ -77,9 +85,9 @@ describe('with a backup', () => {
   });
 
   it('one from before it was there, or with a damaged one: this server stays what it is', async () => {
-    const file = await copy();
-    assert.ok(!file.data.settings.some((s) => s.key === KEY));
     const now = await told();
+    const file = await copy();
+    file.data.settings = file.data.settings.filter((s) => s.key !== KEY);
     await restore(file);
     assert.equal(await told(), now);
     file.data.settings.push({ key: KEY, value: 'x' });

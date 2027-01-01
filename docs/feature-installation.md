@@ -18,12 +18,25 @@ Installation (`plugins.install_secret`). Das Geheimnis und die Kennung für den 
 |---|---|
 | Neustart, Update, andere Adresse | gleich |
 | Sicherung eingespielt, auch auf einem frischen Server | der aus der Sicherung |
-| Sicherung von vor der ersten Abfrage, auf demselben Server | bleibt, wie er war |
-| Sicherung von vor der ersten Abfrage, auf einem frischen Server | ein neuer |
+| Sicherung von vor dieser Version, auf demselben Server | bleibt, wie er war |
+| Sicherung von vor dieser Version, auf einem frischen Server | ein neuer, obwohl es dieselben Konten sind |
 | Neu aufgesetzt ohne Sicherung | ein anderer |
 | Zwei Server aus derselben Sicherung | bei beiden derselbe |
 
-Das Geheimnis entsteht bei der ersten Nutzung und steht mit den Einstellungen in der Sicherung.
+Das Geheimnis entsteht beim Start des Servers, spätestens vor einer Sicherung, und steht mit den Einstellungen in ihr. Ab dieser
+Version enthält es also jede Sicherung.
+
+## Was die Apps daraus schließen
+
+| Wert | Person | Was noch wartet |
+|---|---|---|
+| gleich | gleiche Nummer | dieselbe Person, auch mit anderem Namen (umbenannt) |
+| gleich | andere Nummer | gehört einer anderen Person |
+| anderer | Nummer und Name gleich | unklar: **fragen**, nicht verwerfen. Vorher nichts senden, nichts löschen |
+| anderer | Nummer oder Name anders | gehört einer anderen Person |
+| fehlt oder anderes Format | | nichts daraus schließen; Nummer und Name entscheiden |
+
+Die dritte Zeile ist die Sicherung von vor dieser Version auf einem frischen Server.
 
 ## Regeln
 
