@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.408.1] — 2027-01-01
+
+### Fixes
+- öffentliche Links enden mit ihrem Bereich (#802)
+
+---
+
 ## [1.408.0] — 2027-01-01
 
 ### Features
