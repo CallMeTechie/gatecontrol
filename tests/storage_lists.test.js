@@ -77,8 +77,19 @@ describe('WebDAV', () => {
     assert.deepEqual((await nas().list('a')).map((x) => x.key), ['a/1.txt', 'a/b/2.txt']);
     answers['/dav/a/b/'] = answers['/dav/a/b/'].slice(0, -20);
     await assert.rejects(nas().list('a'), { code: 'protocol' });
-    answers['/dav/a/b/'] = multi(dir('/anders/a/b/'), entry('/anders/a/b/2.txt'));
-    await assert.rejects(nas().list('a'), { code: 'protocol' });
+    for (const x of [multi(dir('/anders/a/b/'), entry('/anders/a/b/2.txt')), multi(), multi(dir('/dav/a/b/'), entry('/dav/a/b/%FF.txt')), multi(dir('/dav/a/b/'), entry('<![CDATA[/dav/a/b/2.txt]]>')), '<d:multistatus xmlns:d="DAV:"/>']) {
+      answers['/dav/a/b/'] = x;
+      await assert.rejects(nas().list('a'), { code: 'protocol' }, x);
+    }
+  });
+
+  it('names as servers write them: every file under its own name', async () => {
+    const names = { "Tom&apos;s.txt": "Tom's.txt", 'Kim&#39;s.txt': "Kim's.txt", 'A &amp; B &#x22;C&#x22;.txt': 'A & B "C".txt', 'Nr#1.txt': 'Nr#1.txt', 'Nr%232.txt': 'Nr#2.txt', '100%.pdf': '100%.pdf', '50%25.pdf': '50%.pdf', 'wer?.txt': 'wer?.txt', 'Gr%C3%BC%C3%9Fe.txt': 'Grüße.txt' };
+    answers = { '/dav/': multi(dir('/dav/')), '/dav/a/': `${multi(dir('/dav/a/'), ...Object.keys(names).map((n) => entry(`/dav/a/${n}`)))}<!-- eins -->\n<!-- zwei -->\n` };
+    assert.deepEqual((await nas().list('a')).map((x) => x.key), Object.values(names).map((n) => `a/${n}`));
+    // whole addresses, the folder without its slash
+    answers['/dav/a/'] = multi(dir('http://nas.lan:5006/dav/a'), entry('http://nas.lan:5006/dav/a/1.txt'));
+    assert.deepEqual((await nas().list('a')).map((x) => x.key), ['a/1.txt']);
   });
 
   it('the folder is not there: empty, and it says so; the target itself is not there: an error', async () => {
