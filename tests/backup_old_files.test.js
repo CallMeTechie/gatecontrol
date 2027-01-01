@@ -96,6 +96,41 @@ describe('a file without the numbers of its people', () => {
     for (let i = 0; i < 2; i++) { assert.deepEqual(backup.getBackupSummary(b).owners, []); await backup.restoreBackup(JSON.parse(JSON.stringify(b))); assert.deepEqual(now(), all); }
   });
 
+  it('what a file from before a column does not say stays as it is today', async () => {
+    await world();
+    const g = Number(db.prepare("INSERT INTO peer_groups (name, client_policy) VALUES ('Kinder', '{\"a\":1}')").run().lastInsertRowid);
+    db.prepare('UPDATE peers SET client_policy = ?, group_id = ? WHERE id = ?').run('{"b":2}', g, phone);
+    db.prepare("UPDATE users SET totp_enabled = 1, totp_secret_enc = 'geheim', recovery_codes = '[]', location_sharing = 0 WHERE id = ?").run(kim);
+    const whole = JSON.parse(JSON.stringify(await backup.createBackup()));
+    const old = (b, refs) => { for (const u of b.data.users) { for (const k of ['totp_enabled', 'totp_secret_enc', 'recovery_codes', 'location_sharing']) delete u[k]; if (!refs) delete u.user_ref; } for (const p of b.data.peers) for (const k of ['client_policy', 'user_id', 'last_user_id']) delete p[k]; for (const x of b.data.peer_groups) delete x.client_policy; return b; };
+    const state = () => row("SELECT u.totp_enabled AS factor, u.totp_secret_enc AS secret, u.location_sharing AS place, p.client_policy AS policy, g.client_policy AS gpolicy, p.user_id = u.id AS hers FROM peers p JOIN peer_groups g ON g.id = p.group_id, users u WHERE p.name = 'handy' AND u.username = 'kim'");
+    const now_ = { factor: 1, secret: 'geheim', place: 0, policy: '{"b":2}', gpolicy: '{"a":1}', hers: 1 };
+    const b = old(JSON.parse(JSON.stringify(whole)), true);
+    assert.deepEqual([backup.getBackupSummary(b).factors, backup.getBackupSummary(b).owners], [[], []]);
+    await backup.restoreBackup(b);
+    assert.deepEqual(state(), now_);
+    // not surely the same: the place stays hidden; the factor is not handed on, but named
+    const c = old(JSON.parse(JSON.stringify(whole)), false);
+    assert.deepEqual(backup.getBackupSummary(c).factors, ['kim']);
+    await backup.restoreBackup(c);
+    assert.deepEqual([state().factor, state().place, state().policy], [0, 0, '{"b":2}']);
+    // another server: the rules of a group are in the file now
+    empty(); db.prepare('DELETE FROM peer_groups').run();
+    db.prepare("INSERT OR IGNORE INTO users (username, password_hash, role) VALUES ('admin', 'x', 'admin')").run();
+    await backup.restoreBackup(whole);
+    assert.equal(state().gpolicy, '{"a":1}');
+    db.prepare('DELETE FROM peer_groups').run();
+  });
+
+  it('two people on one device: whoever has its number today', async () => {
+    await world();
+    db.prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id) VALUES ('Zweite', 'zwei', '[\"client\"]', ?, ?)").run(tim, phone);
+    const b = await file();
+    assert.deepEqual(backup.getBackupSummary(b).owners, []);
+    await backup.restoreBackup(b);
+    assert.deepEqual(db.prepare('SELECT t.token_hash AS h, u.username AS u, o.username AS o FROM api_tokens t JOIN users u ON u.id = t.user_id JOIN peers p ON p.id = t.peer_id JOIN users o ON o.id = p.user_id ORDER BY h').all(), [{ h: 'heute', u: 'kim', o: 'kim' }, { h: 'zwei', u: 'tim', o: 'kim' }]);
+  });
+
   it('its person is not in the file, or it is somebody else\'s there: the app stays connected, for nobody and with no more than an app may; said before', async () => {
     for (const change of [(b) => { b.data.users = b.data.users.filter((u) => u.username !== 'kim'); }, (b) => { b.data.peers[0].user_id = tim; b.data.api_tokens[0].user_name = 'tim'; }]) {
       await world();
