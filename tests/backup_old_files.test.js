@@ -122,6 +122,26 @@ describe('a file without the numbers of its people', () => {
     db.prepare('DELETE FROM peer_groups').run();
   });
 
+  it('a file from before it knew accesses: one without a device stays with its person, and ends with them, named before', async () => {
+    await world();
+    const sam = Number(db.prepare("INSERT INTO users (username, password_hash, role) VALUES ('sam-loose', 'x', 'user')").run().lastInsertRowid);
+    const add = (name, user) => db.prepare('INSERT INTO api_tokens (name, token_hash, scopes, user_id) VALUES (?, ?, ?, ?)').run(name, `hash-${name}`, '["read"]', user);
+    add('loose-kim', kim); add('loose-sam', sam); add('loose-nobody', null);
+    const have = () => db.prepare("SELECT t.name, u.username AS person FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.name LIKE 'loose-%' ORDER BY t.name").all().map((t) => [t.name, t.person]);
+    const b = JSON.parse(JSON.stringify(await backup.createBackup()));
+    delete b.data.api_tokens;
+    const nobody = JSON.parse(JSON.stringify(b)); delete nobody.data.users;
+    assert.deepEqual(backup.getBackupSummary(nobody).ends, []);
+    await backup.restoreBackup(nobody);
+    assert.deepEqual(have(), [['loose-kim', 'kim'], ['loose-nobody', null], ['loose-sam', 'sam-loose']]);
+    b.data.users = b.data.users.filter((u) => u.username !== 'sam-loose');
+    assert.deepEqual(backup.getBackupSummary(b).ends, ['loose-sam']);
+    await backup.restoreBackup(b);
+    assert.deepEqual(have(), [['loose-kim', 'kim'], ['loose-nobody', null]]);
+    // a file that knows accesses, and not these: gone as before
+    await backup.restoreBackup({ ...b, data: { ...b.data, api_tokens: [] } });
+    assert.deepEqual(have(), []);
+  });
   it('two people on one device: whoever has its number today', async () => {
     await world();
     db.prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id) VALUES ('Zweite', 'zwei', '[\"client\"]', ?, ?)").run(tim, phone);

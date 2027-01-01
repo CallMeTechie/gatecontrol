@@ -28,6 +28,10 @@ const SCHEDULE_MS = {
 
 const VALID_SCHEDULES = Object.keys(SCHEDULE_MS);
 const FILENAME_REGEX = /^gatecontrol-\d{8}-\d{6}\.json$/;
+// The same kind of file, made right before another backup is put in (services/backup.js restoreBackup): with it one gets back on the
+// page. They are kept for themselves: the newest BEFORE_KEEP, never in place of a scheduled one, and not counted as the last backup.
+const BEFORE_REGEX = /^gatecontrol-before-restore-\d{8}-\d{6}\.json$/;
+const BEFORE_KEEP = 2;
 
 let timer = null;
 let startTimer = null;
@@ -127,6 +131,27 @@ async function runBackupNow({ offsite = true } = {}) {
   return filename;
 }
 
+/** → { filename, incomplete }. Throws { code: 'NO_SPACE' | … }, then there is no file */
+function runBeforeRestore() {
+  return withTask('backup.before_restore', async () => {
+    ensureDir();
+    let at = Date.now();
+    const nameOf = () => `gatecontrol-before-restore-${formatTimestamp(new Date(at))}.json`;
+    while (fs.existsSync(path.join(BACKUP_DIR, nameOf()))) at += 1000;
+    const filename = nameOf();
+    const { incomplete } = await backup.writeBackupFile(path.join(BACKUP_DIR, filename), { mode: PRIVATE_FILE_MODE, check: true });
+    logger.info({ filename }, 'Backup before a restore created');
+    return { filename, incomplete: incomplete || [] };
+  });
+}
+/** Once the restore is through. keep: names that stay in any case, as the file that was just put in */
+function pruneBeforeRestore(keep = []) {
+  for (const f of filesOf(BEFORE_REGEX).slice(BEFORE_KEEP)) {
+    if (keep.includes(f.filename)) continue;
+    try { fs.unlinkSync(path.join(BACKUP_DIR, f.filename)); } catch (err) { logger.warn({ filename: f.filename, error: err.message }, 'Failed to delete an older backup from before a restore'); }
+  }
+}
+
 function afterWrite(filename, incomplete) {
   // Update last run time
   settings.set('autobackup_last_run', new Date().toISOString());
@@ -145,7 +170,7 @@ function afterWrite(filename, incomplete) {
   else if (incomplete && incomplete.length) noteIncomplete(filename, incomplete);
 }
 
-const PART_TEXT = { code: 'program files', database: 'database', files: 'files', media: 'media', media_areas: 'media areas' };
+const PART_TEXT = { code: 'program files', database: 'database', files: 'files', media: 'media', media_areas: 'media areas', data: 'data' };
 const REASON_TEXT = { too_large: 'too large for the backup', read_error: 'could not be read', unknown: 'left out' };
 
 /** "Mail (database: too large for the backup)" — the plugins_incomplete list in one line. */
@@ -220,13 +245,14 @@ function enforceRetention() {
 /**
  * List backup files sorted by modification time (newest first)
  */
-function listBackupFiles() {
+function listBackupFiles() { return filesOf(FILENAME_REGEX); }
+function filesOf(pattern) {
   ensureDir();
 
   try {
     const entries = fs.readdirSync(BACKUP_DIR);
     const files = entries
-      .filter(f => FILENAME_REGEX.test(f))
+      .filter(f => pattern.test(f))
       .map(f => {
         const stat = fs.statSync(path.join(BACKUP_DIR, f));
         return {
@@ -250,11 +276,12 @@ const incompleteCache = new Map();
 /**
  * listBackupFiles() with `incomplete` per file: the plugins of which a part
  * is missing ([] complete, null unknown — a backup from before this was
- * recorded).
+ * recorded). all: with those made before a restore (kind: 'before_restore').
  */
-async function listBackupFilesWithInfo() {
-  const files = listBackupFiles();
-  const seen = new Set();
+async function listBackupFilesWithInfo({ all = false } = {}) {
+  const before = filesOf(BEFORE_REGEX).map((f) => ({ ...f, kind: 'before_restore' }));
+  const files = all ? [...listBackupFiles(), ...before].sort((a, b) => new Date(b.created) - new Date(a.created)) : listBackupFiles();
+  const seen = new Set(before.map((f) => `${f.filename}|${f.created}|${f.size}`));
   for (const f of files) {
     const key = `${f.filename}|${f.created}|${f.size}`;
     seen.add(key);
@@ -284,12 +311,12 @@ async function latestBackupInfo() {
  * Delete a specific backup file
  */
 function deleteBackupFile(filename) {
-  if (!FILENAME_REGEX.test(filename)) {
+  if (!FILENAME_REGEX.test(filename) && !BEFORE_REGEX.test(filename)) {
     throw new Error('Invalid filename');
   }
 
-  const filepath = path.join(BACKUP_DIR, filename);
-  if (!fs.existsSync(filepath)) {
+  const filepath = getBackupFilePath(filename);
+  if (!filepath) {
     throw new Error('File not found');
   }
 
@@ -301,16 +328,9 @@ function deleteBackupFile(filename) {
  * Get the full path for a backup file (for download)
  */
 function getBackupFilePath(filename) {
-  if (!FILENAME_REGEX.test(filename)) {
-    return null;
-  }
-
-  const filepath = path.join(BACKUP_DIR, filename);
-  if (!fs.existsSync(filepath)) {
-    return null;
-  }
-
-  return filepath;
+  // only compared: the path is made of the name read from the folder itself
+  const found = [...filesOf(FILENAME_REGEX), ...filesOf(BEFORE_REGEX)].find((f) => f.filename === filename);
+  return found ? path.join(BACKUP_DIR, found.filename) : null;
 }
 
 /**
@@ -397,6 +417,8 @@ module.exports = {
   getSettings,
   updateSettings,
   runBackup,
+  runBeforeRestore,
+  pruneBeforeRestore,
   listBackupFiles,
   listBackupFilesWithInfo,
   filesWithInfo,

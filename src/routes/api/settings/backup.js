@@ -158,11 +158,37 @@ router.post('/restore/preview', uploadLimiter, upload.single('backup'), async (r
   }
 });
 
+// What became of the last restore: for the page whose connection is cut while it runs. It names the restore by a word of its own (field
+// `run`); nobody else asks for it.
+const KEEP_RUN_MS = 3600000;
+let lastRun = null;
+const RUN_RE = /^[0-9a-f]{32}$/;
+function noteRun(req, res) {
+  const id = req.body && typeof req.body.run === 'string' && RUN_RE.test(req.body.run) ? req.body.run : null;
+  if (!id) return;
+  const mine = { id, at: Date.now(), answer: null };
+  // a second one is refused while one is being put in: the first one stays the one to ask for
+  if (lastRun && !lastRun.answer) return;
+  lastRun = mine;
+  const send = res.json.bind(res);
+  res.json = (body) => { const { csrfToken: _, ...answer } = body; mine.answer = answer; mine.at = Date.now(); return send(body); };
+}
+
+/**
+ * GET /api/settings/restore/run/:id — What became of it: { state: 'running' | 'done' | 'unknown', answer }
+ */
+router.get('/restore/run/:id', requireAdminSession, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const r = lastRun && lastRun.id === req.params.id && (!lastRun.answer || Date.now() - lastRun.at < KEEP_RUN_MS) ? lastRun : null;
+  res.json({ ok: true, state: !r ? 'unknown' : r.answer ? 'done' : 'running', ...(r && r.answer ? { answer: r.answer } : {}) });
+});
+
 /**
  * POST /api/settings/restore — Restore from backup file. A backup brings every account with its password and factors:
  * administrator session and a fresh confirmation (header X-GC-Confirm), asked before the file is taken.
  */
 router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation({ level: 'admin' }), upload.single('backup'), async (req, res) => {
+  noteRun(req, res);
   try {
     if (!req.file) {
       return res.status(400).json({ ok: false, error: req.t('error.backup.no_file') });
@@ -195,7 +221,9 @@ router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation(
       ? getDbForRestore().prepare('SELECT username FROM users WHERE id = ?').get(req.session.userId)
       : null;
 
-    const result = await backup.restoreBackup(data);
+    // without_backup: the person was told that the whole backup before it is not possible, and goes on with the copy of the database
+    const autobackup = require('../../../services/autobackup');
+    const result = await backup.restoreBackup(data, { file: String(req.file.originalname || ''), before: String((req.body || {}).without_backup || '') === '1' ? null : autobackup.runBeforeRestore });
 
     // A backup with users replaces the users table and the rows get new ids.
     // Sessions only store the numeric userId, so every other session could now
@@ -223,9 +251,13 @@ router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation(
     res.json({ ok: true, restored: result, csrfToken: newToken });
   } catch (err) {
     if (err.code === 'trial_running') return res.status(409).json({ ok: false, code: err.code, error: req.t('net_trial.err.restore') });
+    if (err.code === 'backup_before' && !err.applied) return res.status(409).json({ ok: false, code: err.code, reason: err.reason, error: req.t(`st.bk.before_${err.reason}`), ...(err.incomplete ? { incomplete: err.incomplete } : {}) });
     if (err.code === 'no_admin') return res.status(409).json({ ok: false, code: err.code, error: req.t('st.bk.no_admin') });
-    logger.error({ error: err.message }, 'Failed to restore backup');
-    res.status(500).json({ ok: false, error: req.t('error.backup.restore') });
+    logger.error({ error: err.message, applied: !!err.applied }, 'Failed to restore backup');
+    if (err.code === 'part' && !err.applied) return res.status(409).json({ ok: false, code: 'part', part: err.part, error: req.t('st.bk.fail_part', { part: `${req.t('st.bk.part.' + err.part)}${err.name ? ` (${err.name})` : ''}` }) });
+    const why = { running: [409, 'st.bk.fail_running'], invalid: [400, 'st.bk.fail_invalid'], other_key: [400, 'st.bk.fail_key'], no_space: [507, 'st.bk.fail_space'], copy_failed: [500, 'st.bk.fail_copy'] }[err.code];
+    if (why && !err.applied) return res.status(why[0]).json({ ok: false, code: err.code, error: req.t(why[1]), ...(err.errors ? { errors: err.errors } : {}) });
+    res.status(500).json({ ok: false, code: err.applied ? 'half' : 'failed', error: req.t(err.applied ? 'st.bk.fail_half' : 'st.bk.fail_other') });
   } finally {
     await removeUpload(req.file && req.file.filename);
   }
@@ -297,7 +329,7 @@ router.post('/autobackup/run', requireFeature('scheduled_backups'), async (req, 
 router.get('/autobackup/list', async (req, res) => {
   try {
     const autobackup = require('../../../services/autobackup');
-    const files = await autobackup.listBackupFilesWithInfo();
+    const files = await autobackup.listBackupFilesWithInfo({ all: true });
     res.json({ ok: true, files });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to list backup files');
@@ -402,6 +434,20 @@ router.get('/backup/pre-migration', requireAdminSession, (req, res) => {
     res.json({ ok: true, files: listSnapshots(dbPath) });
   } catch (err) {
     sendOffsiteError(res, err, 'could not list pre-migration backups');
+  }
+});
+
+/** DELETE /api/settings/backup/pre-migration/:name — remove one of these copies (confirmed): they may be what takes the space */
+router.delete('/backup/pre-migration/:name', requireAdminSession, requireConfirmation({ level: 'admin' }), (req, res) => {
+  try {
+    const { removeSnapshot, parseName } = require('../../../db/preMigrationBackup');
+    const name = req.params.name;
+    if (!parseName(name)) return res.status(400).json({ ok: false, error: 'invalid file name', code: 'INVALID_NAME' });
+    if (!removeSnapshot(require('../../../db/connection').getDb().name, name)) return res.status(404).json({ ok: false, error: 'not found', code: 'NOT_FOUND' });
+    activity.log('pre_migration_backup_deleted', `Database copy deleted: ${name}`, { source: 'admin', ipAddress: req.ip, severity: 'warning' });
+    res.json({ ok: true });
+  } catch (err) {
+    sendOffsiteError(res, err, 'could not delete the database copy');
   }
 });
 
