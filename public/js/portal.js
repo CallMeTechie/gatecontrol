@@ -1980,7 +1980,11 @@
       box.appendChild(el('p', { class: 'pt-card-lead' }, T('myprofile.missing.lead')));
       box.appendChild(el('ul', { class: 'pt-missing' }, b.files.map(function (f) { return el('li', {}, [el('b', {}, f.path || '–'), el('span', { class: 'pt-small pt-muted pt-block' }, f.plugin)]); })));
       if (b.count > b.files.length) box.appendChild(el('p', { class: 'pt-small pt-muted' }, T('myprofile.missing.more', { n: b.count - b.files.length })));
-      if (b.gone) box.appendChild(el('button', { type: 'button', class: 'pt-btn pt-btn-sm', id: 'pt-pf-missing-clear', on: { click: function () { send('DELETE', PROFILE_API + '/missing-files').then(loadMissing); } } }, T('myprofile.missing.clear')));
+      if (b.gone) box.appendChild(el('button', { type: 'button', class: 'pt-btn pt-btn-sm', id: 'pt-pf-missing-clear', on: { click: function () {
+        portalConfirm({ title: T('myprofile.missing.clear_title'), message: T('myprofile.missing.clear_text'), okLabel: T('myprofile.missing.clear'), danger: true }).then(function (yes) {
+          if (yes) send('DELETE', PROFILE_API + '/missing-files').then(loadMissing);
+        });
+      } } }, T('myprofile.missing.clear')));
     }).catch(function () { show(box, false); });
   }
   onPanel(function (id) { if (id === 'profil') { loadProfile(false); loadMissing(); } });

@@ -18444,6 +18444,8 @@
   "myprofile.lang_tz": "Language and time zone",
   "myprofile.recognition": "Recognition",
   "myprofile.missing.clear": "Clear the list",
+  "myprofile.missing.clear_title": "Clear the list?",
+  "myprofile.missing.clear_text": "The names of the files that were removed with their storage target are gone afterwards. Other missing files stay in the list.",
   "myprofile.missing.title": "These files are missing",
   "myprofile.missing.lead": "GateControl finds them neither on the storage target nor on the server. Ask your administrator whether a backup still has them. If you still have them on a device, upload them again.",
   "myprofile.missing.more": "and {{n}} more",
