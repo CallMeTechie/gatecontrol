@@ -493,6 +493,8 @@ router.get('/:id/delete-impact', (req, res) => {
       // its partner can do it, when it is ready; switched off a moment ago: it has not said yet that it stopped
       takeOver: takeOverOf(id),
       dhcpRuns: require('../../services/homeDhcp').stillRuns(id),
+      // who does it by its own word
+      dhcpBy: require('../../services/homeDhcp').serving(id),
       // what goes on there without GateControl, also when it is only switched off
       goesOn: require('../../services/gatewayGoesOn').goesOn(id),
       ...require('../../services/emptyLists').without([id]),

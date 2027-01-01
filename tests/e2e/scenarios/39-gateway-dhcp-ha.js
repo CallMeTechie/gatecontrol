@@ -176,6 +176,35 @@ module.exports = (ctx) => {
         await page.click('[data-fk="gdh-take"]');
         step('dhcp-ha: taken over: range and fixed address moved along, the old one stands by', await until(page, () => !!document.querySelector('[data-dhcp-ha="standby"]') && !document.querySelector('[data-dhcp-take]')) && taken().stage === 'on' && taken().reservations.length === 1 && taken().ha.standby.id === P);
 
+        // deleted while both are online: only after the old one has stopped and the other one does it (the DELETE itself is caught)
+        withDb((db) => {
+          const d = taken();
+          const first = { ...d, hold: null, leaving: false, net: { ...d.net, self: '198.51.100.20' }, ha: { ...d.ha, standby: { id: S, self: '198.51.100.21' }, backup: null } };
+          for (const [id, v] of [[P, first], [S, { ...first, stage: 'off', ha: null }]]) db.prepare("UPDATE gateway_features SET settings = json_set(settings, '$.dhcp', json(?)) WHERE peer_id = ?").run(JSON.stringify(v), id);
+        });
+        await heartbeat(P, live('primary', 'hot-standby'));
+        await heartbeat(S, live('standby', 'hot-standby'));
+        withDb((db) => db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ? WHERE peer_id IN (?, ?)').run(Date.now(), P, S));
+        const deleted = [];
+        const catchDelete = (route) => { if (route.request().method() !== 'DELETE') return route.fallback(); deleted.push(route.request().url()); return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); };
+        await page.route('**/api/v1/peers/*', catchDelete);
+        await loadFresh(page, `${BASE}/gateways#gw/${P}`);
+        await page.waitForFunction(() => !!window.GCGatewayManage, null, { timeout: 8000 });
+        await page.evaluate((id) => { window.GCGatewayManage.run('gm-delete', id); }, P);
+        await page.waitForSelector('#gwm-delete-ip', { timeout: 6000 });
+        await page.fill('#gwm-delete-ip', await page.getAttribute('#gwm-delete-ip', 'placeholder'));
+        await page.click('#gwm-delete-ok');
+        step('dhcp-ha: deleting waits until the old one has stopped', await until(page, () => /hört auf/.test(document.querySelector('#gwm-delete-status').textContent)) && !deleted.length);
+        await page.waitForTimeout(300);
+        await shot(page, 'gatewaydhcpha-loeschen-wartet-390', false);
+        await heartbeat(P, { mode: 'off', gen: 0, applied: 0, serviceGen: 0, state: 'idle', kea: { version: '2.6.5', running: false } });
+        await page.waitForTimeout(4000);
+        const early = deleted.length;
+        await heartbeat(S, live('standby', 'partner-down', { serving: true }));
+        for (let i = 0; i < 20 && !deleted.length; i++) await page.waitForTimeout(500);
+        step('dhcp-ha: … and until the other one does it', early === 0 && deleted.length === 1, `${early} ${deleted.length}`);
+        await page.unroute('**/api/v1/peers/*', catchDelete);
+
         // both hand out addresses: on already before they came into one home
         withDb((db) => {
           const own = JSON.parse(db.prepare('SELECT settings FROM gateway_features WHERE peer_id = ?').get(S).settings);

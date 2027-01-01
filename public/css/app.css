@@ -3821,7 +3821,7 @@ input[type=date]:focus, select:focus {
 
 /* btn-danger — teal shadow leaks through pro.css; replace with red shadow */
 .btn-danger{box-shadow:0 1px 3px var(--red-bd)}
-.btn-danger:hover{background:var(--red);border-color:var(--red)}
+.btn-danger:hover{background:var(--red);border-color:var(--red);color:#fff}
 
 /* gw-toast-pulse — replace blue rgba with teal glow */
 @keyframes gw-toast-pulse{

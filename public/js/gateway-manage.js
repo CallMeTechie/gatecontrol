@@ -526,14 +526,17 @@
       next.done = true;
       // the choice is made
       d.body.querySelectorAll('input[name="gwm-next"]').forEach(function (x) { x.disabled = true; });
-      if (!next.online) return true;
-      status.textContent = T('gwm.del_stopping', { name: peer.name });
+      status.textContent = T(next.online ? 'gwm.del_stopping' : 'gwm.del_checking', { name: peer.name, partner: next.name });
+      // below the routes: without this nobody on a phone sees why it takes so long
+      status.scrollIntoView({ block: 'nearest' });
       var until = Date.now() + 125000;
       return (function ask() {
         return api('GET', '/api/v1/peers/' + encodeURIComponent(peer.id) + '/delete-impact').catch(function () { return null; }).then(function (x) {
           if (!open) return false;
-          if (x && x.ok && !x.dhcpRuns) return true;
-          if (Date.now() > until) { status.textContent = T('gwm.del_not_stopped', { name: peer.name, partner: next.name }); return false; }
+          // it stopped (one that is offline cannot say it), and the other one says that it does it
+          var stopped = x && x.ok && (!next.online || !x.dhcpRuns);
+          if (stopped && (x.dhcpBy || []).indexOf(next.id) >= 0) return true;
+          if (Date.now() > until) { status.textContent = T(stopped ? 'gwm.del_not_taken' : 'gwm.del_not_stopped', { name: peer.name, partner: next.name }); return false; }
           return new Promise(function (ok) { setTimeout(ok, 3000); }).then(ask);
         });
       })();
@@ -573,6 +576,8 @@
       } else if (!dhcp) {
         d.body.appendChild(el('p', { class: 'form-hint', text: T('gateway_delete_no_routes') }));
       }
+      // left after the change: that one stays
+      d.promise.then(function (done) { if (next && next.done && done !== true) D.alert({ message: T('gwm.del_kept', { name: peer.name, partner: next.name }) }); });
       var input = el('input', { type: 'text', class: 'form-input gwm-ip', id: 'gwm-delete-ip', autocomplete: 'off', spellcheck: 'false', placeholder: peer.ip });
       var status = el('small', { class: 'form-hint', id: 'gwm-delete-status', 'aria-live': 'polite' });
       d.body.appendChild(el('div', { class: 'form-group' }, [el('label', { class: 'form-label', for: 'gwm-delete-ip', text: T('gateway_delete_confirm_ip_label') + ' ' + peer.ip }), input, status]));

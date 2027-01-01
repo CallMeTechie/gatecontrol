@@ -274,9 +274,11 @@ Adressen und Leases bleiben, der standby wird primary.
   Gateway scheidet aus, ein backup wird standby. Ist es online, müssen beide abgeglichen sein
   (`hot-standby`), und gelöscht wird erst, wenn es gemeldet hat, dass es aufgehört hat
   (`dhcpRuns` in `GET /peers/:id/delete-impact`). Sonst vergäbe es nach dem Löschen weiter Adressen.
+  Außerdem muss der Partner selbst melden, dass er vergibt (`dhcpBy`). Klappt eines davon in zwei
+  Minuten nicht, wird nicht gelöscht; der Partner bleibt erstes Gateway.
 * **Nie zwei gleichzeitig** (`hold`, `heldPayload()`): Das alte Gateway kann jederzeit mit seinen
   alten Einstellungen zurückkommen oder noch laufen. Bis es gemeldet hat, dass es aufgehört hat
-  (Ereignis `stopped` oder Heartbeat ohne laufendes Kea), bekommt der neue primary seine bisherige
+  (Ereignis `stopped` oder die Auskunft seines Dienstes, dass Kea steht, `stoppedSince()`), bekommt der neue primary seine bisherige
   Rolle weiter: standby des alten, mit Lease-Abgleich. Er vergibt also nur, solange das alte
   schweigt. Das alte bekommt `off` oder `pending`. Danach (`release()`, auch nach dem Löschen)
   gelten die neuen Rollen. Meldet es sich nie, bleibt es dabei; Änderungen am Bereich kommen
