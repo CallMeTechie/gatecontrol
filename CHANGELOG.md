@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.390.0] — 2027-01-01
+
+### Features
+- Claude Code im Heimnetz: suchen, messen, schalten (#763)
+
+---
+
 ## [1.389.1] — 2027-01-01
 
 ### Fixes
