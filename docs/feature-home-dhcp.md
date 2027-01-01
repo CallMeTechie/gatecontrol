@@ -261,6 +261,29 @@ Entwarnung gibt es erst, wenn alle bis auf eines selbst gemeldet haben, dass Kea
 allein reicht nicht: Ein Gateway, das nicht erreichbar, deaktiviert oder gelöscht ist, macht
 weiter. Kommt ein drittes dazu, bleibt es bei einer Mitteilung (`details.twice`).
 
+### Der Partner wird erstes Gateway
+
+`POST /api/v1/gateways/:id/dhcp/ha/take-over { leave? }` → `homeDhcp.takeOver`: Bereich, feste
+Adressen und Leases bleiben, der standby wird primary.
+
+* **Erstes Gateway offline:** Der Reiter „Notleitung & DHCP“ bietet es an. Offline allein reicht
+  nicht, denn vielleicht erreicht nur der Server es nicht. Der Partner muss selbst melden, dass er
+  die Adressen vergibt (`partner-down`, `serving`), sonst `409 ha_partner_waits`. Kommt das alte
+  zurück, ist es standby.
+* **Vor dem Löschen** (`leave: true`): Der Löschen-Dialog fragt, wer es danach macht. Das alte
+  Gateway scheidet aus, ein backup wird standby. Ist es online, müssen beide abgeglichen sein
+  (`hot-standby`), und gelöscht wird erst, wenn es gemeldet hat, dass es aufgehört hat
+  (`dhcpRuns` in `GET /peers/:id/delete-impact`). Sonst vergäbe es nach dem Löschen weiter Adressen.
+  Außerdem muss der Partner selbst melden, dass er vergibt (`dhcpBy`). Klappt eines davon in zwei
+  Minuten nicht, wird nicht gelöscht; der Partner bleibt erstes Gateway.
+* **Nie zwei gleichzeitig** (`hold`, `heldPayload()`): Das alte Gateway kann jederzeit mit seinen
+  alten Einstellungen zurückkommen oder noch laufen. Bis es gemeldet hat, dass es aufgehört hat
+  (Ereignis `stopped` oder die Auskunft seines Dienstes, dass Kea steht, `stoppedSince()`), bekommt der neue primary seine bisherige
+  Rolle weiter: standby des alten, mit Lease-Abgleich. Er vergibt also nur, solange das alte
+  schweigt. Das alte bekommt `off` oder `pending`. Danach (`release()`, auch nach dem Löschen)
+  gelten die neuen Rollen. Meldet es sich nie, bleibt es dabei; Änderungen am Bereich kommen
+  trotzdem an.
+
 ### Abgehängtes Gateway
 
 Ein deaktiviertes oder gelöschtes Gateway bekommt keine neuen Einstellungen und

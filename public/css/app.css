@@ -3821,7 +3821,7 @@ input[type=date]:focus, select:focus {
 
 /* btn-danger — teal shadow leaks through pro.css; replace with red shadow */
 .btn-danger{box-shadow:0 1px 3px var(--red-bd)}
-.btn-danger:hover{background:var(--red);border-color:var(--red)}
+.btn-danger:hover{background:var(--red);border-color:var(--red);color:#fff}
 
 /* gw-toast-pulse — replace blue rgba with teal glow */
 @keyframes gw-toast-pulse{
@@ -10765,6 +10765,11 @@ a.gwp-mrow-n{color:var(--teal)}
 .gw-menu-label{font-size:10.5px; text-transform:uppercase; letter-spacing:.1em; color:var(--faint); font-weight:700; padding:8px 12px 2px}
 .gwm-warn{padding:10px 12px; border-radius:10px; background:var(--amber-bg); border:1px solid var(--amber-bd); color:var(--text); font-size:13px; line-height:1.5; margin-bottom:14px}
 .gwm-warn div{margin-top:4px; color:var(--muted)}
+.gwm-next{display:grid; gap:10px; margin:-4px 0 16px}
+.gwm-next-o{display:flex; gap:10px; align-items:center; padding:12px; border:1px solid var(--line-2); border-radius:12px; font-size:13px; line-height:1.5; cursor:pointer}
+.gwm-next-o:has(input:checked){border:2px solid var(--teal); padding:11px}
+.gwm-next-o > span > *{display:block}
+.gwm-next-o > span > span{color:var(--muted)}
 .st-home-line{margin-top:8px}
 .gwm-summary{font-family:var(--font-mono); font-size:13px; padding:9px 12px; border-radius:10px; background:var(--chip); border:1px solid var(--line)}
 .gwm-routes{margin:0; padding-left:20px; font-size:13px; line-height:1.6; max-height:180px; overflow-y:auto}

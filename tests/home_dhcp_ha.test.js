@@ -523,6 +523,157 @@ describe('two gateways of one home hand out addresses', () => {
   });
 });
 
+describe('the partner becomes the first gateway', () => {
+  const range = { rangeStart: '198.51.100.100', rangeEnd: '198.51.100.199', excludes: [], reservations: [{ mac: '00:00:5e:00:53:98', ip: '198.51.100.60', name: 'Drucker' }] };
+  const view = async (g) => (await adminApi('get', g.peer.id, '/dhcp').expect(200)).body.dhcp;
+  const take = (g, body) => adminApi('post', g.peer.id, '/dhcp/ha/take-over').send(body || {});
+  const impact = async (g) => (await agent.get(`/api/v1/peers/${g.peer.id}/delete-impact`).expect(200)).body;
+  const pair = (b) => setTelemetry(B, tel(IP.B, {}, { mode: 'on', state: 'running', ...haState(b, { role: 'standby', serving: b === 'partner-down' }) }));
+  const gone = () => setTelemetry(A, tel(IP.A, {}, { mode: 'on', state: 'running', ...haState('hot-standby') }), 0, Date.now() - 900000);
+  const start = async (backup = null) => {
+    for (const [g, ip] of [[A, IP.A], [B, IP.B], [C, IP.C]]) { setTelemetry(g, tel(ip)); await adminApi('post', g.peer.id, '/dhcp/stop'); }
+    await adminApi('put', A.peer.id, '/dhcp').send(range).expect(200);
+    for (const s of ['prepare', 'start']) await adminApi('post', A.peer.id, `/dhcp/${s}`).expect(200);
+    await adminApi('put', A.peer.id, '/dhcp/ha').send({ standby: B.peer.id, backup }).expect(200);
+    setTelemetry(A, tel(IP.A, {}, { mode: 'on', state: 'running', ...haState('hot-standby') }));
+    pair('hot-standby');
+  };
+
+  it('only while the first one is offline and the partner does it', async () => {
+    await start(C.peer.id);
+    assert.deepEqual([(await view(A)).ha.takeOver.can, (await view(A)).ha.takeOver.why], [false, 'first_online']);
+    assert.deepEqual([(await take(A)).status, (await take(A)).body.code], [409, 'ha_first_online']);
+    gone();
+    // the server does not reach the first one, its partner still does: both would hand out
+    assert.equal((await view(A)).ha.takeOver.why, 'partner_waits');
+    assert.equal((await take(A)).body.code, 'ha_partner_waits');
+    pair('partner-down');
+    const t = (await view(A)).ha.takeOver;
+    assert.deepEqual(t, { can: true, why: null, id: B.peer.id, name: 'NAS zwei', reservations: 1 });
+    setTelemetry(B, tel(IP.B, {}, { mode: 'on', state: 'running', ...haState('partner-down', { role: 'standby', serving: true }) }), 0, Date.now() - 900000);
+    assert.equal((await view(A)).ha.takeOver.why, 'partner_offline');
+    assert.equal((await take(A)).body.code, 'ha_partner_offline');
+  });
+
+  it('range and fixed addresses move along; the old one stands by when it is back', async () => {
+    pair('partner-down');
+    db.prepare('DELETE FROM activity_log').run();
+    const r = (await take(A).expect(200)).body;
+    assert.deepEqual(r.swapped, { primary: B.peer.id, standby: A.peer.id, backup: C.peer.id });
+    const [a, b] = [settings(A), settings(B)];
+    assert.deepEqual([a.stage, a.ha, b.stage, b.net.self, b.rangeStart, b.reservations.length], ['off', null, 'on', IP.B, '198.51.100.100', 1]);
+    assert.deepEqual([b.ha.standby, b.ha.backup], [{ id: A.peer.id, self: IP.A }, { id: C.peer.id, self: IP.C }]);
+    const roles = async () => Promise.all([A, B, C].map(async (g) => { const c = await config(g); return c && [c.ha.role, c.ha.peers.find((p) => p.role === 'primary').name]; }));
+    const [pa, pb] = [`gc-${A.peer.id}`, `gc-${B.peer.id}`];
+    // the old one may come back at any moment with what it knew: until it says that it stopped, its partner stays its partner
+    assert.deepEqual(await roles(), [['standby', pb], ['standby', pa], ['backup', pa]]);
+    assert.equal((await config(A)).ha.pending, true, 'and the old one waits');
+    assert.equal((await config(B)).reservations[0].ip, '198.51.100.60');
+    await adminApi('put', B.peer.id, '/dhcp').send({ leaseNewH: 9 }).expect(200);
+    assert.deepEqual([(await config(B)).leaseNewS, (await roles())[1]], [9 * 3600, ['standby', pa]], 'a change goes there all the same');
+    setTelemetry(A, tel(IP.A, {}, { mode: 'on', state: 'running', kea: { version: '2.6.5', running: true }, ...haState('hot-standby') }));
+    dhcp.tick();
+    assert.deepEqual((await roles())[1], ['standby', pa], 'back with the old settings: it still does it');
+    setTelemetry(A, tel(IP.A, {}, { mode: 'on', state: 'prepared', kea: { version: '2.6.5', running: false }, ...haState(null, { role: 'standby', pending: true, active: false, serving: false }) }));
+    dhcp.tick();
+    assert.deepEqual(await roles(), [['standby', pb], ['primary', pb], ['backup', pb]]);
+    assert.equal(settings(B).hold, null);
+    assert.deepEqual(dhcp.tick().filter((x) => x.type === 'dhcp_twice'), []);
+    assert.equal((await take(A)).body.code, 'ha_off', 'not twice');
+  });
+
+  it('before deleting: the old one leaves, and has to say that it stopped', async () => {
+    await start();
+    assert.deepEqual((await impact(A)).takeOver, { can: true, why: null, id: B.peer.id, name: 'NAS zwei', reservations: 1, online: true });
+    const r = (await take(A, { leave: true }).expect(200)).body;
+    assert.deepEqual(r.swapped, { primary: B.peer.id, standby: null, backup: null });
+    assert.deepEqual([settings(B).stage, settings(B).ha, settings(A).stage], ['on', null, 'off']);
+    assert.equal(await config(A), undefined, 'it is told to stop');
+    assert.deepEqual([(await config(B)).ha.role, (await config(B)).ha.peers[0].name], ['standby', `gc-${A.peer.id}`], 'its partner starts nothing on its own before');
+    assert.deepEqual([(await impact(A)).dhcp, (await impact(A)).dhcpRuns], [null, true]);
+    setTelemetry(A, tel(IP.A, {}, { mode: 'off', state: 'stopping', kea: { version: '2.6.5', running: true } }));
+    assert.equal((await impact(A)).dhcpRuns, true);
+    dhcp.tick();
+    assert.ok((await config(B)).ha, 'still');
+    db.prepare('DELETE FROM activity_log').run();
+    await gwReq('post', '/dhcp', A.apiToken).send({ events: [{ id: 'old-stop', kind: 'stopped', at: settings(A).stageAt - 1000, why: 'off' }] }).expect(200);
+    assert.ok((await config(B)).ha, 'one from before says nothing');
+    await gwReq('post', '/dhcp', A.apiToken).send({ events: [{ id: 'new-stop', kind: 'stopped', at: Date.now(), why: 'off' }] }).expect(200);
+    assert.equal((await config(B)).ha, undefined, 'it stopped: the other one goes on alone');
+    assert.equal(activity('dhcp_stopped').length, 0, 'the home router is not asked for, whatever its clock says');
+    // what the gateway was told, without a word of the service
+    setTelemetry(A, tel(IP.A, {}, { service: 'stale', state: null, kea: null, serviceGen: null }));
+    dhcp.tick();
+    assert.equal((await impact(A)).dhcpRuns, true, 'perhaps it still runs');
+    setTelemetry(A, tel(IP.A));
+    assert.equal((await impact(A)).dhcpRuns, false);
+    dhcp.tick();
+    setTelemetry(A, tel(IP.A, {}, { service: 'stale', state: null, kea: null, serviceGen: null }));
+    assert.equal((await impact(A)).dhcpRuns, false, 'it had said it');
+    // who does it now, by its own word
+    const by = async (x, alive = 1) => { setTelemetry(B, tel(IP.B, {}, x), alive, alive ? Date.now() : Date.now() - 900000); return (await impact(A)).dhcpBy; };
+    const runs = { mode: 'on', state: 'running', kea: { version: '2.6.5', running: true } };
+    assert.deepEqual([await by(runs), await by({ ...runs, ...haState('hot-standby', { role: 'standby', serving: false }) }), await by({ ...runs, ...haState('partner-down', { role: 'standby', serving: true }) })], [[B.peer.id], [], [B.peer.id]]);
+    assert.deepEqual([await by(runs, 0), await by({ ...runs, service: 'stale' }), await by({ ...runs, state: 'blocked_foreign', kea: { running: false } })], [[], [], []]);
+  });
+
+  it('before deleting one that is offline: the third gateway stands by then', async () => {
+    await start(C.peer.id);
+    gone();
+    assert.equal((await impact(A)).takeOver, null, 'the partner does not do it yet');
+    pair('partner-down');
+    assert.equal((await impact(A)).takeOver.online, false);
+    assert.deepEqual((await take(A, { leave: true }).expect(200)).body.swapped, { primary: B.peer.id, standby: C.peer.id, backup: null });
+    assert.deepEqual([settings(B).ha.standby.id, settings(B).ha.backup, (await config(C)).ha.role], [C.peer.id, null, 'backup']);
+    setTelemetry(A, tel(IP.A, {}, { service: 'stale', state: null, kea: null, serviceGen: null }));
+    dhcp.tick();
+    assert.equal((await config(B)).ha.role, 'standby', 'back, and its service says nothing');
+    gone();
+    // the old one is silent for ever: over when it is deleted
+    dhcp.tick();
+    assert.equal((await config(B)).ha.role, 'standby');
+    db.pragma('foreign_keys = OFF');
+    db.prepare('UPDATE peers SET id = ? WHERE id = ?').run(999999, A.peer.id);
+    dhcp.noteEnded([]);
+    db.prepare('UPDATE peers SET id = ? WHERE id = ?').run(A.peer.id, 999999);
+    db.pragma('foreign_keys = ON');
+    assert.deepEqual([(await config(B)).ha.role, (await config(C)).ha.role], ['primary', 'standby']);
+    await adminApi('post', B.peer.id, '/dhcp/stop').expect(200);
+    setTelemetry(A, tel(IP.A));
+  });
+
+  it('another gateway of the home hands out addresses as well: the partner waits all the same', async () => {
+    // B is the first one and C its partner; A, with a smaller number, hands out addresses too
+    await start();
+    await adminApi('post', A.peer.id, '/dhcp/stop').expect(200);
+    await adminApi('put', B.peer.id, '/dhcp').send(range).expect(200);
+    for (const s of ['prepare', 'start']) await adminApi('post', B.peer.id, `/dhcp/${s}`).expect(200);
+    await adminApi('put', B.peer.id, '/dhcp/ha').send({ standby: C.peer.id, backup: null }).expect(200);
+    const kept = db.prepare('SELECT settings FROM gateway_features WHERE peer_id = ?').get(A.peer.id).settings;
+    const own = { ...settings(B), ha: null, net: { ...settings(B).net, self: IP.A } };
+    db.prepare("UPDATE gateway_features SET settings = json_set(settings, '$.dhcp', json(?)) WHERE peer_id = ?").run(JSON.stringify(own), A.peer.id);
+    assert.equal((await config(C)).ha.role, 'standby');
+    setTelemetry(B, tel(IP.B, {}, { mode: 'on', state: 'running', ...haState('hot-standby') }), 0, Date.now() - 900000);
+    setTelemetry(C, tel(IP.C, {}, { mode: 'on', state: 'running', ...haState('partner-down', { role: 'standby', serving: true, split: true }) }));
+    assert.equal((await take(B)).body.code, 'ha_still_there', 'its partner sees it');
+    setTelemetry(C, tel(IP.C, {}, { mode: 'on', state: 'running', ...haState('partner-down', { role: 'standby', serving: true }) }));
+    await take(B).expect(200);
+    assert.deepEqual([(await config(C)).ha.role, (await config(B)).ha.role, (await config(B)).ha.pending], ['standby', 'standby', true]);
+    await adminApi('post', C.peer.id, '/dhcp/stop').expect(200);
+    db.prepare('UPDATE gateway_features SET settings = ? WHERE peer_id = ?').run(kept, A.peer.id);
+    for (const [g, ip] of [[A, IP.A], [B, IP.B], [C, IP.C]]) setTelemetry(g, tel(ip));
+  });
+
+  it('a partner that is not ready yet is not offered', async () => {
+    await start();
+    setTelemetry(B, tel(IP.B, {}, { mode: 'on', state: 'prepared', ...haState('waiting', { role: 'standby', pending: true, active: false, serving: false }) }));
+    assert.equal((await impact(A)).takeOver, null);
+    assert.equal((await take(A, { leave: true })).body.code, 'ha_partner_waits');
+    await adminApi('post', A.peer.id, '/dhcp/stop').expect(200);
+    assert.equal((await impact(A)).takeOver, null, 'nothing to take over');
+  });
+});
+
 describe('the gateway that hands out the addresses is deleted', () => {
   const problems = async () => (await require('../src/services/dashboardProblems').list()).problems.filter((p) => p.kind === 'dhcp_nobody');
   const range = { rangeStart: '198.51.100.100', rangeEnd: '198.51.100.199' };
