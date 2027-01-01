@@ -473,4 +473,45 @@ describe('access for a while', () => {
     assert.equal(run.mock.callCount(), 1);
     assert.equal(grants.row(g.id).reason, 'backup');
   });
+
+  it('takes a list back with one confirmation: exactly the one she saw, newest first, and only hers', async () => {
+    see('full');
+    const [a, b] = [w.peer('eins', '10.8.0.81'), w.peer('zwei', '10.8.0.82')];
+    const name = (id) => w.db.prepare('SELECT name FROM peers WHERE id = ?').get(id).name;
+    for (const [id, to] of [[a, 'eins-a'], [b, 'zwei-a'], [a, 'eins-b']]) assert.equal((await change('peers.rename', { id, name: to })).state, 'done');
+    await kim.del(`${A()}/full`).expect(200);
+    const U = `${A()}/full/undo`;
+    const ids = (await kim.get(`${A()}/full`).expect(200)).body.entries.map((x) => x.id);
+    for (const requests of [undefined, [], ['req_000000000000000000000009'], [ids[0], ids[0]], [...ids, 'x'], 'x']) assert.equal((await kim.post(`${U}/confirm`, { requests })).body.code, 'invalid', JSON.stringify(requests));
+    assert.equal((await lisa.post(`${U}/confirm`, { requests: ids })).body.code, 'not_yours');
+    assert.equal((await kim.post(`${U}/confirm`, { requests: ids }, HOME)).body.code, 'same_computer');
+    assert.equal((await kim.post(U, { requests: ids })).body.code, 'confirm_required');
+    // confirmed for two, sent for three
+    const c = (await kim.post(`${U}/confirm`, { requests: ids.slice(0, 2) }).expect(200)).body;
+    assert.notEqual((await kim.post(U, { requests: ids, confirmation: { passkey: kim.key.get(c.passkeyOptions) } })).status, 202);
+    assert.equal(name(a), 'eins-b');
+    assert.equal((await kim.confirmed('post', U, `${U}/confirm`, { requests: ids })).status, 202);
+    for (let i = 0; i < 100 && (await kim.get(`${A()}/full`)).body.busy; i += 1) await new Promise((r) => { setTimeout(r, 50); });
+    assert.deepEqual([name(a), name(b)], ['eins', 'zwei']);
+    const left = (await kim.get(`${A()}/full`).expect(200)).body;
+    assert.ok(left.entries.every((x) => x.undone && !x.undo));
+    const back = w.db.prepare('SELECT by_person, via, decided_by FROM mcp_requests WHERE undo_of IS NOT NULL').all();
+    assert.ok(back.length === 3 && back.every((r) => r.by_person === 1 && r.via === 'portal' && r.decided_by === kim.id));
+  });
+
+  it('the band is on every page of an administrator while it runs, and on none for others', async () => {
+    const nora = await w.person('nora', { role: 'user' });
+    w.db.prepare("UPDATE peers SET client_platform = 'linux', name = 'werkstatt' WHERE id = ?").run(pc);
+    const band = async (who, path) => /id="claude-band"[^>]*data-running="([^"]*)"/.exec((await who.get(path)).text)?.[1];
+    assert.equal(await band(kim, '/dashboard'), '[]');
+    see('full');
+    for (const path of ['/dashboard', '/peers', '/settings', `/peers/${pc}/claude`]) assert.match(await band(kim, path), /werkstatt/, path);
+    assert.match(await band(lisa, '/dashboard'), /werkstatt/);
+    assert.equal(await band(nora, '/profile'), undefined);
+    assert.equal((await nora.get('/api/v1/mcp/full')).status, 403);
+    const r = (await lisa.get('/api/v1/mcp/full').expect(200)).body.running;
+    assert.deepEqual([r.length, r[0].computer, r[0].secondsLeft > 3500 && r[0].secondsLeft <= 3600], [1, 'werkstatt', true]);
+    for (const [path, ok] of [[`/claude-code/access/${access.id}/start`, 200], [`/claude-code/access/${access.id}/changes`, 200], [`/claude-code/access/${access.id}/other`, 302], ['/claude-code/access/9999/start', 302]]) assert.equal((await kim.get(path)).status, ok, path);
+    assert.match((await kim.get(`/claude-code/access/${access.id}/start`)).headers['content-security-policy'], /frame-ancestors 'none'/);
+  });
 });

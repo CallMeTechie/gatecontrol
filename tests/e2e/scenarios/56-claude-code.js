@@ -108,7 +108,7 @@ module.exports = (ctx) => {
         await page.click('.clc-dialog .gcd-foot .btn');
         step('claude: connected', await has('Claude ist verbunden') && await has('Konto demo auf debian-werkstatt'));
         const shown = await page.$$eval('.clc-seg button', (l) => l.map((n) => n.textContent + n.getAttribute('aria-pressed')).join());
-        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Fragenfalse,Austrue' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
+        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Fragenfalse,Austrue,Fragenfalse,Austrue' && !(await page.$('#clc-body :disabled')) && await has('Zugriff auf Zeit'), shown);
         await pics('5-verbunden');
 
         // ── What it may do ──
@@ -369,6 +369,82 @@ module.exports = (ctx) => {
         await page.click('#clc-body .btn-primary');
         await answer();
         step('claude: allowed again only with the passkey', await has('Claude ist verbunden') && await read('peers.list'));
+
+        // ── Something personal: one kind, for a while ──
+        const see = (fn, params, reason) => use('gc_read', { function: fn, ...(params ? { params } : {}), ...(reason ? { reason } : {}) });
+        await world({ claude: { calm: true, calls: true } });
+        const wants = await see('logs.activity', null, 'Ich suche, wann das Gateway gestern ausgefallen ist.');
+        await page.goto(`${B}/claude-code/${wants.request}`);
+        await visible(page, '.clc-askbuttons .btn-primary');
+        const said = await page.textContent('#clc');
+        step('claude: personal: what Claude would see, what not, and for how long', ['Claude möchte Persönliches sehen', 'Aktivitätsprotokoll', 'Claude sieht', 'Dazu', 'Nicht dabei', 'Einträge anderer Personen', 'auch deine nicht', 'Ich suche, wann', 'Wie lange?', 'Endet von selbst um', 'Gilt nur für diese Art'].every((x) => said.includes(x)) && (await page.$$eval('.clc-seg.wide button', (l) => l.map((n) => n.textContent + n.getAttribute('aria-pressed')).join())) === '15 Minfalse,1 Stdtrue,8 Stdfalse,24 Stdfalse', said);
+        await pics('60-persoenlich-aktivitaeten');
+        const ends = () => page.textContent('.clc-seg.wide + p');
+        const one = await ends();
+        await page.click('.clc-seg.wide button >> nth=0');
+        step('claude: personal: another time, another end', (await ends()) !== one);
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: personal: allowed, says until when, and Claude can read', await has('Erledigt') && await has('Claude sieht das bis') && Array.isArray(((await see('logs.activity')).result || {}).entries));
+        const wants2 = await see('home.devices', { id: ids.gateway }, 'Ich möchte den Geräten verständliche Namen geben.');
+        await page.goto(`${B}/claude-code/${wants2.request}`);
+        step('claude: personal: the home network, whose devices tell what', await has('Geräte im Heimnetz') && await has('Bei deinen Geräten') && await has('Wann Geräte anderer Personen da sind'));
+        await pics('61-persoenlich-heimnetz');
+        await page.click('.clc-seg.wide button >> nth=2');
+        await page.click('.clc-askbuttons .btn-primary');
+        await has('Erledigt');
+        await page.goto(`${B}/peers/${claude.id}/claude`);
+        step('claude: personal: the page says what runs and until when', await has('Claude sieht gerade Persönliches') && await has('Noch 15 Minuten, bis') && await has('Noch 8 Stunden, bis'));
+        await pics('62-persoenlich-laeuft');
+        await page.click('.clc-row:has-text("Aktivitätsprotokoll") button');
+        step('claude: personal: ended at once, the other kind goes on', await until(() => !document.getElementById('clc-body').textContent.includes('Aktivitätsprotokoll')) && await has('Noch 8 Stunden') && (await see('logs.activity')).state === 'waiting' && !!(await see('home.devices', { id: ids.gateway })).result);
+
+        // ── Access for a while ──
+        await world({ claude: { calm: true, calls: true } });
+        step('claude: for a while: no band before', await page.$eval('#claude-band', (n) => n.hidden));
+        await page.click('#clc-body a:has-text("Einschalten")');
+        await visible(page, '.clc-askbuttons .btn-primary');
+        step('claude: for a while: without a device that is told only the short ones', (await page.$$eval('.clc-seg.wide button', (l) => l.map((n) => n.disabled).join())) === 'false,false,true,true' && await has('wenn eines deiner Geräte Mitteilungen bekommt'));
+        await world({ claude: { hears: true } });
+        await page.reload();
+        await visible(page, '.clc-askbuttons .btn-primary');
+        const all5 = await page.textContent('#clc-body');
+        step('claude: for a while: what runs, what still asks, an hour, and a backup first', ['Ohne Rückfrage', 'Webadressen nur im VPN', 'Ziel wechseln', 'Fragt weiter', 'Alles, was ins Internet öffnet, Löschen', 'Bleiben aus', 'Vorher legt GateControl eine Sicherung an'].every((x) => all5.includes(x)) && (await page.$$eval('.clc-seg.wide button', (l) => l.map((n) => `${n.disabled}${n.getAttribute('aria-pressed')}`).join())) === 'falsefalse,falsetrue,falsefalse,falsefalse', all5);
+        await pics('63-zeit-einschalten');
+        await page.click('.clc-askbuttons .btn-primary');
+        await page.waitForURL(`**/peers/${claude.id}/claude`, { timeout: 30000 });
+        step('claude: for a while: on, with the band and the time', await has('Claude arbeitet ohne Rückfrage', '.clc-clock') && await has('auf debian-werkstatt, noch 60 Minuten', '#claude-band'));
+        const tries = [await change('peers.rename', { id: ids.printer, name: 'drucker-eg' }), await change('peers.rename', { id: ids.phone, name: 'telefon-kim' }), await change('routes.add', { address: 'entwurf.example.com', device: ids.phone, port: 8080, visible: 'vpn' })];
+        step('claude: for a while: everyday changes run at once', tries.every((x) => x.state === 'done'), JSON.stringify(tries).slice(0, 400));
+        step('claude: for a while: the internet still asks', (await change('routes.add', { address: 'offen.example.com', device: ids.phone, port: 8080, visible: 'internet' })).state === 'waiting');
+        await world({ claude: { calm: true } });
+        await page.reload();
+        step('claude: for a while: counts them', await has('Bisher 3 Änderungen'));
+        await pics('64-zeit-laeuft');
+        await page.goto(`${B}/dashboard`);
+        step('claude: for a while: the band is on every page', await visible(page, '#claude-band button'));
+        await pics('65-zeit-band');
+        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await has('Bisher 3 Änderungen');
+        await world({ claude: { timeUp: true } });
+        await page.waitForURL(`**/claude-code/access/*/changes`, { timeout: 20000 });
+        step('claude: for a while: over: says so by itself, and what stays', await has('Claude fragt jetzt wieder') && await has('Zeit abgelaufen um') && await has('Das bleibt') && await has('2 × Name eines Geräts geändert') && await has('entwurf.example.com') && await until(() => document.getElementById('claude-band').hidden) && (await change('peers.rename', { id: ids.printer, name: 'drucker-og' })).state === 'waiting');
+        await pics('66-zeit-beendet');
+        await page.click('button:has-text("Alles zurücknehmen")');
+        step('claude: for a while: everything taken back with one passkey', await has('nichts geändert, was noch gilt') && !(await page.$('button:has-text("zurücknehmen")')));
+        await pics('67-zeit-zurueckgenommen');
+        // ended from any page, without a question
+        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.click('#clc-body a:has-text("Einschalten")');
+        await visible(page, '.clc-askbuttons .btn-primary');
+        await page.click('.clc-seg.wide button >> nth=0');
+        await page.click('.clc-askbuttons .btn-primary');
+        await page.waitForURL(`**/peers/${claude.id}/claude`, { timeout: 30000 });
+        await page.goto(`${B}/dashboard`);
+        await page.click('#claude-band button');
+        step('claude: for a while: ended at once from another page', await until(() => document.getElementById('claude-band').hidden) && !(await page.$('.gcd-dialog')) && (await change('peers.rename', { id: ids.phone, name: 'telefon-x' })).state === 'waiting');
+        await world({ claude: { calm: true } });
+        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await has('Claude ist verbunden');
         await page.click('.clc-switch');
         step('claude: switched off', await has('ausgeschaltet') && !(await read('peers.list')));
 

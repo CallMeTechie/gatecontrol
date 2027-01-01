@@ -761,13 +761,13 @@ router.get('/users/:id/devices/:peerId', apiLimiter, requireAuth, (req, res) => 
 // Access for Claude Code on one computer (docs/feature-mcp.md „Oberfläche“). It leads to confirmations, so no page may
 // show it inside itself. /claude-code is the way there from the menu: straight on with one computer, else a choice.
 const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.', 'mcp.ask.', 'mcp.line.', 'mcp.word.', 'mcp.warn.', 'mcp.did.', 'mcp.fn.'];
-function claudePage(req, res, peer, request = null) {
+function claudePage(req, res, peer, request = null, time = null) {
   const csp = res.getHeader('Content-Security-Policy');
   if (typeof csp === 'string') res.setHeader('Content-Security-Policy', csp.replace(/frame-ancestors [^;]*/, "frame-ancestors 'none'"));
   res.setHeader('X-Frame-Options', 'DENY');
   return res.render(`${res.locals.theme}/pages/claude-code.njk`, {
-    title: 'Claude Code', activeNav: 'claude', claudePeer: peer, claudeRequest: request,
-    claudeComputers: peer || request ? [] : require('../services/mcp').computers(),
+    title: 'Claude Code', activeNav: 'claude', claudePeer: peer, claudeRequest: request, claudeTimePage: time,
+    claudeComputers: peer || request || time ? [] : require('../services/mcp').computers(),
     claudeI18n: JSON.stringify(stringsWithPrefix(req.language || res.locals.language, CLAUDE_I18N_PREFIXES)).replace(/</g, '\\u003c'),
   });
 }
@@ -787,6 +787,14 @@ router.get('/claude-code', apiLimiter, requireAuth, (req, res) => {
 router.get('/claude-code/:request', apiLimiter, requireAuth, (req, res) => {
   if (!adminOrRedirect(req, res)) return undefined;
   return require('../services/mcp/store').isRequestId(req.params.request) ? claudePage(req, res, null, req.params.request) : res.redirect('/claude-code');
+});
+
+/** Access for a while: switching it on (start), and what it changed (changes). */
+router.get('/claude-code/access/:id/:what', apiLimiter, requireAuth, (req, res) => {
+  if (!adminOrRedirect(req, res)) return undefined;
+  const id = positiveId(req.params.id);
+  const ok = id && ['start', 'changes'].includes(req.params.what) && require('../services/mcp/store').access(id);
+  return ok ? claudePage(req, res, null, null, { id, what: req.params.what }) : res.redirect('/claude-code');
 });
 
 // The browser session page of an old Remote Desktops route: the plugin „Fernzugriff“ opens its sessions

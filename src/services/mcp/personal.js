@@ -239,7 +239,7 @@ const LOOK = Object.freeze({
     const word = (k) => ({ word: `mcp.word.personal.${p.kind}${k}` });
     return {
       params: { kind: p.kind }, target: `personal:${p.kind}`, before: { kind: p.kind },
-      texts: { title: { key: 'mcp.ask.personal', params: {} }, lines: [{ key: 'mcp.line.personal_kind', params: word('') }, { key: 'mcp.line.personal_sees', params: word('.sees') }, { key: 'mcp.line.personal_also', params: word('.also') }, { key: 'mcp.line.personal_not', params: word('.not') }],
+      texts: { title: { key: 'mcp.ask.personal', params: {} }, lines: [{ key: 'mcp.line.personal_kind', params: word('') }, { key: 'mcp.line.personal_sees', params: word('.sees') }, { key: p.kind === 'home' ? 'mcp.line.personal_yours' : 'mcp.line.personal_also', params: word('.also') }, { key: 'mcp.line.personal_not', params: word('.not') }],
         warnings: [{ key: 'mcp.warn.personal_never', params: {} }], did: { key: 'mcp.did.personal', params: {} }, sum: { key: `mcp.word.personal.${p.kind}`, params: {} } },
     };
   },

@@ -25,7 +25,7 @@ function overview(userId) {
   requests.tidy();
   const stop = accesses.stopped();
   return {
-    licensed: accesses.licensed(), stopped: stop ? { by: stop.by, at: iso(stop.at) } : null, factor: factors.view(userId),
+    licensed: accesses.licensed(), stopped: stop ? { by: stop.by, at: iso(stop.at) } : null, factor: factors.view(userId), reachable: grants.reachable(userId),
     areas: Object.entries(stage.AREAS).map(([id, [modes, def]]) => ({ id, modes, default: def, usable: stage.USABLE[id] || [] })),
     accesses: store.accesses().map((a) => accesses.view(a, userId)),
   };
@@ -42,6 +42,14 @@ function trialView(r, who) {
   const id = v && Number.isSafeInteger(v.trial) ? v.trial : requests.trialOf(s);
   const t = id === null ? null : require('../netTrial').get(id, who);
   return t ? { trial: t } : {};
+}
+/** What is personal and runs because of this request: until when. minutes: the page lets the person choose how long. */
+function lookView(r) {
+  const s = store.steps(r.id).find((x) => (require('./functions').get(x.function) || {}).minutes);
+  if (!s) return {};
+  const { kind } = store.parse(s.before) || {};
+  const g = r.state === 'done' ? grants.view(r.access_id).personal.find((x) => x.kind === kind) : null;
+  return { forAWhile: { kind, minutes: [...grants.MINUTES], until: g ? g.endsAt : null } };
 }
 /** Every administrator sees every request; texts are { key, params }, a secret is not in them. */
 function view(r, who) {
@@ -61,7 +69,7 @@ function view(r, who) {
     // `n` is the order it runs in; the page shows the strictest first (`first`)
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
     undoOf: r.undo_of || null, replacedBy: r.replaced_by || null, braked: r.stage === 'ask' && !r.by_person && !!(access && access.brake_at), undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
-    ...trialView(r, who),
+    ...trialView(r, who), ...lookView(r),
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
   };
 }
@@ -102,6 +110,18 @@ function came(s, t) {
   const less = (fn && fn.outcome && fn.outcome(store.parse(s.result) || {})) || {};
   return { did: less.did ? { key: `mcp.did.${less.did}`, params: {} } : t.did, sum: less.sum ? { key: `mcp.did.${less.sum}.sum`, params: (t.sum || {}).params || {} } : t.sum || null };
 }
+/** A request as the log shows it. */
+function entry(r, who) {
+  const back = store.undoOf(r.id);
+  return {
+    at: iso(r.ended_at || r.created_at), kind: 'request', id: r.id, state: r.state, via: r.via, by: r.decided_name, mine: r.decided_by != null && r.decided_by === who.userId, back: !!r.undo_of,
+    did: store.steps(r.id).map((s) => { const t = store.parse(s.texts) || { lines: [] };
+      // „changed“ only when it was; before that what it is about
+      return s.state === 'done' && t.did ? { done: true, ...came(s, t) } : { done: false, did: t.title, sum: t.lines[0] && t.lines[0].params.value ? { key: 'mcp.ui.plain', params: { value: t.lines[0].params.value } } : null };
+    }),
+    done: store.steps(r.id).filter((s) => s.state === 'done').length, undone: !!back && back.state === 'done', undo: view(r, who).undo, final: r.state === 'done' && !r.undo_of && !requests.undoable(r.id).length,
+  };
+}
 /** What happened with an access: looked up per hour, and what was changed about the access itself. Newest first. */
 function log(id, lang, who) {
   if (!store.access(id)) throw new McpError('not_found');
@@ -120,18 +140,12 @@ function log(id, lang, who) {
       return { at: r.at, kind, ...(kind === 'web_closed' ? { what: String(r.d.domain) } : {}), ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };
     });
   // what it changed or wanted to; `did` and `sum` are written by GateControl when it is laid out
-  const asked = store.list({ accessId: id, limit: 100 }).filter((r) => r.state !== 'open' || !r.by_person).map((r) => {
-    const back = store.undoOf(r.id);
-    return {
-      at: iso(r.ended_at || r.created_at), kind: 'request', id: r.id, state: r.state, via: r.via, by: r.decided_name, mine: r.decided_by != null && r.decided_by === who.userId, back: !!r.undo_of,
-      did: store.steps(r.id).map((s) => { const t = store.parse(s.texts) || { lines: [] };
-        // „changed“ only when it was; before that what it is about
-        return s.state === 'done' && t.did ? { done: true, ...came(s, t) } : { done: false, did: t.title, sum: t.lines[0] && t.lines[0].params.value ? { key: 'mcp.ui.plain', params: { value: t.lines[0].params.value } } : null };
-      }),
-      done: store.steps(r.id).filter((s) => s.state === 'done').length, undone: !!back && back.state === 'done', undo: view(r, who).undo, final: r.state === 'done' && !r.undo_of && !requests.undoable(r.id).length,
-    };
-  });
-  return [...looked, ...asked, ...own].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1)).slice(0, 100);
+  const asked = store.list({ accessId: id, limit: 100 }).filter((r) => r.state !== 'open' || !r.by_person).map((r) => entry(r, who));
+  const all = [...looked, ...asked, ...own].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1)).slice(0, 100);
+  // the way to what the last access for a while changed
+  const last = all.find((x) => x.grant === grants.FULL);
+  if (last) last.latest = true;
+  return all;
 }
 
 // ─── Accesses ───
@@ -224,9 +238,36 @@ function fullOf(id, who) {
   const a = store.access(id);
   if (!a) throw new McpError('not_found');
   const g = grants.live(id, grants.FULL) || grants.last(id);
-  if (!g) return { full: null, entries: [] };
-  return { full: { ...grants.shown(g), endedAt: iso(g.ended_at), reason: g.reason, backup: !!g.backup }, entries: grants.changes(g).reverse().map((r) => view(r, who)) };
+  const p = accesses.peer(a.peer_id);
+  const access = { id, account: a.account, peerId: p ? a.peer_id : null, computer: p ? p.name : null };
+  if (!g) return { access, full: null, entries: [], busy: false };
+  return { access, full: { ...grants.shown(g), endedAt: iso(g.ended_at), reason: g.reason, backup: !!g.backup, changes: grants.changes(g).length }, entries: grants.changes(g).reverse().map((r) => entry(r, who)), busy: returning.has(id) };
 }
+const returning = new Set(); // accesses for which a list is being taken back
+/** Which of it she takes back: exactly the ones on the page, or none. → { ids (newest first), purpose } */
+function checkUndo(id, body, who) {
+  const a = store.access(id);
+  if (!a) throw new McpError('not_found');
+  if (!accesses.admin(who.userId) || a.owner_user_id !== who.userId) throw new McpError('not_yours');
+  if (accesses.sameComputer(who.ip, accesses.peer(a.peer_id))) throw new McpError('same_computer');
+  if (returning.has(id)) throw new McpError('running');
+  const wanted = body && Array.isArray(body.requests) ? body.requests : [];
+  const all = fullOf(id, who).entries.filter((x) => x.undo);
+  const ids = all.map((x) => x.id).filter((x) => wanted.includes(x));
+  if (!ids.length || ids.length !== new Set(wanted).size || ids.length !== wanted.length) throw new McpError('invalid', { field: 'requests' });
+  return { ids, purpose: `mcp:undo:${store.sha(store.canonical([id, ids.map((x) => [x, store.request(x).digest])]))}` };
+}
+async function beginUndoFull(id, body, who) { return requests.begin(who, checkUndo(id, body, who).purpose); }
+/** Goes on by itself; the page asks how far it is (busy). */
+async function undoFull(id, body, who) {
+  const method = await requests.confirmed(who, checkUndo(id, body, who).purpose, body.confirmation);
+  const { ids } = checkUndo(id, body, who);
+  returning.add(id);
+  requests.undoList(id, ids, who, method).catch((e) => logger.error({ err: e.message }, 'mcp: list not taken back')).finally(() => returning.delete(id));
+  return fullOf(id, who);
+}
+/** For the band on every page. → [{ accessId, peerId, computer, secondsLeft }] */
+const runningFull = () => grants.everywhere().map((g) => { const a = store.access(g.accessId); const p = accesses.peer(a.peer_id); return { ...g, peerId: a.peer_id, computer: p ? p.name : '–' }; });
 
 // ─── Emergency stop ───
 
@@ -315,4 +356,4 @@ function beforeRestore() {
   };
 }
 
-module.exports = { McpError, overview, computers, computer, log, get, list, undo, behindSignIn, beginAccess, saveAccess, removeAccess, stopAll, beginFull, startFull, endGrant, fullOf, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };
+module.exports = { McpError, overview, computers, computer, log, get, list, undo, behindSignIn, beginAccess, saveAccess, removeAccess, stopAll, beginFull, startFull, endGrant, fullOf, beginUndoFull, undoFull, runningFull, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };

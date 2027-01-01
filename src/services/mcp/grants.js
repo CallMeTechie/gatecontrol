@@ -136,7 +136,11 @@ function tick() {
 }
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
-const shown = (g) => ({ kind: g.kind, minutes: g.minutes, startedAt: iso(g.started_at), endsAt: iso(g.ends_at) });
+/** What is left by the clock that is through first: a page counts from there, its own clock may be wrong. */
+const secondsLeft = (g) => { const r = running.get(g.id); return r ? Math.max(0, Math.ceil(Math.min(g.ends_at - clock.now(), g.minutes * MINUTE - (clock.up() - r.up)) / 1000)) : 0; };
+const shown = (g) => ({ kind: g.kind, minutes: g.minutes, startedAt: iso(g.started_at), endsAt: iso(g.ends_at), secondsLeft: secondsLeft(g) });
+/** Access for a while, wherever it runs: for the band on every page. */
+const everywhere = () => open().filter((g) => g.kind === FULL && live(g.access_id, FULL)).map((g) => ({ accessId: g.access_id, secondsLeft: secondsLeft(g) }));
 /** For the page: what runs for an access. */
 function view(accessId) {
   const all = open(accessId).filter((g) => live(accessId, g.kind));
@@ -149,4 +153,4 @@ const last = (accessId) => getDb().prepare("SELECT * FROM mcp_grants WHERE acces
 /** Gets the person word of it? Without a device the long ones are not to be had. */
 const reachable = (userId) => require('../notify/router').devicesOfUsers([userId]).length > 0;
 
-module.exports = { MINUTES, FULL, LONG, live, full, start, finish, endAll, changes, backup, backups, tick, view, shown, last, row, reachable, _clock: clock, _forgetForTest: () => { for (const r of running.values()) clearTimeout(r.timer); running.clear(); } };
+module.exports = { MINUTES, FULL, LONG, live, full, start, finish, endAll, changes, everywhere, backup, backups, tick, view, shown, last, row, reachable, _clock: clock, _forgetForTest: () => { for (const r of running.values()) clearTimeout(r.timer); running.clear(); } };

@@ -445,6 +445,31 @@ async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
   return propose(accessId, { steps: steps.map((s) => ({ function: s.function, params: s.params })), reason, request_key: `undo-${require('node:crypto').randomBytes(12).toString('hex')}` }, Date.now(), { undoOf: id, byPerson });
 }
 
+/**
+ * Several at once, the newest first: each finds the place as the one after it left it. The person confirmed the list
+ * (index.js undoFull); each is a request of its own all the same. What cannot be taken back, or would open something to the
+ * internet, stays for her to look at by itself. → how many went back
+ */
+async function undoList(accessId, ids, who, method) {
+  const person = accesses.admin(who.userId);
+  let n = 0;
+  for (const id of ids) {
+    try {
+      const r = await undo(accessId, id, { byPerson: true });
+      if (r.state !== 'open') continue;
+      if (store.steps(r.id).some((s) => s.effect === 'outward')) { cancelOne(r.id); continue; }
+      checkApprove(r.id, r.digest, who);
+      if (!store.move(r.id, 'open', 'approved', { decided_at: Date.now(), decided_by: person.id, decided_name: person.name, method, via: 'portal' })) continue;
+      notices.log('mcp_request_approved', `Request of Claude Code approved by ${person.username}`, { requestId: r.id, accessId, userId: person.id, method, digest: r.digest, functions: store.steps(r.id).map((s) => s.function) }, { ip: who.ip });
+      await schedule(r.id);
+      for (let i = 0; i < 600 && store.LIVE.includes(store.request(r.id).state); i += 1) await new Promise((ok) => { setTimeout(ok, 300); });
+      if (store.request(r.id).state === 'done') n += 1;
+    } catch (e) { if (!(e instanceof McpError)) logger.warn({ err: e.message, requestId: id }, 'mcp: not taken back'); }
+  }
+  return n;
+}
+function cancelOne(id) { if (store.move(id, 'open', 'canceled', { code: 'refused', ended_at: Date.now() })) store.skipRest(id); }
+
 /** The same request with a login in front of what it opens, null when that cannot be had here. → steps */
 async function behindSignIn(r) {
   if (r.state !== 'open' || r.by_person || r.undo_of) return null;
@@ -549,4 +574,4 @@ function dropAll(code) {
   }
 }
 
-module.exports = { trialOf, waitsForTrial, fromItself, notesOf, VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, behindSignIn, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };
+module.exports = { trialOf, waitsForTrial, fromItself, notesOf, VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoList, undoable, behindSignIn, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };

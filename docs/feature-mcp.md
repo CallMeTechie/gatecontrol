@@ -11,7 +11,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
 | E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | E1 **vorhanden**: Ablauf, Bestätigungsseite, Protokoll mit „Rückgängig“ und zwei Funktionen (`peers.rename`, `routes.switch`). E2 **vorhanden**: Webadresse anlegen und schließen (`web.js`), „Lieber mit Anmeldung davor“, Domain je Zugang, Bremse (`brake.js`), Migration 188 |
 | F | die übrigen Funktionen, in Gruppen | F1 **vorhanden**: Geräte und Gateways im Alltag (`devices.js`, `gateways.js`). F2 **vorhanden**: Webadressen und Hosts (`addresses.js`, `hosts.js`). F3 **vorhanden**: Wer hineinkommt (`entrance.js`). F4 **vorhanden**: Heimnetz im Alltag (`home.js`). F5 bis F12 geplant |
-| G | Persönliches je Art, Zugriff auf Zeit | Ablauf fertig, Oberfläche geplant |
+| G | Persönliches je Art, Zugriff auf Zeit | fertig |
 | H | Funktionen der Plugins | geplant |
 
 Was als geplant gekennzeichnet ist, gibt es noch nicht. Der Agent (`gatecontrol-linux-agent`) baut auf „Agent und Server“ auf; dieser Abschnitt ist mit A fest,
@@ -513,7 +513,8 @@ Alltägliches ohne Rückfrage, eine Weile. `minutes` ist genau `15`, `60` (Vorga
 - Ab 8 Stunden alle 3 Stunden eine Meldung mit der Zahl der Änderungen und „Beenden“. Ohne ein Gerät, das Meldungen bekommt, sind 8 und 24 Stunden nicht wählbar (`no_device`).
 - Weitere Sicherung alle 6 Stunden, wenn sich etwas geändert hat; gelingt sie nicht, endet er. Die erste bleibt bis 7 Tage nach dem Ende, auch wenn die Aufbewahrung kürzer ist.
 - Die Bremse zählt mit. Jede Änderung trägt `grant_id`; `GET /accesses/:id/full` zeigt, **was bleibt**, mit „Rückgängig“ je Eintrag.
-- Noch offen: rotes Band auf jeder Seite mit „Sofort beenden“, „Alles zurücknehmen“.
+- **Rotes Band auf jeder Seite der Verwaltung** (`claude-band.js`, `GET /full`), für jeden Administrator: welcher Rechner, wie lange noch, „Sofort beenden“ ohne Bestätigung. Offene Seiten erfahren Beginn und Ende über `/api/v1/events`. Die Restzeit kommt vom Server (`secondsLeft`), nicht von der Uhr des Browsers.
+- **„Alles zurücknehmen“** (`POST /accesses/:id/full/undo`): eine Bestätigung für genau die Liste auf der Seite. Die neueste Änderung zuerst, jede mit eigener Anfrage und denselben Prüfungen wie einzeln; was sich nicht zurücknehmen lässt oder etwas ins Internet öffnen würde, bleibt stehen. Es läuft im Hintergrund weiter (`busy`).
 
 ## Endpunkte für Menschen (Teil B, D, G)
 
@@ -531,6 +532,8 @@ Basis `/api/v1/mcp`, nur Administrator-Sitzung, CSRF. Fehler wie überall `{ ok:
 | `POST /accesses/confirm`, `POST /accesses/:id/confirm` | Bestätigung beginnen, mit demselben Körper wie danach. Sie gilt nur für genau diese Änderung und den Stand, auf dem sie aufsetzt |
 | `GET /accesses/:id/full` (G) | Zugriff auf Zeit, der laufende oder letzte, mit dem, was er geändert hat |
 | `POST /accesses/:id/full/confirm` `{ minutes }`, `POST /accesses/:id/full` `{ minutes, confirmation }`, `DELETE /accesses/:id/full` (G) | Zugriff auf Zeit ein, aus. Aus ohne Bestätigung, jeder Administrator |
+| `POST /accesses/:id/full/undo/confirm`, `POST /accesses/:id/full/undo` `{ requests, confirmation }` (G) | mehrere Änderungen daraus zurücknehmen → 202 |
+| `GET /full` (G) | wo gerade ein Zugriff auf Zeit läuft |
 | `DELETE /accesses/:id/personal/:kind` (G) | eine Art von Persönlichem beenden, ebenso |
 | `POST /stop` | „Alles stoppen“, ohne Bestätigung |
 | `POST /resume/confirm`, `POST /resume` `{ confirmation }` | wieder erlauben, nicht von einem Rechner mit Zugang |
@@ -602,6 +605,8 @@ und über „⋯“ beim Rechner unter „Peers / Clients“.
 - **Eine Anfrage** hat eine eigene Seite, `/claude-code/<Nummer>`: was sich ändert (Sätze von GateControl), Warnungen, getrennt davon die Begründung von Claude, „Mit Passkey bestätigen“, „Ablehnen“, Restzeit. Der Passkey wird sofort gefragt, der Knopf ist die Entscheidung; mit der 2FA-App kommt der gemeinsame Dialog.
   Danach steht dort, was daraus geworden ist. „Lieber mit Anmeldung davor“ kommt mit „Webadresse anlegen“ (E2).
 - Vom Handy führt „Ansehen“ über `/portal/claude/<Nummer>` zur Anmeldung der Verwaltung und von dort auf die Seite. Unterwegs steht nichts über den Inhalt; die Ziele werden aus festen Teilen neu gebaut (`safeClaudeLink`, `portalNext`).
+- **Persönliches** (`/claude-code/<Nummer>` einer Anfrage `personal.look`): was Claude sieht, was dazu kommt, was nicht dabei ist, Begründung, „Wie lange?“. Was läuft, steht auf der Seite des Rechners mit Restzeit und „Beenden“.
+- **Zugriff auf Zeit:** `/claude-code/access/<n>/start` schaltet ein, `/claude-code/access/<n>/changes` zeigt, was geändert ist und bleibt. Läuft die Zeit ab, während die Seite des Rechners offen ist, geht sie von selbst dorthin; später führt der Eintrag im Protokoll hin.
 - Im Protokoll steht bei einer Änderung, wer sie erlaubt hat, und „Rückgängig“. Was nicht geschehen ist, steht dort nur mit seinem Titel.
 - Ohne zweiten Faktor führt sie zu dessen Einrichtung (`/profile#passkeys`, `/profile#two-factor`), ein zu junger wird mit Datum genannt.
 - Was eine Bestätigung braucht, sagt der Server (`confirm_required`); die Seite fragt dann mit dem gemeinsamen Dialog (`GCConfirm.run`) und schickt genau dasselbe noch einmal.

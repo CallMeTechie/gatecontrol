@@ -192,6 +192,15 @@ async function control(b) {
     db().prepare('UPDATE gateway_meta SET alive = 0 WHERE peer_id = ?').run(house);
     ids = { console: Number(game), tv: Number(tv) };
   }
+  if (b.claude && b.claude.hears) { // a device of the person that gets notifications
+    const a = require('../../src/services/mcp/store').accesses()[0];
+    const made = require('../../src/services/tokens').create({ name: 'handy', scopes: ['client'], peerId: null });
+    const t = made.id || db().prepare('SELECT MAX(id) AS id FROM api_tokens').get().id;
+    db().prepare('UPDATE api_tokens SET user_id = ? WHERE id = ?').run(a.owner_user_id, t);
+    db().prepare("INSERT OR REPLACE INTO notify_device_prefs (token_id, enabled, topics) VALUES (?, 1, '[]')").run(t);
+  }
+  if (b.claude && b.claude.calls) require('../../src/middleware/rateLimit').mcpLimiter.resetKey('mcp:10.8.0.41');
+  if (b.claude && b.claude.timeUp) { db().prepare('UPDATE mcp_grants SET ends_at = ? WHERE ended_at IS NULL').run(Date.now()); require('../../src/services/mcp/grants').tick(); }
   if (b.claude && b.claude.ended) { db().prepare('UPDATE mcp_web SET ends_at = 1 WHERE ends_at IS NOT NULL').run(); await require('../../src/services/mcp/web').sweep(); }
   if (b.claude && b.claude.moved) db().prepare("UPDATE peers SET description = 'von Kim' WHERE name LIKE 'telefon%'").run();
   if (b.claude && b.claude.trial) {
