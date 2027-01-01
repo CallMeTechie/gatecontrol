@@ -270,6 +270,18 @@ describe('backup button and access', () => {
     await adminApi('put', C.peer.id, '/dhcp/ha').send({ standby: was.standby.id, backup: was.backup.id }).expect(200);
   });
 
+  it('a partner whose address was left out of the range takes over: everything can still be changed', async () => {
+    const put = async (body) => { const r = await adminApi('put', C.peer.id, '/dhcp').send(body); return r.status === 200 ? 'ok' : r.body.code; };
+    const features = require('../src/services/gatewayFeatures');
+    const was = settings(C);
+    // as if it had been set up by the one before: C itself stands in the range, left out
+    features.writeDhcp(C.peer.id, { ...was, rangeStart: '198.51.100.10', rangeEnd: '198.51.100.60', excludes: [{ start: IP.A, end: IP.C }] }, {});
+    assert.equal(await put({ leaseNewH: 9 }), 'ok');
+    assert.equal(await put({ reservations: [...was.reservations, { mac: '00:00:5e:00:53:71', ip: '198.51.100.45' }] }), 'ok');
+    assert.equal(await put({ excludes: [{ start: IP.A, end: IP.B }] }), 'self_in_range');
+    features.writeDhcp(C.peer.id, was, {});
+  });
+
   it('switching the failover off: the partners get no features.dhcp any more; the primary hands out alone', async () => {
     db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ? WHERE peer_id IN (?, ?, ?)').run(Date.now(), A.peer.id, B.peer.id, C.peer.id);
     await adminApi('put', C.peer.id, '/dhcp/ha').send({ standby: null, backup: null }).expect(200);
