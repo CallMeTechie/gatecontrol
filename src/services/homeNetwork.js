@@ -325,6 +325,21 @@ function gatewaySubnets6(lastHealth) {
   return out;
 }
 
+/**
+ * Every address a gateway has in its home network: lan_ip, and since gateways report them (telemetry.lan_addresses) the
+ * others as well, cable and Wi-Fi at once. Only private IPv4 and ULA, in one spelling; an older gateway has only the first.
+ */
+function gatewayAddresses(lastHealth, lanIp = null) {
+  let tel;
+  try { tel = JSON.parse(lastHealth || '{}').telemetry || {}; } catch { tel = {}; }
+  const out = new Set();
+  for (const x of [lanIp, tel.lan_ip, ...(Array.isArray(tel.lan_addresses) ? tel.lan_addresses.slice(0, 16) : [])]) {
+    if (typeof x !== 'string') continue;
+    try { const a = ipaddr.process(x.trim()); if (['private', 'uniqueLocal'].includes(a.range())) out.add(a.toString()); } catch { /* no address */ }
+  }
+  return [...out];
+}
+
 /** LAN subnets a gateway reported in its last heartbeat (telemetry.lan_subnets[].cidr). */
 function gatewaySubnets(lastHealth) {
   let list;
@@ -571,7 +586,7 @@ function homeMap() {
 
 module.exports = {
   check, viaOf, lanEntries, defaultGateways, parseLocal, publicAddr, samePublic, siteSubnet, siteSubnet6, toUla,
-  gatewayHomes, homeOf, homeMap, gatewaySubnets, overlaps,
+  gatewayHomes, homeOf, homeMap, gatewaySubnets, gatewayAddresses, overlaps,
   EXCLUDED_IFACE_PREFIXES, MAX_LAN, MAX_LOCAL, SITE_HANDSHAKE_MAX_AGE_S,
   _setInterfacesForTest, _setRouteTableForTest,
 };

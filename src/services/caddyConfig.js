@@ -1625,7 +1625,8 @@ function syncToCaddy() {
   const queuedAt = Date.now();
   const run = () => _syncToCaddyInner({ queuedAt });
   _syncChain = _syncChain.then(run, run);
-  return _syncChain;
+  // false or an error: what is stored is not there, and what runs is not known for sure (services/caddySync.js)
+  return _syncChain.then((r) => { require('./caddySync').noted(r); return r; }, (err) => { require('./caddySync').noted(false); throw err; });
 }
 
 // A sync above this many ms is logged as a warning with its phases.
@@ -1646,6 +1647,17 @@ function _logSyncTiming(timing, startedAt) {
 // The last sync was refused because the web server belongs to another instance.
 let foreignOwner = false;
 const isForeign = () => foreignOwner;
+/** Does the web server run what this instance gave it? Without a trace of an owner: no, it is not ours to take. */
+async function isOurs() {
+  let live = null;
+  try { live = await caddyApi('/config/'); } catch { return false; }
+  return extractOwner(live) === getOwnerId();
+}
+/** The file the web server starts with, as the database is now: a change that was refused and taken back stands in it otherwise. */
+function persistStored() {
+  if (process.env.NODE_ENV === 'test' || foreignOwner) return;
+  try { _persistRuntimeJson(buildCaddyConfig()); } catch (err) { logger.warn({ err: err.message }, 'runtime.json not written after a refused change'); }
+}
 
 async function _syncToCaddyInner(timing = {}) {
   const startedAt = Date.now();
@@ -1678,6 +1690,7 @@ async function _syncToCaddyInner(timing = {}) {
   //   foreign    → refuse; proceed → null/fresh (claimable) or our own.
   const decision = ownershipDecision(previousConfig, readError, getOwnerId());
   if (decision === 'read-error') {
+    foreignOwner = false; // nobody can say that now: tried on
     logger.error({ err: readError && readError.message }, 'Could not read live Caddy config to verify ownership — skipping sync');
     return false;
   }
@@ -1783,6 +1796,8 @@ module.exports = {
   effectiveAcmeEmail,
   syncToCaddy,
   isForeign,
+  isOurs,
+  persistStored,
   getAclPeers,
   setAclPeers,
   _caddyApi,

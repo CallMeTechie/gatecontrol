@@ -251,7 +251,10 @@
       const keep = cur.filter((r) => r.on !== false).map((r) => ({ mac: r.mac, ip: r.ip, name: r.name || undefined, guest: !!r.guest }));
       const body = { reservations: keep };
       if (wizardMode) body.reservationsChecked = true;
-      return act(id, 'PUT', '/dhcp', body, 'gdh.res.saved').then(() => { e.res = null; changed(); });
+      const go = () => act(id, 'PUT', '/dhcp', body, 'gdh.res.saved').then(() => { e.res = null; changed(); });
+      const used = K.usedByOthers(d, keep);
+      if (!used.length) return go();
+      return D.confirm({ title: t('gdh.res.used_title'), message: t('gdh.res.used', { list: used.map((x) => t('gdh.res.used_row', x)).join(', ') }), okLabel: t('gdh.res.save') }).then((yes) => (yes ? go() : null));
     });
     return h('div', { class: 'gdh-res', 'data-dhcp-reservations': '' }, [
       para('gdh.res.lead', null, 'gwe-d gwe-muted'),
