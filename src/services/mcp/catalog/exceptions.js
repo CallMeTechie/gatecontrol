@@ -30,7 +30,7 @@ const OTHER = Object.freeze({
   // never ends (server-sent events)
   stream: ['GET /plugins/:id/events', 'GET /routes/:id/trace'],
   // belongs to a dialog a person has open in the browser
-  dialog: ['GET /cloud-accounts/drafts/:id', 'GET /cloud-accounts/folders', 'GET /gateways/:id/netwatch/devices/:deviceId/forget', 'GET /logs/events/export/preview'],
+  dialog: ['GET /cloud-accounts/drafts/:id', 'GET /cloud-accounts/folders', 'GET /gateways/:id/netwatch/devices/:deviceId/forget', 'GET /logs/events/export/preview', 'GET /settings/restore/run/:id'],
   // the same is in another function; asked for by its key or number, it would answer „is there one with …?“ about hidden text
   // several addresses at once: one step for each, so that the person sees every one of them
   covered: ['GET /logs/events/item', 'GET /logs/problems/item', 'POST /routes/batch', 'POST /routes/relocate', 'PUT /routes/:id/toggle', 'POST /settings/route-guard/routes/:id/vpn-only', 'PUT /gateways/:id/wlan/devices/:mac/name'],

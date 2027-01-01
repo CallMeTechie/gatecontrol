@@ -2978,7 +2978,7 @@
       });
       const inc = incompleteBlock(f.incomplete);
       box.appendChild(el('li', { class: 'st-li' + (inc ? ' st-li-incomplete' : ''), 'data-incomplete': inc ? '1' : null }, [
-        el('div', { class: 'st-li-main' }, [el('span', { class: 'st-mono st-wrap', text: f.filename }), inc]),
+        el('div', { class: 'st-li-main' }, [f.kind === 'before_restore' ? el('div', { class: 'st-li-title', text: t('st.bk.before_kind') }) : null, el('span', { class: 'st-mono st-wrap', text: f.filename }), inc]),
         el('span', { class: 'st-li-sub', text: O.fmtBytes(f.size) + ' · ' + O.fmtDateTime(f.created, lang) }),
         el('div', { class: 'st-li-actions' }, [dl, rm]),
       ]));
@@ -2991,11 +2991,19 @@
     if (!r.ok) { box.appendChild(empty(O.errorText(r))); return; }
     const files = r.files || [];
     if (!files.length) { box.appendChild(empty(t('premig.empty'))); return; }
-    files.forEach((f) => box.appendChild(el('li', { class: 'st-li', 'data-name': f.name }, [
-      el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: t('premig.versions', { from: f.from_version || '?', to: f.to_version || '?' }) }), el('div', { class: 'st-li-sub st-mono', text: f.name })]),
-      el('span', { class: 'st-li-sub', text: O.fmtBytes(f.size) + ' · ' + O.fmtDateTime(f.created_at, lang) }),
-      downloadButton(BK + '/pre-migration/' + encodeURIComponent(f.name), f.name),
-    ])));
+    files.forEach((f) => {
+      const rm = el('button', { type: 'button', class: 'st-icon-btn', 'aria-label': t('st.bk.delete_label', { name: f.name }), title: t('st.bk.delete_label', { name: f.name }) }, [icon(ICON_TRASH)]);
+      rm.addEventListener('click', async () => {
+        if (!(await D.confirm({ title: t('st.bk.delete_title'), message: t('premig.confirm_delete'), okLabel: t('common.delete'), danger: true }))) return;
+        const res = await del(BK + '/pre-migration/' + encodeURIComponent(f.name));
+        if (res.ok) loadPremig(); else toast(errText(res), 'error');
+      });
+      box.appendChild(el('li', { class: 'st-li', 'data-name': f.name }, [
+        el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: f.kind === 'restore' ? t('premig.restore') : t('premig.versions', { from: f.from_version || '?', to: f.to_version || '?' }) }), el('div', { class: 'st-li-sub st-mono', text: f.name })]),
+        el('span', { class: 'st-li-sub', text: O.fmtBytes(f.size) + ' · ' + O.fmtDateTime(f.created_at, lang) }),
+        el('div', { class: 'st-li-actions' }, [downloadButton(BK + '/pre-migration/' + encodeURIComponent(f.name), f.name), rm]),
+      ]));
+    });
   }
   SECTIONS.backup = {
     async load() {
@@ -3064,20 +3072,48 @@
   });
   $('st-rs-check').addEventListener('click', previewRestore);
   $('st-rs-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); previewRestore(); } });
-  function restoreForm() {
+  function restoreForm(without, run) {
     const fd = new FormData();
     fd.append('backup', rsFile);
     if (!$('st-rs-passrow').hidden && $('st-rs-pass').value) fd.append('passphrase', $('st-rs-pass').value);
+    if (without) fd.append('without_backup', '1');
+    if (run) fd.append('run', run);
     return fd;
   }
-  async function restoreCall(url, token) {
+  async function restoreCall(url, token, without) {
+    const run = token ? [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('') : null;
     try {
-      const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': window.GC.csrfToken, ...(token ? { 'X-GC-Confirm': token } : {}) }, body: restoreForm() });
+      const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': window.GC.csrfToken, ...(token ? { 'X-GC-Confirm': token } : {}) }, body: restoreForm(without, run) });
       return await resp.json();
-    } catch (err) { return { ok: false, error: err.message }; }
+    } catch (err) { return run ? restoreWait(run) : { ok: false, error: t('st.bk.cut_preview') }; }
+  }
+  /** The connection is cut, or something in between answered: the server goes on with it. Asks what became of it. → its answer */
+  async function restoreWait(run) {
+    const prev = $('st-rs-preview');
+    const say = (key) => { prev.textContent = t(key); prev.dataset.state = 'warn'; };
+    const over = (key) => ({ ok: false, code: 'cut', error: t(key) });
+    say('st.bk.cut_asking');
+    let unknown = 0;
+    for (const end = Date.now() + 45 * 60000; Date.now() < end;) {
+      await new Promise((ok) => { setTimeout(ok, 3000); });
+      let r = null;
+      try {
+        const resp = await fetch('/api/v1/settings/restore/run/' + run, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+        // the sign-in is gone: the accounts of the backup count now
+        if (resp.status === 401 || resp.status === 403 || resp.redirected) return over('st.bk.cut_signin');
+        r = await resp.json();
+      } catch { continue; }
+      if (r.state === 'done') return r.answer;
+      if (r.state === 'running') { unknown = 0; say('st.bk.cut_running'); }
+      // the file may still be on its way for a moment
+      else if (r.state === 'unknown' && ++unknown >= 5) return over('st.bk.cut_unknown');
+    }
+    return over('st.bk.cut_long');
   }
   function restoreError(r) {
     if (r && (r.code === 'PASSPHRASE_REQUIRED' || r.code === 'DECRYPT_FAILED')) { $('st-rs-passrow').hidden = false; $('st-rs-pass').focus(); }
+    // the reasons of a restore come as whole sentences
+    if (r && r.error && /^[a-z_]+$/.test(r.code || '')) return r.error + (Array.isArray(r.errors) && r.errors.length ? ` (${r.errors.slice(0, 3).join('; ')})` : '');
     return r && r.code ? O.errorText(r, ['offsite.err.generic', r.error || '']) : (r && r.error) || t('st.err.generic');
   }
   /** What becomes of the home network: its settings are in no backup (services/backupKeep.js) → sentences, `warn` when something is lost */
@@ -3143,8 +3179,15 @@
     const token = await window.GCConfirm.ask({ method: 'POST', path: '/api/v1/settings/restore', level: 'admin' });
     if (!token) return;
     busy(btn, true);
-    const r = await restoreCall('/api/v1/settings/restore', token);
+    let r = await restoreCall('/api/v1/settings/restore', token);
     busy(btn, false);
+    // the whole backup before it is not possible: with the copy of the database alone only when the person says so
+    if (!r.ok && r.code === 'backup_before') {
+      const missing = Array.isArray(r.incomplete) ? O.incompleteItems(r.incomplete).join('; ') : '';
+      const go = await D.confirm({ danger: true, title: t('st.bk.before_ask_title'), message: [r.error + (missing ? ` (${missing})` : ''), t('st.bk.before_ask')], okLabel: t('st.bk.before_ask_ok') });
+      const again = go && await window.GCConfirm.ask({ method: 'POST', path: '/api/v1/settings/restore', level: 'admin' });
+      if (again) { busy(btn, true); r = await restoreCall('/api/v1/settings/restore', again, true); busy(btn, false); }
+    }
     if (r.ok) {
       const x = r.restored;
       const bare = x.home && x.home.bare && x.home.bare.length ? [t('st.bk.home_done_bare', { names: x.home.bare.join(', ') })] : [];
@@ -3159,6 +3202,9 @@
       if (x.targets && x.targets.ways.length) bare.push(t('st.bk.targets_ways', { names: x.targets.ways.join(', ') }));
       if (x.targets && x.targets.standing_in.length) bare.push(t('st.bk.targets_standing_in', { names: x.targets.standing_in.join(', ') }));
       if (x.rules_lost && x.rules_lost.length) bare.push(t('st.bk.rules_done', { names: x.rules_lost.join(', ') }));
+      if (x.missing && x.missing.length) bare.push(t('st.bk.missing', { parts: x.missing.map((m) => t('st.bk.part.' + m.what) + (m.names.length ? ` (${m.names.join(', ')})` : m.count > 1 ? ` (${m.count})` : '')).join(', ') }));
+      if (x.backup) bare.push(t('st.bk.before_made', { name: x.backup }));
+      if (x.copy) bare.push(t('st.bk.copy', { name: x.copy }));
       await D.alert({ title: t('settings.restore_done_title'), message: [t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }), ...bare] });
       window.location.reload();
     } else { $('st-rs-preview').textContent = restoreError(r); $('st-rs-preview').dataset.state = 'crit'; }
