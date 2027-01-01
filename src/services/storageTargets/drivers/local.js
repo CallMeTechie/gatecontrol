@@ -45,7 +45,10 @@ function create(cfg) {
     try {
       const st = await fs.promises.stat(full(key));
       return st.isFile() ? { size: st.size, mtime: st.mtimeMs } : null;
-    } catch { return null; }
+    } catch (e) {
+      if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null;
+      throw StorageError.from(e); // not „it is not there“
+    }
   }
 
   async function remove(key) {

@@ -769,21 +769,23 @@ function touch(r, now = Date.now()) {
 /** How large the file is there. */
 function sizeThere(r) { return r.remote_size != null ? r.remote_size : (r.stored_form === 'files' ? r.bytes : media().sealedSize(r.bytes)); }
 
-// "a-b plugin/area" → { at, same }: asked again after a while, a folder may have been mounted meanwhile
+// "a-b plugin/area" → { at, same | error, of }: asked again after a while, and when one of the targets was changed
 const places = new Map();
 const PLACE_KEEP_MS = 60 * 1000;
 /**
  * Is the folder of an area the same one at two targets, whatever they are called and however they are reached? A small file put there by one of
  * them is seen by the other, tried both ways (one of them may answer from a list of its own). Throws when it cannot be found out.
+ * since: an answer from before that does not count.
  */
-async function samePlace(a, b, { plugin, area }) {
+async function samePlace(a, b, { plugin, area }, since = Date.now() - PLACE_KEEP_MS) {
   if (a === b) return true;
   const k = `${Math.min(a, b)}-${Math.max(a, b)} ${rootOf(plugin, area)}`;
   const was = places.get(k);
-  if (was && Date.now() - was.at < PLACE_KEEP_MS) { if (was.error) throw was.error; return was.same; }
-  const same = await seenByBoth(await driverFor(a), await driverFor(b), rootOf(plugin, area)).catch((error) => { places.set(k, { at: Date.now(), error }); throw error; });
+  const of = JSON.stringify([a, b].sort((x, y) => x - y).map((id) => { const t = targets().rowOf(id); return t && [t.kind, t.config_json, t.secret_enc, t.updated_at]; }));
+  if (was && was.at >= since && was.of === of) { if (was.error) throw was.error; return was.same; }
+  const same = await seenByBoth(await driverFor(a), await driverFor(b), rootOf(plugin, area)).catch((error) => { places.set(k, { at: Date.now(), of, error }); throw error; });
   if (places.size > 1000) places.clear();
-  places.set(k, { at: Date.now(), same });
+  places.set(k, { at: Date.now(), of, same });
   return same;
 }
 async function seenByBoth(x, y, root) {
@@ -793,7 +795,8 @@ async function seenByBoth(x, y, root) {
     try {
       await d.put(key, { length: data.length, open: () => Readable.from([data]) });
       const h = await other.head(key);
-      if (h && h.size === data.length) return true;
+      if (h && h.size !== data.length) throw storageError('failed', 'the size of a file is not clear');
+      if (h) return true;
     } finally { await d.remove(key).catch(() => { /* a few bytes stay */ }); }
   }
   return false;
@@ -886,14 +889,16 @@ function kick() {
  * The same key of a file at another target: it was moved there. → null: nothing in the way · 'same': both targets are one place, the key is
  * the file · 'unsure': cannot be found out now, or it is not there as it should be — nothing is deleted
  */
-async function leftElsewhere(g) {
+async function leftElsewhere(g, since) {
   const at = db().prepare('SELECT * FROM plugin_media WHERE target_id = ? AND remote_key = ? LIMIT 1');
   for (const r of db().prepare('SELECT id FROM storage_targets WHERE id <> ?').all(g.target_id).map((t) => at.get(t.id, g.remote_key)).filter(Boolean)) {
     if (!healthy(r.target_id) || retiredAt(r.target_id)) return 'unsure';
     try {
-      if (await samePlace(g.target_id, r.target_id, r)) return 'same';
-      const h = await (await driverFor(r.target_id)).head(r.remote_key);
+      if (await samePlace(g.target_id, r.target_id, r, since)) return 'same';
+      const d = await driverFor(r.target_id);
+      const h = await d.head(r.remote_key);
       if (!h || h.size !== sizeThere(r)) return 'unsure';
+      if (d.ranges && h.size) { let got = 0; for await (const x of await d.get(r.remote_key, { start: 0, end: 0 })) got += x.length; if (!got) return 'unsure'; }
     } catch (e) {
       logger.debug({ err: e.message, target: g.target_id }, 'plugin media areas: a deletion waits');
       return 'unsure';
@@ -904,6 +909,7 @@ async function leftElsewhere(g) {
 const retryMs = (attempts) => Math.min(6 * 3600, 60 * 2 ** Math.min(attempts, 9)) * 1000;
 
 async function processGone(deadline) {
+  const since = Date.now(); // whether two targets are one place is asked anew in every run
   const later = db().prepare('UPDATE plugin_media_gone SET attempts = ?, next_at = ? WHERE id = ?');
   const due = db().prepare(`SELECT * FROM plugin_media_gone WHERE next_at <= ? AND target_id NOT IN ${RETIRED_SQL} ORDER BY id LIMIT 50`).all(nowIso());
   for (const g of due) {
@@ -915,7 +921,7 @@ async function processGone(deadline) {
       continue;
     }
     if (!healthy(g.target_id)) continue;
-    const left = await leftElsewhere(g);
+    const left = await leftElsewhere(g, Math.max(since, Date.now() - 10000));
     if (left === 'same') { db().prepare('DELETE FROM plugin_media_gone WHERE id = ?').run(g.id); continue; }
     if (left === 'unsure') { later.run(g.attempts + 1, new Date(Date.now() + retryMs(g.attempts + 1)).toISOString(), g.id); continue; }
     try {
@@ -2088,8 +2094,8 @@ module.exports = {
   removeAllOf, usageProvider, exportAreas, importAreas, healthy, noteFailure, noteSuccess,
   _setDriverForTest: (fn) => { driverOverride = fn; drivers.clear(); },
   retire, reactivate, removeForGood, runRemovals, lostFiles, retiredAt, atRisk, targetUsage, unavailable, restore,
-  samePlace, _resetHealthForTest: () => {
-    places.clear();
+  samePlace, _resetHealthForTest: ({ places: too = true } = {}) => {
+    if (too) places.clear();
     health.clear();
     healthLoaded = true;
     db().prepare('UPDATE storage_targets SET failing_since = NULL, failing_error = NULL, failing_alerted = 0').run();

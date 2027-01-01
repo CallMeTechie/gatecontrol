@@ -171,6 +171,51 @@ describe('two targets that are one place', () => {
   });
 });
 
+describe('not sure is no', () => {
+  const key = (id) => row(id).remote_key;
+  /** One file of an area in blocks, noted at `t`, its deletion at `tid` due. */
+  async function left(a, t) {
+    await fresh(a);
+    const id = await file(a, 'bild.txt');
+    await put(a, { targetId: tid, form: 'blocks' }).expect(200);
+    await work(a);
+    H.db().prepare('UPDATE plugin_media SET target_id = ? WHERE id = ?').run(t, id);
+    H.db().prepare('UPDATE plugin_media_areas SET target_id = ? WHERE plugin = ? AND area = ?').run(t, PID, a);
+    areas.gone(tid, key(id));
+    return id;
+  }
+  it('a target whose path was changed since the last look is looked at again, and so is every one before a deletion', async () => {
+    const other = path.join(tmp, 'dritte');
+    fs.mkdirSync(other);
+    const t = targets.create('local', { label: 'Dritte', path: other }).id;
+    assert.equal(await areas.samePlace(tid, t, { plugin: PID, area: 'umgestellt' }), false);
+    const id = await left('umgestellt', t);
+    fs.rmSync(other, { recursive: true });
+    fs.symlinkSync(disk, other); // mounted there by now
+    areas._resetHealthForTest({ places: false }); due();
+    await areas.tick();
+    assert.deepEqual([everywhere(id).there, waiting()], [true, 0]);
+  });
+  it('a driver that cannot tell a size, or whether the file is there, deletes nothing', async () => {
+    const t = second();
+    const id = await left('unklar', t);
+    const real = { [tid]: await targets.driverOf(targets.rowOf(tid)), [t]: await targets.driverOf(targets.rowOf(t)) };
+    const size = (v) => ({ ...real[t], head: async (k) => { const h = await real[t].head(k); return h && { ...h, size: v }; } });
+    const broken = { ...real[t], head: async () => { throw new targets.StorageError('failed', 'EIO'); } };
+    for (const d of [size(null), size(NaN), size(undefined), broken]) {
+      areas._resetHealthForTest(); areas._setDriverForTest(async (x) => (x === t ? d : real[x])); due();
+      await areas.tick();
+      assert.deepEqual([everywhere(id).there, waiting()], [true, 1]);
+    }
+    areas._setDriverForTest(null); H.db().prepare('DELETE FROM plugin_media_gone').run();
+  });
+  it('a folder of this server that cannot be read is not „not there“', async (c) => {
+    const d = await targets.driverOf(targets.rowOf(tid));
+    c.mock.method(fs.promises, 'stat', async () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }); });
+    await assert.rejects(d.head('x/y'));
+  });
+});
+
 describe('two places', () => {
   it('as before: copied, and the old copy goes, but never before the new one is surely there', async () => {
     const other = path.join(tmp, 'zweite');

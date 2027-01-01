@@ -171,13 +171,15 @@ SMB3-Verschlüsselung.“ and that the switch can be turned off.
 The same folder can be set up twice: by SMB and by WebDAV, or under two paths.
 The key of a file is the same at both then. `mediaAreas.samePlace(a, b, { plugin,
 area })` finds out by a small file in the area's `.gcdrive`, put there by one
-target and seen by the other, both ways round; the answer counts for a minute.
+target and seen by the other, both ways round. The answer counts for a minute,
+before a deletion only for some seconds, and not after a target was changed.
 
 - **Moving an area between them:** the file lies there already, only the target
   is noted (and the name changed, if it is another one).
 - **Deleting an old copy** (`plugin_media_gone`): while the same key is a file at
   another target, it is deleted only when the two are not one place and the
-  file is there in its full size. Not known, or a target does not answer: the
+  file is there, in its full size and readable. Not known, or a target does not
+  answer or cannot tell a size: the
   deletion waits.
 - **The cache** keeps its copy as long as a deletion of the same key is due
   anywhere.
