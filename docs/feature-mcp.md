@@ -305,6 +305,27 @@ Noch nicht aufrufbar bleiben hier: die Einstellungen der Suche im Heimnetz, Supp
 - **Nie über Claude:** Schlüssel verschlüsselter Sensoren. Sensoren übernehmen, Besitzer und Anwesenheit eines Geräts, einzelne Arten im Zwischenspeicher und alle anderen Schalter eines Gateways bleiben in `pending.json`.
 - `PUT …/wlan/devices/:mac/name` ändert denselben Namen wie `home.rename_device` und steht deshalb unter `covered`.
 
+### Werbefilter und Haushalt (F5a)
+
+Alles fragt immer, auch im Vollzugriff.
+
+| Funktion | Rückweg |
+|---|---|
+| `home.dns_switch` (allein in ihrer Anfrage), `home.dns_exceptions`, `home.dns_standard` | alte Werte |
+| `home.dns_settings` (Quad9 oder Cloudflare, Rückfall, Aufzeichnen, VPN-Namen) | alte Werte; keiner, wenn vorher ein eigener DNS-Server eingetragen war |
+| `home.profile_add`, `home.profile_change` | löschen, alte Werte |
+| `home.profile_delete` | keiner |
+| `home.tv_rule` | alter Wert; keiner, wenn dabei Fernseher umgestellt werden |
+| `home.tv_to_household`, `home.tv_sign_out` | keiner |
+
+- **Lockern wird ausgeschrieben.** Die Seite vergleicht alte und neue Regeln Minute für Minute (`times.js`) und nennt, was danach frei ist. Kommt jemand in ein Profil oder verlässt es, wird mit dem Standardprofil verglichen; beim Löschen auch.
+- **Zeiten** schreibt Claude als Text (`mon-fri 20:00-07:00 all`), die Person liest sie in ihrer Sprache. Eine Zeit mit eigenen Ausnahmen behält sie, solange sie gleich bleibt; fällt sie weg, gibt es keinen Rückweg.
+- **Ausnahmen** gelten im Filter vor Pausen und Zeiten. Das steht dabei.
+- **Ein Heimnetz ist eine Stelle**, egal welches Gateway genannt wird. Sind seine Gateways verschieden eingestellt, sagt es die Seite. Folgen VPN-Geräte dem Profil, auch das.
+- **Ausschalten** nennt Profile und laufende Internetpausen, die nicht mehr wirken, und dass ein Router, der noch auf das Gateway zeigt, danach keine Namen mehr auflöst. Zu GateControl selbst sperrt der Filter den Weg nie (`alwaysAllow`).
+- **Profile und `home.tv_sign_out`** brauchen das Recht „persönlich“ und stehen bis dahin auf `not_available_yet`.
+- **Nur in GateControl selbst:** ein eigener DNS-Server (er sähe jede Abfrage und könnte sie umleiten) und einen Fernseher einer Person geben. Fernseher und Anmeldungen der Person selbst fasst Claude nicht an (`own_device`, `refused`).
+
 ### Webadressen und Hosts (F2)
 
 Alles steht im Bereich „Ins Internet öffnen“ und **fragt immer**. Es sind Adressen der Person.
