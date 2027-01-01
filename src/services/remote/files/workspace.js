@@ -992,7 +992,7 @@ class Workspace {
     return by.who && [old && old.uid, model && model.uid, uid].every((x) => x == null || x === by.who.uid) ? by : root;
   }
   /** Its part goes, over the channel it was made with: root does not touch it by its path in the folder of an account. */
-  async _cancel(u, s) { return u.cancel((await this._channelOf(u, s)).s); }
+  async _cancel(u, s) { const by = await this._channelOf(u, s); return u.cancel(by.s, by.trash); }
   /** The channel an upload was begun over, or the one of now that has its place; "account_lost": nobody goes on for an account. */
   async _channelOf(u, s) { return u.who ? this._as(u.who) : { s, trash: this.trash }; }
 

@@ -75,14 +75,15 @@ class Item extends Staged {
     } finally { this.busy = false; }
   }
 
-  async cancel(sftp = this.sftp) {
+  /** sftp, trash: of the connection of now, which may be another one than it was made with */
+  async cancel(sftp = this.sftp, trash = this.trash) {
     if (this.done) return;
     this.cancelled = true;
     if (this.stop) this.stop();
     await this.working;
     if (this.old) this.placed = !(await sftp.lstat(this.part).catch(orNull));
     // it lies in a closed folder; is the access over, it goes all the same
-    if (!this.moves && await sftp.lstat(this.part).catch(orNull)) await this.trash.clear(this.part, { still: () => {} });
+    if (!this.moves && await sftp.lstat(this.part).catch(orNull)) await trash.clear(this.part, { still: () => {} });
     this.done = true;
     parts.done(this);
   }
@@ -270,7 +271,7 @@ class Job {
     } catch (e) {
       // can it not go now (the connection is gone), the next connection or the end of the area does it (workspace.js)
       item.orphan = true;
-      if (!item.done && !area.ended && !area.closing && item.part) { await item.cancel().catch(() => {}); await area._giveBack(item, await area._sftp()).catch(() => {}); }
+      if (!item.done && !area.ended && !area.closing && item.part) { await item.cancel().catch(() => {}); await area._giveBack(item, this.line.s).catch(() => {}); }
       throw e;
     } finally {
       if (item.done) area.uploads.delete(item.id);
