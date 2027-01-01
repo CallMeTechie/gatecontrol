@@ -5457,6 +5457,17 @@ const migrations = [
         BEGIN DELETE FROM mcp_device_since WHERE peer_id = OLD.id; END;`,
     detect: (db) => tableExists(db, 'mcp_grants') && tableExists(db, 'mcp_device_since') && tableExists(db, 'mcp_freed_names') && hasColumn(db, 'mcp_requests', 'grant_id'),
   },
+  {
+    version: 198,
+    name: 'plugin_media_areas_found',
+    // Files GateControl does not know in the folder of an area on a storage target (services/plugins/mediaFound.js). Areas from before: 0,
+    // never asked.
+    sql: `ALTER TABLE plugin_media_areas ADD COLUMN look INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE plugin_media_areas ADD COLUMN look_at TEXT;
+      ALTER TABLE plugin_media_areas ADD COLUMN found TEXT;
+      ALTER TABLE plugin_media_areas ADD COLUMN aside TEXT;`,
+    detect: (db) => hasColumn(db, 'plugin_media_areas', 'aside'),
+  },
 ];
 
 module.exports = { migrations };

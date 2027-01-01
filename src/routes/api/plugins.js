@@ -557,7 +557,7 @@ router.get('/:id/media/areas', async (req, res) => {
   }
 });
 
-router.put('/:id/media/areas/:area', (req, res) => {
+router.put('/:id/media/areas/:area', async (req, res) => {
   const p = pluginParam(req, res);
   if (!p) return;
   const areas = require('../../services/plugins/mediaAreas');
@@ -572,7 +572,8 @@ router.put('/:id/media/areas/:area', (req, res) => {
     if (Object.prototype.hasOwnProperty.call(b, 'targetId') || Object.prototype.hasOwnProperty.call(b, 'form')) {
       const tid = Object.prototype.hasOwnProperty.call(b, 'targetId') ? (b.targetId == null ? null : Number(b.targetId))
         : (before.moving ? before.moving.to.id : before.target.id);
-      view = areas.setTarget(p.id, area, tid, { form: b.form == null ? undefined : String(b.form) });
+      // files there that GateControl does not know: 409 found, asked again with what was decided (services/plugins/mediaFound.js)
+      view = await require('../../services/plugins/mediaFound').setTargetAsked(p.id, area, tid, { form: b.form == null ? undefined : String(b.form), found: foundArg(b.found) });
       if (before.target.id !== tid || before.form !== view.form || before.moving) {
         require('../../services/activity').log('plugin_media_area_target', `Plugin "${p.name}": area "${before.label}" → ${view.moving ? 'moving' : 'kept'} on ${tid == null ? 'this server' : 'storage target #' + tid} (${view.form})`, {
           source: 'admin', ipAddress: req.ip, severity: 'info', details: { plugin: p.id, area, targetId: tid, form: view.form },
@@ -581,7 +582,7 @@ router.put('/:id/media/areas/:area', (req, res) => {
     }
   } catch (e) {
     const code = e && e.code;
-    return res.status(AREA_STATUS[code] || 400).json({ ok: false, code: code || 'invalid', error: tr(req, 'plugins.areas.err_' + (code || 'invalid'), tr(req, 'plugins.err.invalid', 'Invalid request')) });
+    return res.status(AREA_STATUS[code] || 400).json({ ok: false, code: code || 'invalid', error: tr(req, 'plugins.areas.err_' + (code || 'invalid'), tr(req, 'plugins.err.invalid', 'Invalid request')), ...(code === 'found' ? { found: e.found } : {}) });
   }
   res.json({ ok: true, area: view || areas.info(p.id, area, { admin: true }) });
 });
@@ -596,6 +597,25 @@ function areaParam(req, res) {
   if (!areas.rowOf(p.id, area)) { res.status(404).json({ ok: false, code: 'not_found', error: tr(req, 'plugins.areas.err_not_found', 'No such area') }); return null; }
   return { p, area, areas };
 }
+
+/** What was decided about the files that are there: { what: 'take' | 'aside', token } (the token of what was shown) or null. */
+const foundArg = (f) => (f && typeof f === 'object' ? { what: String(f.what), token: String(f.token) } : null);
+
+/** An area waits because of files on its target nobody knows here (GET …/areas: `found`). The worker looks again and does it; the answer waits a little. */
+router.post('/:id/media/areas/:area/found', async (req, res) => {
+  const x = areaParam(req, res);
+  if (!x) return;
+  const f = foundArg(req.body) || {};
+  try { require('../../services/plugins/mediaFound').decide(x.p.id, x.area, f); } catch (e) {
+    return res.status(AREA_STATUS[e.code] || 400).json({ ok: false, code: e.code || 'invalid', error: tr(req, 'plugins.areas.err_' + (e.code || 'invalid'), e.message), ...(e.found ? { found: e.found } : {}) });
+  }
+  require('../../services/activity').log('plugin_media_area_found_decided', `Plugin "${x.p.name}": files found for area "${x.area}" ${f.what === 'take' ? 'are taken in' : 'are put aside'}`, {
+    source: 'admin', ipAddress: req.ip, severity: 'info', details: { plugin: x.p.id, area: x.area, what: f.what },
+  });
+  const work = require('../../services/plugins/mediaFound').work(x.p.id, x.area).catch((e) => logger.warn({ err: e.message, plugin: x.p.id }, 'media area: files found could not be dealt with'));
+  await Promise.race([work, new Promise((ok) => { setTimeout(ok, 15000).unref(); })]);
+  res.json({ ok: true, area: x.areas.info(x.p.id, x.area, { admin: true }) });
+});
 
 router.post('/:id/media/areas/:area/scan', async (req, res) => {
   const x = areaParam(req, res);

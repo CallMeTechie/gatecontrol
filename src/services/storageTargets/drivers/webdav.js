@@ -101,6 +101,15 @@ function create(cfg, secret) {
     if (res.status !== 201 && res.status !== 204) throw failure(res.status, 'move');
   }
 
+  /** The folder `from` under another name; never over something that is there (`exists`). */
+  async function moveFolder(from, to) {
+    await ensureDirs(to);
+    const res = await call('MOVE', urlOf(from, true), { headers: { destination: urlOf(to, true).href, overwrite: 'F', depth: 'infinity' }, idleMs: 10 * 60 * 1000 });
+    await net.drain(res.stream);
+    known.clear(); // its folders are not there any more
+    if (res.status !== 201 && res.status !== 204) throw failure(res.status, 'move');
+  }
+
   /** Copy on the server (COPY, Depth 0); never over an existing object (Overwrite: F → `exists`). */
   async function copy(from, to) {
     await ensureDirs(to);
@@ -122,11 +131,13 @@ function create(cfg, secret) {
    * Every file below `prefix` → [{ key, size, mtime }] (PROPFIND Depth 1 per
    * folder — many servers refuse Depth infinity); [] when the folder is missing.
    */
-  async function list(prefix) {
+  async function list(prefix, { max = Infinity, within = Infinity } = {}) {
     const out = [];
+    const end = Date.now() + within;
     const basePath = decodeURIComponent(base.pathname);
     const queue = [String(prefix || '').replace(/^\/+|\/+$/g, '')];
     while (queue.length) {
+      if (out.length >= max || Date.now() > end) { out.more = true; break; }
       const dir = queue.shift();
       const res = await call('PROPFIND', dir ? urlOf(dir, true) : base, { headers: { depth: '1', 'content-type': 'application/xml' }, body: PROPS });
       const xml = (await net.readBody(res.stream, 64 * 1024 * 1024)).toString('utf8');
@@ -186,7 +197,7 @@ function create(cfg, secret) {
     return net.inspectTls({ url: base, tlsCa, dial: dialOf ? await dialOf() : null });
   }
 
-  return { kind: 'webdav', ranges: true, files: true, put, get, head, remove, move, copy, list, space, prepare, inspectTls };
+  return { kind: 'webdav', ranges: true, files: true, put, get, head, remove, move, moveFolder, copy, list, space, prepare, inspectTls };
 }
 
 module.exports = { create };

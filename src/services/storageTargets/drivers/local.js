@@ -85,9 +85,17 @@ function create(cfg) {
     }
   }
 
-  /** Every file below `prefix` (recursive) → [{ key, size, mtime }]; [] when the folder is missing. */
-  async function list(prefix) {
+  /** The folder `from` under another name; never over something that is there (`exists`). */
+  const moveFolder = move;
+
+  /**
+   * Every file below `prefix` (recursive) → [{ key, size, mtime }]; [] when the folder is missing. max, within (ms): then it stops, `more` of
+   * the list says so.
+   */
+  async function list(prefix, { max = Infinity, within = Infinity } = {}) {
     const out = [];
+    const end = Date.now() + within;
+    const full_ = () => { if (out.length >= max || Date.now() > end) out.more = true; return out.more; };
     const walk = async (dir, rel) => {
       let entries;
       try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) {
@@ -95,6 +103,7 @@ function create(cfg) {
         throw StorageError.from(e);
       }
       for (const e of entries) {
+        if (full_()) return;
         const r = rel ? `${rel}/${e.name}` : e.name;
         if (e.isDirectory()) await walk(path.join(dir, e.name), r);
         else if (e.isFile() && !e.name.startsWith('.gc-upload-')) {
@@ -120,7 +129,7 @@ function create(cfg) {
     if (!st.isDirectory()) throw new StorageError('not_found', 'not a folder');
   }
 
-  return { kind: 'local', ranges: true, files: true, put, get, head, remove, move, copy, list, space, prepare };
+  return { kind: 'local', ranges: true, files: true, put, get, head, remove, move, moveFolder, copy, list, space, prepare };
 }
 
 module.exports = { create };
