@@ -26,6 +26,7 @@
 //   gateway_vpn_cert_stale  a gateway in "Darf abholen" still holds an older
 //                        wildcard of the VPN names for more than 24 h
 //                        (vpnCert.staleGateways — a short delay is no problem)
+//   net_trial_waits      one is not put back yet: for more than an hour its gateway is on the backup line (netTrial.js)
 //   net_trial_stuck      a network change on trial was put back, but what follows from it fails (netTrial.js)
 //   sign_in_blocked      the sign-in in front of an entry lets nobody in: a second
 //                        factor after a code, which needs a password nobody has set, or one
@@ -232,7 +233,7 @@ function entryHref(row, rdpIds) {
 
 const SEVERITY_RANK = { error: 0, warning: 1, info: 2 };
 const KIND_RANK = [
-  'vpn_pending', 'net_trial_stuck', 'gateway_offline', 'entry_down', 'account_off', 'sign_in_blocked', 'list_empty', 'tls_failed', 'tls_paused', 'tls_expiring',
+  'vpn_pending', 'net_trial_stuck', 'net_trial_waits', 'gateway_offline', 'entry_down', 'account_off', 'sign_in_blocked', 'list_empty', 'tls_failed', 'tls_paused', 'tls_expiring',
   'update_failed', 'update_rolled_back', 'backup_failed', 'backup_incomplete', 'gateway_disk', 'waf_engine_missing',
   'gateway_vpn_cert_stale', 'license_upgrade', 'license_fallback', 'license_offline', 'child_vpn',
 ];
@@ -387,7 +388,9 @@ function emptyListProblems(rows, rdpIds) {
 /** A network change that was put back, but not everywhere yet (services/netTrial.js). */
 function netTrialProblem() {
   const t = require('./netTrial').stuck();
-  return t ? [{ id: 'net_trial', kind: 'net_trial_stuck', severity: 'error', href: '/logs', since: t.since }] : [];
+  if (t) return [{ id: 'net_trial', kind: 'net_trial_stuck', severity: 'error', href: '/logs', since: t.since }];
+  const w = require('./netTrial').waitsLong();
+  return w ? [{ id: 'net_trial', kind: 'net_trial_waits', severity: 'warning', href: w.request ? `/claude-code/${w.request}` : '/logs', since: w.since }] : [];
 }
 
 function backupProblems(db) {

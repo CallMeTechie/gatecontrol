@@ -155,6 +155,7 @@ const STEP = {
   trial_returned_now: 'The person put it back. The old state holds again.',
   trial_changed: 'Somebody changed the same setting by hand meanwhile. What they entered holds.',
   trial_replaced: 'A backup was put in meanwhile. What is in it holds.',
+  trial_line_kept: 'A backup was put in meanwhile. The new backup line stayed, for the gateway is on it right now. The person should look at it.',
   trial_too_long: 'The change took too long. The old state holds again.',
 };
 const SAY = {

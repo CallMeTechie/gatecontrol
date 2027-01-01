@@ -205,7 +205,7 @@
       const until = t.until ? clockTime(t.until) : '';
       const steps = r.steps.flatMap((s) => stepCard(s, false, false));
       document.getElementById('clc-asktitle').textContent = T('mcp.ui.trial.title');
-      const said = phrase({ key: ours(`mcp.ui.trial.${which}.text`), params: { when: until, gateway: (t.gateways || []).filter((g) => !g.has).map((g) => g.name).join(', '), name: (r.decision && r.decision.by) || '–' } });
+      const said = phrase({ key: t.code === 'line_kept' ? 'mcp.ui.trial.how.line_kept' : ours(`mcp.ui.trial.${which}.text`), params: { when: until, gateway: (t.gateways || []).filter((g) => !g.has).map((g) => g.name).join(', '), name: (r.decision && r.decision.by) || '–' } });
       const text = said.split(/\*\*(.+?)\*\*/).map((x, i) => (i % 2 ? el('b', { text: x }) : x));
       const face = CLOCK.includes(which) ? ring(offline) : null;
       if (!face) clearInterval(beat);
@@ -229,7 +229,7 @@
     /** It is over and did not stay. */
     function trialOver() {
       const t = r.trial;
-      const how = t.code === 'person' ? 'person' : t.state;
+      const how = ['person', 'line_kept'].includes(t.code) ? t.code : t.state;
       document.getElementById('clc-asktitle').textContent = T('mcp.ui.trial.title');
       return [
         card(two(h(T(['changed', 'replaced'].includes(t.state) ? `mcp.ui.trial.over.${t.state}` : 'mcp.ui.trial.over'), 'grey'), [T(`mcp.ui.trial.how.${how}`), t.endedAt ? T('mcp.ui.trial.at', { when: clockTime(t.endedAt) }) : null].filter(Boolean).join(' · '))),

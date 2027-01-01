@@ -149,11 +149,37 @@ describe('the backup line jumps in while it is on trial', () => {
     trials.beforeStart();
     await trials.start();
     assert.deepEqual([state()[0], line().router], ['trial', '192.168.9.2']);
-    assert.deepEqual(trials.running(), { id: view().id, place: 'gateway_uplink' });
-    await assert.rejects(off(), { code: 'trial_running' });
+    assert.deepEqual(trials.running(), { id: view().id, place: 'gateway_uplink', waits: 'main_line' });
+    await assert.rejects(off(), (e) => e.code === 'trial_running' && e.extra.waits === 'main_line' && e.extra.until === undefined);
     mainLine();
     await trials._look();
     assert.deepEqual([state(), line().router], [['returned', 'time'], '192.168.9.1']);
+  });
+
+  it('the person hears once that it waits, and again when it is put back; after an hour it is in the list of problems', async () => {
+    const told_ = () => w.db.prepare("SELECT event_type FROM notifications WHERE event_type LIKE 'net_trial_%' ORDER BY rowid").all().map((x) => x.event_type.slice(10));
+    const problem = async () => (await require('../src/services/dashboardProblems').list()).problems.find((p) => p.kind === 'net_trial_waits');
+    w.db.prepare('DELETE FROM notifications').run();
+    await uplink({ router: '192.168.9.2' });
+    jump();
+    wait(trials.TRIAL_MS + 1);
+    await trials._look();
+    await trials._look();
+    trials.stop();
+    await trials.start();
+    assert.deepEqual(told_(), ['started', 'waits']);
+    assert.equal(w.db.prepare("SELECT COUNT(*) AS n FROM activity_log WHERE event_type = 'net_trial_waits' AND details LIKE ?").get(`%"trialId":${view().id},%`).n, 1);
+    assert.equal(await problem(), undefined);
+    wait(3600000);
+    // it is not heard of any more: nobody can know when the main line is back
+    online(gw, false);
+    await trials._look();
+    assert.equal(state()[0], 'trial');
+    assert.deepEqual([(await problem()).severity, (await problem()).href], ['warning', '/logs']);
+    mainLine();
+    await trials._look();
+    assert.deepEqual(told_(), ['started', 'waits', 'returned']);
+    assert.equal(await problem(), undefined);
   });
 
   it('what the gateway last said counts as well', async () => {
@@ -202,7 +228,7 @@ describe('the backup line jumps in while it is on trial', () => {
     await uplink({ router: '192.168.9.2' });
     jump();
     trials.dropAll();
-    assert.deepEqual([state()[0], line().router], ['replaced', '192.168.9.2']);
+    assert.deepEqual([state(), line().router], [['replaced', 'line_kept'], '192.168.9.2']);
     await off();
     wait(trials.TRIAL_MS + 1);
     await trials._look();

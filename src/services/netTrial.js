@@ -130,7 +130,7 @@ const beforeOf = (t) => { const h = works.get(t.id); return h && Object.keys(h.b
 
 // ─── Telling ───
 
-const WORDS = { started: 'on trial', kept: 'kept', returned: 'put back', changed: 'ended, somebody changed the same setting', stuck: 'not put back completely yet' };
+const WORDS = { started: 'on trial', kept: 'kept', returned: 'put back', changed: 'ended, somebody changed the same setting', stuck: 'not put back completely yet', waits: 'not put back yet, the gateway is on its backup line' };
 /** To whom: the person who confirmed it, every administrator when they are not there any more. */
 function people(t) {
   const is = (id) => db().prepare("SELECT 1 FROM users WHERE id = ? AND enabled = 1 AND role = 'admin'").get(id);
@@ -201,7 +201,12 @@ async function one(t) {
   try {
     // of this run of the server and still at work: run() ends it
     if (t.state === 'applying' && mine.has(t.id)) return;
-    if (t.state === 'trial' && (left(t) > 0 || (held(t) && values(placeOf(t).keys) === t.after))) return;
+    if (t.state === 'trial' && left(t) > 0) return;
+    if (held(t) && values(placeOf(t).keys) === t.after) {
+      // said once, also over a restart: they were told that the old state counts after three minutes
+      if (db().prepare("UPDATE net_trials SET code = 'main_line' WHERE id = ? AND state = 'trial' AND code IS NULL").run(t.id).changes === 1) tell(t, 'waits');
+      return;
+    }
     if (t.state !== 'returning') {
       const r = putBack(t, t.state === 'applying' ? 'broke_off' : 'time');
       if (r === 'changed') { tell(t, 'changed'); return; }
@@ -278,7 +283,7 @@ async function run({ place, gateway = null, userId, source = 'admin', change, be
   const keys = PLACES[place].gateway ? ofGateway.keysOf(PLACES[place].gateway, gateway) : PLACES[place].keys;
   const id = db().transaction(() => {
     const other = live();
-    if (other) throw new TrialError('trial_running', { until: until(other) });
+    if (other) throw new TrialError('trial_running', whenOver(other));
     if (late.has(place)) throw new TrialError('trial_running', {});
     db().prepare('DELETE FROM net_trials WHERE id NOT IN (SELECT id FROM net_trials ORDER BY id DESC LIMIT 20)').run();
     const at = clock.now();
@@ -344,6 +349,8 @@ async function again(place, id) {
   await look();
 }
 
+/** For whoever has to wait for it: until when, or what it waits for itself. */
+const whenOver = (t) => (held(t) ? { waits: 'main_line' } : { until: until(t) });
 const until = (t) => new Date(Date.now() + left(t)).toISOString();
 
 // ─── The person ───
@@ -418,7 +425,7 @@ function view(t, who = null) {
 /** The one that is on, also while its change is being made. → { id, place, until? } | null */
 function running() {
   const t = live();
-  if (t) return { id: t.id, place: t.place, ...(t.state === 'trial' && !held(t) ? { until: until(t) } : {}) };
+  if (t) return { id: t.id, place: t.place, ...(t.state === 'trial' ? whenOver(t) : {}) };
   return late.size ? { id: null, place: [...late.keys()][0] } : null;
 }
 /** One of them, for the page of its request. */
@@ -480,13 +487,27 @@ function mayRestore() {
 }
 /** A backup was put in: what is in it counts. The settings of gateways are not in it: what is on trial there goes back first, unless the gateway lives on it right now. */
 function dropAll() {
-  try { const t = live(); if (t && t.state === 'trial' && placeOf(t).gateway && !onLine(t) && values(placeOf(t).keys) === t.after) { context.run('back', () => write(t.before)); ofGateway.tell(placeOf(t).keys); } } catch (e) { logger.warn({ err: e.message }, 'net trial: gateway not put back before a backup is put in'); }
-  db().prepare("UPDATE net_trials SET state = 'replaced', code = 'restored', ended_at = ? WHERE state IN ('trial', 'returning')").run(Date.now()); for (const id of [...waiting.keys()]) over(id); }
+  let code = 'restored';
+  try {
+    const t = live();
+    if (t && t.state === 'trial' && placeOf(t).gateway && values(placeOf(t).keys) === t.after) {
+      if (onLine(t)) code = 'line_kept'; else { context.run('back', () => write(t.before)); ofGateway.tell(placeOf(t).keys); }
+    }
+  } catch (e) { logger.warn({ err: e.message }, 'net trial: gateway not put back before a backup is put in'); }
+  db().prepare("UPDATE net_trials SET state = 'replaced', code = ?, ended_at = ? WHERE state IN ('trial', 'returning')").run(code, Date.now()); for (const id of [...waiting.keys()]) over(id); }
 
 /** For the problem list: put back, but what follows from it does not work. */
 function stuck() { const t = all().find((x) => x.state === 'returning' && failing.has(x.id)); return t ? { id: t.id, place: t.place, since: new Date(t.started_at).toISOString() } : null; }
 
+const WAITS_LONG_MS = 3600000;
+/** For the problem list: for more than an hour it waits for the main line of a gateway. → { id, since, request: of Claude Code | null } | null */
+function waitsLong() {
+  const t = live();
+  if (!t || !held(t) || TRIAL_MS + WAITS_LONG_MS > clock.now().wall - t.started_at) return null;
+  return { id: t.id, since: new Date(t.started_at + TRIAL_MS).toISOString(), request: require('./mcp/store').requestOfTrial(t.id) };
+}
+
 /** A config handed out now, by hand: it keeps the DNS servers that are on trial for good. → until when, null for no trial */
 function dnsUntil() { const t = live(); return t && t.place === 'vpn_dns' && t.state === 'trial' && left(t) > 0 ? until(t) : null; }
 
-module.exports = { wrote, gatewayHas, dnsUntil, running, ended, get, TRIAL_MS, EFFECT_MS, PLACES, TrialError, run, fetched, mayRestore, keep, giveBack, current, beforeStart, start, stop, untried, dropAll, stuck, _clock: clock, _look: look };
+module.exports = { waitsLong, wrote, gatewayHas, dnsUntil, running, ended, get, TRIAL_MS, EFFECT_MS, PLACES, TrialError, run, fetched, mayRestore, keep, giveBack, current, beforeStart, start, stop, untried, dropAll, stuck, _clock: clock, _look: look };
