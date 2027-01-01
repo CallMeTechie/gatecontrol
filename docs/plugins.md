@@ -2022,7 +2022,8 @@ WebDAV, an S3 bucket). Code: `src/services/plugins/mediaAreas.js`.
   `retired`: null, or `{ at, only: { count, bytes } }` when the administrator
   retired the target (docs/storage-targets.md "Targets that are gone"): `state`
   is `unreachable`, `error` `retired`, `only` the files without a copy here.
-* `gc.media.areas.list()` → the infos; `gc.media.areas.remove(area)` → true
+* `gc.media.areas.list()` → the infos; `gc.media.areas.remove(area)` (its
+  public links end, also for an area of that name made later) → true
   (false when unknown); only an empty area (else `ERR_INVALID`).
 * `gc.media.claim(id, { area, path })` puts a file into an area (the area
   must exist; `path` — the plugin's own "Fotos/Urlaub/a.jpg", normalised,
