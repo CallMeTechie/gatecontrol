@@ -35,7 +35,7 @@ function telemetry(g, tel) {
   db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: tel }), g.peer.id);
 }
 /** They were in one home and made alike before: no question which of them holds (tests/home_choice.test.js). */
-const alikeBefore = () => require('../src/services/settings').set('home_choice', JSON.stringify({ agreed: [[a.peer.id, b.peer.id]] }));
+const alikeBefore = () => require('../src/services/settings').set('home_choice', JSON.stringify({ agreed: [{ ids: [a.peer.id, b.peer.id], at: Date.now() }] }));
 function clearDevices() {
   db.prepare('DELETE FROM netwatch_devices').run();
   db.prepare("DELETE FROM activity_log WHERE event_type LIKE 'netwatch%'").run();

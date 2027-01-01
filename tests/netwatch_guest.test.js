@@ -28,7 +28,7 @@ const report = (g, body) => supertest(app).post('/api/v1/gateway/netwatch').set(
 const admin = (method, g, path) => agent[method]('/api/v1/gateways/' + g.peer.id + path).set('X-CSRF-Token', csrf);
 const rowOf = (g, mac) => db.prepare('SELECT * FROM netwatch_devices WHERE peer_id = ? AND mac = ?').get(g.peer.id, mac);
 /** In one home and made alike before: no question whose device it is (tests/home_choice.test.js). */
-const alikeBefore = () => require('../src/services/settings').set('home_choice', JSON.stringify({ agreed: [[a.peer.id, b.peer.id]] }));
+const alikeBefore = () => require('../src/services/settings').set('home_choice', JSON.stringify({ agreed: [{ ids: [a.peer.id, b.peer.id], at: Date.now() }] }));
 const notices = () => db.prepare("SELECT COUNT(*) AS n FROM activity_log WHERE event_type = 'netwatch_new_device'").get().n;
 
 function clearDevices() {

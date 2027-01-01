@@ -28,7 +28,7 @@ const router = Router();
 
 const STATUS = {
   not_found: 404, invalid: 400, invalid_domain: 400, invalid_url: 400, invalid_name: 400, invalid_schedule: 400, invalid_member: 400,
-  invalid_path: 400, name_taken: 409, home_choice: 409, choice_changed: 409, too_many: 409, default_profile: 409,
+  invalid_path: 400, name_taken: 409, home_choice: 409, choice_changed: 409, choice_trial: 409, too_many: 409, default_profile: 409,
   gateway_unreachable: 502, gateway_error: 502, gateway_unsupported: 409, unavailable: 409,
 };
 

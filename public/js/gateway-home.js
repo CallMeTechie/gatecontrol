@@ -228,7 +228,8 @@
   /** One change in a whole sentence. */
   function goneText(x) {
     const key = x.key === 'dev_owner' && !x.from ? 'dev_to' : x.key;
-    const text = t('gwh.gone.' + key, { ...x, list: x.list ? listName(x.list) : '', provider: x.provider ? providerOf(x) : '', when: x.time ? scheduleTitle(x.time) : '' });
+    const text = t('gwh.gone.' + key, { ...x, list: x.list ? listName(x.list) : '', provider: x.provider ? providerOf(x) : '', when: x.time ? scheduleTitle(x.time) : '', category: x.category && has('gwh.cat.' + x.category) ? t('gwh.cat.' + x.category) : '' });
+    if (x.who && x.key !== 'moves') return t('gwh.gone.who', { who: x.who, text });
     return x.profile && x.key !== 'profile' && x.key !== 'vpn' ? t('gwh.gone.prefix', { profile: x.profile, text }) : text;
   }
   function goneList(list, max) {

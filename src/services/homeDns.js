@@ -259,18 +259,29 @@ function changed(peerId, before, after, actor = {}) {
   const own = JSON.stringify(before) !== text;
   // which filter holds at home is still open: saving here says it, when the person was told what the others lose
   const choice = require('./homeChoice');
-  const q = choice.open(id);
+  let q;
+  try { q = choice.need(id); } catch (e) {
+    logger.warn({ err: e.message, id }, 'not known whether the gateways of the home may be made alike — nothing saved');
+    throw new DnsError('unavailable', 'the home network is not known right now: try again');
+  }
   if (q && q.filter) {
     if (!own) return false;
     if (actor.home !== q.digest) throw Object.assign(new DnsError('home_choice', 'the gateways of this home are set up differently: say first which one holds'), { choice: choice.viewAfter(id, after) });
-    choice.settle(q, id, actor);
+    choice.noTrial();
   }
   const at = Date.now();
-  for (const other of homeIds(id)) {
-    if (other === id ? !own : JSON.stringify(get(other)) === text) continue;
-    save(other, after, at);
-    require('./gatewayFeatures').notifyGateway(other);
-  }
+  const home = homeIds(id);
+  const told = [];
+  db().transaction(() => {
+    if (q && q.filter) choice.settle(q, id, actor);
+    for (const other of home) {
+      if (other === id ? !own : JSON.stringify(get(other)) === text) continue;
+      save(other, after, at);
+      told.push(other);
+    }
+    choice.alike(home);
+  })();
+  for (const other of told) require('./gatewayFeatures').notifyGateway(other);
   return own;
 }
 
