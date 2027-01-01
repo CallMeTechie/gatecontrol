@@ -16,6 +16,7 @@ const { setup, teardown, getCsrf } = require('./helpers/setup');
 let agent, csrf, runtime, plugins, hostApi, netPolicy, wss, port;
 const API = '/api/v1/plugins';
 const seen = [];
+const unheard = () => require('../src/db/connection').getDb().prepare("SELECT level, message FROM plugin_logs WHERE message LIKE '%does not listen%' ORDER BY id").all();
 const call = (body) => agent.post(`${API}/hello/api/ws`).set('X-CSRF-Token', csrf).send(body);
 
 before(async () => {
@@ -114,6 +115,19 @@ describe('gc.http.websocket through a plugin process', () => {
     // … and with it nothing else: the process is the same one (an 'error' nobody listens to would end it 20 ms later)
     await new Promise((ok) => { setTimeout(ok, 200); });
     assert.deepEqual([runtime.info('hello').crashes, runtime.info('hello').state], [0, 'running']);
+    assert.equal(r.body.failed, 'ERR_NET', 'who listens gets it as before');
+    assert.deepEqual(unheard(), [], 'and nothing stands in the log for it');
+  });
+
+  it('the plugin does not listen for the error: it goes on, the connection is closed, and the log says so without address or text', async () => {
+    const r = await call({ url: `ws://ws.example:${port}/`, send: ['big'], waitClose: true, deaf: true }).expect(200);
+    assert.ok(r.body.closed && [1006, 1009].includes(r.body.closed.code), JSON.stringify(r.body.closed));
+    await new Promise((ok) => { setTimeout(ok, 200); });
+    assert.deepEqual([runtime.info('hello').crashes, runtime.info('hello').state, wss.clients.size], [0, 'running', 0]);
+    const l = unheard();
+    assert.deepEqual(l.map((x) => x.level), ['warn']);
+    assert.match(l[0].message, /\(hello\): websocket failed \(WS_ERR_UNSUPPORTED_MESSAGE_LENGTH\)/);
+    assert.doesNotMatch(l[0].message, /127\.0\.0\.1|ws\.example|payload/i);
   });
 });
 

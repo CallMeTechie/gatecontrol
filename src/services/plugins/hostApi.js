@@ -282,6 +282,9 @@ function closeSockets(id) {
   }
 }
 
+/** 'ECONNRESET': for the log, where neither address nor text of the error stand */
+const codeOf = (e) => (e && /^[A-Z][A-Z0-9_]{1,49}$/.test(String(e.code || '')) ? e.code : 'ERR_NET');
+
 async function tcpConnect(plugin, args, ctx) {
   need(ctx && typeof ctx.emit === 'function', 'ERR_INVALID', 'no event channel');
   const m = socketsOf(plugin.id);
@@ -298,7 +301,7 @@ async function tcpConnect(plugin, args, ctx) {
   sock.setTimeout(120000);
   sock.on('data', (d) => ctx.emit({ t: 'sock', id, ev: 'data', b64: d.toString('base64') }));
   sock.on('timeout', () => ctx.emit({ t: 'sock', id, ev: 'timeout' }));
-  sock.on('error', (e) => ctx.emit({ t: 'sock', id, ev: 'error', error: String(e.message).slice(0, 200) }));
+  sock.on('error', (e) => ctx.emit({ t: 'sock', id, ev: 'error', error: String(e.message).slice(0, 200), code: codeOf(e) }));
   sock.on('close', () => { m.delete(id); ctx.emit({ t: 'sock', id, ev: 'close' }); });
   return { id, remoteAddress: sock.remoteAddress, remotePort: sock.remotePort };
 }
@@ -376,7 +379,7 @@ async function wsConnect(plugin, args, ctx) {
     if (isBinary) ctx.emit({ t: 'ws', id, ev: 'message', b64: buf.toString('base64') });
     else ctx.emit({ t: 'ws', id, ev: 'message', text: buf.toString('utf8') });
   });
-  ws.on('error', (e) => ctx.emit({ t: 'ws', id, ev: 'error', error: String((e && e.message) || e).slice(0, 200) }));
+  ws.on('error', (e) => ctx.emit({ t: 'ws', id, ev: 'error', error: String((e && e.message) || e).slice(0, 200), code: codeOf(e) }));
   ws.on('close', (code, reason) => {
     m.delete(id);
     ctx.emit({ t: 'ws', id, ev: 'close', code: Number(code) || 1006, reason: String(reason || '').slice(0, 123) });

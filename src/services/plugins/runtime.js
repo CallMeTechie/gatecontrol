@@ -92,8 +92,9 @@ class PluginProcess {
   log(level, message) {
     const now = Date.now();
     if (now - this.logWindow.start > 60000) this.logWindow = { start: now, n: 0 };
-    if (++this.logWindow.n > LOG_LINES_PER_MIN) return;
+    if (++this.logWindow.n > LOG_LINES_PER_MIN) return false;
     try { registry.addLog(this.id, level, message, this.plugin.version); } catch { /* db closed */ }
+    return true;
   }
 
   /**
@@ -214,6 +215,15 @@ class PluginProcess {
       case 'log':
         this.log(['debug', 'info', 'warn', 'error'].includes(m.level) ? m.level : 'info', String(m.message || ''));
         break;
+      // a connection failed and nobody in the plugin listens for 'error' (child/bootstrap.js connectionError): no address, no text
+      case 'unheard': {
+        const kind = m.kind === 'websocket' ? 'websocket' : 'socket';
+        const code = /^[A-Z][A-Z0-9_]{1,49}$/.test(String(m.code || '')) ? m.code : 'ERR_NET';
+        const n = (this.plugin.manifest || {}).name;
+        const name = String((n && (n.en || n.de)) || (typeof n === 'string' && n) || this.id).slice(0, 80);
+        if (this.log('warn', `${name} (${this.id}): ${kind} failed (${code}) and was closed; the plugin does not listen for its 'error' event`)) logger.warn({ plugin: this.id, name, kind, code }, 'plugin connection failed, nobody listens for it');
+        break;
+      }
       case 'pong':
         this.lastPong = Date.now();
         this.hostLateMs = 0;
