@@ -12,6 +12,7 @@
   const body = document.getElementById('clc-body');
   const peerId = Number(box.dataset.peerId);
   const computer = box.dataset.peerName;
+  const AGENT = 'https://github.com/CallMeTechie/gatecontrol-linux-agent/releases/latest';
   const COMMAND = 'claude mcp add --scope user gatecontrol -- gatecontrol-agent mcp';
   const ACCOUNT_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
   let L = {};
@@ -367,8 +368,9 @@
   function goOn() {
     clearTimeout(beat);
     const all = mine().flatMap((a) => [a.full, ...a.personal]).filter(Boolean);
-    if (!all.length) return;
-    const first = Math.min(...all.map((g) => g.secondsLeft));
+    const waits = state.computer.agent && !state.computer.ready && !state.computer.old;
+    if (!all.length && !waits) return;
+    const first = Math.min(...all.map((g) => g.secondsLeft), ...(waits ? [10] : []));
     beat = setTimeout(() => { if (document.querySelector('.gcd-dialog') || window.location.hash) goOn(); else load(); }, Math.max(1000, Math.min(30000, first * 1000 + 300)));
   }
   function head() {
@@ -415,7 +417,9 @@
 
   /** Its agent does not know Claude Code: said at once, instead of waiting for a call that cannot come. */
   function agentOld() {
-    return card(h(T('mcp.ui.agent_old')), el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_sub', { computer, v: state.computer.agent || '–' }) }), el('div', {}, [button(T('mcp.ui.again'), null, load)]));
+    // new enough, it has only not said so yet
+    if (state.computer.agent && !state.computer.old) return card(h(T('mcp.ui.agent_waits')), el('p', { class: 'clc-muted', role: 'status', text: T('mcp.ui.agent_waits_sub', { computer, v: state.computer.agent }) }));
+    return card(h(T('mcp.ui.agent_old')), el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_sub', { computer, v: state.computer.agent || '–' }) }), el('div', { class: 'clc-buttons' }, [el('a', { class: 'btn', href: AGENT, target: '_blank', rel: 'noopener noreferrer', text: T('mcp.ui.agent_get') }), button(T('mcp.ui.again'), null, load)]));
   }
 
   function stopped(then = load) {

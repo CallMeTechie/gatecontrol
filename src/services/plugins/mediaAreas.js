@@ -1395,7 +1395,8 @@ async function doScan(pluginId, area) {
   let error = null;
   const massLimit = Math.max(MASS_MIN, Math.floor(mine.length * MASS_SHARE));
   const outage = !!(parseStats(a.scan_stats) || {}).outage;
-  const suspicious = toRemove.length > massLimit || (mine.length > 1 && missing.length === mine.length)
+  // (not even the area's folder is there: another disk, or none)
+  const suspicious = toRemove.length > massLimit || !!entries.none || (mine.length > 1 && missing.length === mine.length)
     || (outage && (missing.length > OUTAGE_MIN || missing.length >= mine.length * OUTAGE_SHARE));
   if (toRemove.length && suspicious && !a.confirm_removals) {
     error = 'mass_missing';
