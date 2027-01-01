@@ -62,6 +62,24 @@ describe('numbers after a restore', () => {
     });
   }
 
+  it('back on the old server after the new one went on: far above too', async () => {
+    for (const table of ['users', 'groups']) {
+      db.prepare(`DELETE FROM ${table} WHERE id > 1000000`).run();
+      db.prepare(`UPDATE sqlite_sequence SET seq = (SELECT COALESCE(MAX(id), 0) FROM ${table}) WHERE name = ?`).run(table);
+    }
+    const [p, g] = [person(), group()];
+    const file = await copy();
+    // this server has not given these two out itself
+    for (const [table, key, used] of [['users', 'users', p], ['groups', 'groups', g]]) {
+      const there = file.data[key].map((x) => x.user_ref || x.group_ref);
+      assert.ok(there.includes(used));
+      db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(used);
+      db.prepare('UPDATE sqlite_sequence SET seq = ? WHERE name = ?').run(used - 1, table);
+    }
+    await backup.restoreBackup(file);
+    for (const x of [person(), group()]) assert.ok(x > now() - 60 && x < 2 ** 31, String(x));
+  });
+
   it('of another server: another secret, or without one nobody who is here today', () => {
     const today = [{ id: 1, created_at: 'a' }, { id: 2, created_at: 'b' }];
     for (const [own, file, people, is] of [['x', 'x', [], false], ['x', 'y', [{ user_ref: 1, created_at: 'a' }], true], [null, 'y', [], true],

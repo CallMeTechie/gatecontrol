@@ -18,6 +18,13 @@ function elsewhere({ own, file, today, people }) {
   return !(people || []).some((u) => u && here.has(`${u.user_ref} ${u.created_at}`));
 }
 
+/** Has the file a number this server never gave out? Then the same installation went on somewhere else (the old server after the new one). */
+function beyond(db, people, groups) {
+  const seq = (t) => (db.prepare('SELECT seq FROM sqlite_sequence WHERE name = ?').get(t) || { seq: 0 }).seq;
+  const [u, g] = [seq('users'), seq('groups')];
+  return (people || []).some((x) => x && Number(x.user_ref) > u) || (groups || []).some((x) => x && Number(x.group_ref) > g);
+}
+
 /** Inside the restore, after the last row. */
 function goOn(db, now = Date.now()) {
   const from = Math.min(MAX, Math.floor((now - START) / 1000) || 0);
@@ -27,4 +34,4 @@ function goOn(db, now = Date.now()) {
   }
 }
 
-module.exports = { elsewhere, goOn, TABLES };
+module.exports = { elsewhere, beyond, goOn, TABLES };

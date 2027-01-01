@@ -1262,6 +1262,7 @@ async function putIn(backup, state) {
     // a backup from before it was there: this installation stays what it is (services/installation.js)
     const own = db.prepare('SELECT key, value FROM settings WHERE key = ?').get(require('./installation').KEY);
     const peopleToday = db.prepare('SELECT id, created_at FROM users').all();
+    const further = require('./backupNumbers').beyond(db, backup.data.users, backup.data.groups);
     db.prepare('DELETE FROM settings').run();
     db.prepare('DELETE FROM webhooks').run();
     parts.empty('tags', () => db.prepare('DELETE FROM tags').run());
@@ -1660,7 +1661,7 @@ async function putIn(backup, state) {
     const ahead = require('./backupNumbers');
     const stored = db.prepare('SELECT value FROM settings WHERE key = ?').get(require('./installation').KEY);
     const inFile = stored && settings.some((s) => s.key === require('./installation').KEY && s.value === stored.value) ? stored.value : null;
-    if (ahead.elsewhere({ own: own ? own.value : null, file: inFile, today: peopleToday, people: users })) ahead.goOn(db);
+    if (further || ahead.elsewhere({ own: own ? own.value : null, file: inFile, today: peopleToday, people: users })) ahead.goOn(db);
     timeRules.done();
     zones.ways({ peerIdMap, poolId: targets.poolId });
 
