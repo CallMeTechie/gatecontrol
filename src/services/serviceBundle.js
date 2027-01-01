@@ -248,7 +248,8 @@ async function createBundle(input, opts = {}) {
         db.prepare('DELETE FROM route_peer_acl WHERE route_id = ?').run(rid);
         db.prepare('DELETE FROM routes WHERE id = ?').run(rid);
       }
-      db.prepare('DELETE FROM service_bundles WHERE id = ?').run(bundleId);
+      // somebody may have added an entry meanwhile
+      db.prepare('DELETE FROM service_bundles WHERE id = ? AND NOT EXISTS (SELECT 1 FROM routes WHERE bundle_id = ?)').run(bundleId, bundleId);
     })();
   };
 

@@ -122,6 +122,13 @@ describe('the web server refuses, or is not there', () => {
       assert.ok(r.status >= 400 && r.body.ok === false, JSON.stringify(r.body));
       assert.equal(r.body.web_server, undefined, 'nothing was stored');
       assert.equal(row(id).external_enabled, 1);
+      // a list of devices goes back as a whole, also the one that is switched off
+      const l = await send('put', `/routes/${id}`, { acl_enabled: true, acl_peers: [peer] });
+      assert.deepEqual([l.body.ok, row(id).acl_enabled, db.prepare('SELECT COUNT(*) AS n FROM route_peer_acl WHERE route_id = ?').get(id).n], [false, 0, 0]);
+      // an access time holds from now on: stored, said, and tried on
+      const t = await send('post', `/routes/${id}/access-rules`, { mode: 'block', schedule: 'Mo-So 00:00-23:59; Mo-So 23:00-01:00' });
+      assert.deepEqual([t.status, t.body.web_server], [201, 'pending'], JSON.stringify(t.body));
+      assert.equal((await send('delete', `/routes/${id}/access-rules/${t.body.id}`)).status, 200);
       // a sign-in is stored all the same: said, and tried on
       const s = await send('post', `/routes/${id}/auth`, { auth_type: 'email_password', email: 'kim@example.com', password: 'Wald-Kiesel-42!' });
       assert.deepEqual([s.status, s.body.web_server], [200, 'pending']);

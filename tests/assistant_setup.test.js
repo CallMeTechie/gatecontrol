@@ -624,7 +624,9 @@ describe('when it does not go smoothly', () => {
       fn(p);
       w.runner.settleInterrupted(w.store.plan(p.id));
       free();
-      await w.sleep(20);
+      // until the step is through, however long this machine takes
+      const open = (x) => ['waiting', 'running'].includes(x.steps[0].state);
+      for (let i = 0; i < 1000 && open(await w.plan(p.id)); i++) await w.sleep(5);
       return w.plan(p.id);
     };
     const kept = await cut(() => {});
