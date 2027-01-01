@@ -170,7 +170,7 @@ function same(db, kind, data) {
 // What a gateway signs in with, and new keys that wait for it
 const SIGN_IN = ['api_token_hash', 'push_token_encrypted', 'rekey_public_key', 'rekey_private_key_encrypted', 'rekey_preshared_key_encrypted', 'rekey_mode', 'rekey_requested_at', 'rekey_done_at', 'rekey_expired_at'];
 // Settings that say how things are today, not how somebody wants them.
-const TODAY = ['dhcp_nobody', 'dhcp_twice', 'home_choice'];
+const TODAY = ['dhcp_nobody', 'dhcp_twice', 'home_choice', 'home_from_backup'];
 /** Does it hand out the addresses at home right now? */
 function assigns(id) { try { return require('./homeDhcp').settingsOf(id).stage === 'on'; } catch { return false; } }
 
@@ -343,6 +343,7 @@ function keep(db, data) {
   // gateways that go: devices in a filter profile stay in it on those of the home that stay, as when one is deleted
   const staying = new Set([...found.peers.same.values()].map((t) => t.id));
   require('./homeDns').keepDevices(db.prepare("SELECT id FROM peers WHERE peer_type = 'gateway'").all().map((p) => p.id).filter((id) => !staying.has(id)));
+  const homes = require('./homeNetwork').gatewayHomes();
   const byRow = new Map();
   const was = new Map();
   const children = (table) => TABLES.goes.filter((t) => db.pragma(`foreign_key_list(${t})`).some((f) => f.table === table && f.on_delete === 'CASCADE'))
@@ -451,6 +452,7 @@ function keep(db, data) {
       }
       for (const k of TODAY) db.prepare('DELETE FROM settings WHERE key = ?').run(k);
       for (const s of ofToday) put('settings', s);
+      require('./homeChoice').parted(homes);
       if (ended.length) require('./homeDhcp').noteEnded(ended);
       const { to } = places(RULE_KINDS.peer, found.peers.today, db.prepare('SELECT * FROM peers').all());
       const device = (id) => { const t = found.peers.today.find((x) => x.id === id); return ((t && to.get(t)) || []).map((r) => r.id); };
@@ -557,4 +559,9 @@ function known(data) {
 /** Columns of a row that stays which the restore makes itself: a file that does not have them says it another way */
 const MADE = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, v.made || []]));
 
-module.exports = { look, sameId, keep, known, TABLES, PEOPLE, MADE };
+/** Gateways that keep their row → Map(name in the file → number) */
+function stayingGateways(data) { return new Map([...same(getDb(), 'peers', data || {}).same].filter(([, t]) => t.peer_type === 'gateway').map(([f, t]) => [f.name, t.id])); }
+/** People of the file who are surely somebody of today → Map(user name in the file → number) */
+function samePeople(data) { return new Map([...same(getDb(), 'users', data || {}).same].map(([f, t]) => [f.username, t.id])); }
+
+module.exports = { TODAY, stayingGateways, samePeople, look, sameId, keep, known, TABLES, PEOPLE, MADE };

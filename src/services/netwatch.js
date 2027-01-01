@@ -408,8 +408,9 @@ function onlyNamed(r, p) {
  * (only with no owner, not "Im Blick", not counting for presence) makes it
  * a known device of nobody; an owner or status 'watch' without `guest` ends
  * the guest mark; `guest: false` makes it a household device again.
+ * within: only on these gateways, and not in the whole home (a backup that was chosen for them, backupHome.js)
  */
-function update(peerId, deviceId, patch, { ip, user } = {}) {
+function update(peerId, deviceId, patch, { ip, user, within = null } = {}) {
   const id = Number(deviceId);
   const cur = Number.isSafeInteger(id) ? db().prepare('SELECT * FROM netwatch_devices WHERE id = ? AND peer_id = ?').get(id, peerId) : null;
   if (!cur) throw new NetwatchError('not_found', 'device not found');
@@ -460,7 +461,7 @@ function update(peerId, deviceId, patch, { ip, user } = {}) {
   const presenceChanged = next.presence !== (cur.presence === 1) || next.owner !== cur.owner_user_id;
   // the decision holds for the MAC on every gateway of the home network
   const now = Date.now();
-  const ids = homeIds(peerId);
+  const ids = within || homeIds(peerId);
   const touched = []; // [{ peer_id, owner_user_id }] whose presence MACs / owners change
   const set = db().prepare(`UPDATE netwatch_devices SET name = ?, owner_user_id = ?, status = ?, presence = ?, guest = ?,
       presence_online = CASE WHEN ? THEN NULL ELSE presence_online END, presence_at = CASE WHEN ? THEN NULL ELSE presence_at END,

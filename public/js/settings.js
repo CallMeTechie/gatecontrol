@@ -3078,6 +3078,7 @@
     if (!$('st-rs-passrow').hidden && $('st-rs-pass').value) fd.append('passphrase', $('st-rs-pass').value);
     if (without) fd.append('without_backup', '1');
     if (run) fd.append('run', run);
+    if (run && rsChoice.some((x) => x.take)) fd.append('homes', JSON.stringify(rsChoice.filter((x) => x.take).map((x) => ({ key: x.key, digest: x.digest }))));
     return fd;
   }
   async function restoreCall(url, token, without) {
@@ -3123,11 +3124,19 @@
     const names = (l) => (l || []).join(', ');
     const has = (l) => Array.isArray(l) && l.length > 0;
     const out = [];
-    if (has(h.keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(h.keeps) }) });
+    // those there is something to choose for stand below (homeChoices)
+    const c = s.home_choice || {};
+    const asked = (c.homes || []).flatMap((x) => x.names);
+    const keeps = (h.keeps || []).filter((n) => !asked.includes(n));
+    const bare = (h.bare || []).filter((n) => !(c.fresh || []).includes(n) && !(c.joins || []).includes(n));
+    if (has(keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(keeps) }) });
     if (has(s.locked)) out.push({ text: t('st.bk.home_locked', { names: names(s.locked) }) });
     for (const k of ['admins', 'opens', 'bares', 'accesses', 'owners', 'releases', 'ends', 'factors', 'unlocked']) if (has(s[k])) out.push({ warn: true, text: t('st.bk.' + k, { names: names(s[k]) }) });
     if (has(s.people)) out.push({ warn: true, text: t('st.bk.home_people', { names: names(s.people) }) });
-    if (has(h.bare)) out.push({ warn: true, text: t('st.bk.home_bare', { names: names(h.bare) }) }, { warn: true, text: t('st.bk.home_bare_dhcp') });
+    if (has(c.joins)) out.push({ warn: true, text: t('st.bk.hm.joins', { names: names(c.joins) }) });
+    if (has(c.fresh)) out.push({ warn: true, text: t('st.bk.hm.fresh', { names: names(c.fresh) }) });
+    if (has(bare)) out.push({ warn: true, text: t('st.bk.home_bare', { names: names(bare) }) });
+    if (has(h.bare)) out.push({ warn: true, text: t('st.bk.home_bare_dhcp') });
     if (has(h.gone)) out.push({ warn: true, text: t('st.bk.home_gone', { names: names(h.gone) }) });
     if (has(h.assigns)) out.push({ warn: true, text: t('st.bk.home_gone_dhcp', { names: names(h.assigns) }) });
     const to = s.targets || {};
@@ -3139,6 +3148,29 @@
     return out;
   }
   let rsHome = [];
+  const cap = (l, max) => (l.length > max ? l.slice(0, max - 1).concat(t('st.bk.hm.more', { n: l.length - max + 1 })) : l);
+  let rsChoice = []; // [{ key, names, take }]: for which home network the backup was chosen
+  /** „So lassen, wie es heute ist“ or „Aus der Sicherung“, for every home network that is there today and in the file (services/backupHome.js) */
+  function homeChoices(s, date) {
+    rsChoice = ((s.home_choice || {}).homes || []).map((h) => ({ key: h.key, digest: h.digest, names: h.names, take: false, warn: [...h.filter, ...h.devices].filter((x) => x.warn).map((x) => x.text) }));
+    return ((s.home_choice || {}).homes || []).map((h, i) => {
+      const box = el('div', { class: 'st-hm', 'data-home': h.names.join(', ') }, [el('h3', { id: 'st-hm-' + i, text: t('st.bk.hm.title', { names: h.names.join(', ') }) })]);
+      if (h.same) { box.appendChild(el('p', { class: 'st-hint', text: t('st.bk.hm.same') })); return box; }
+      const row = (name, lines, when) => [el('dt', { text: t('st.bk.hm.' + name) }), el('dd', null, [...cap(lines, 12).map((x) => el('div', { class: x.warn ? 'st-warn-text' : '', text: x.text || x })), ...(when ? [el('span', { class: 'st-hint', text: t('st.bk.hm.back') })] : [])])];
+      const filter = [...(h.unclear ? [t('st.bk.hm.unclear')] : []), ...(h.filter.length ? h.filter : h.profiles.length ? [] : [t('st.bk.hm.filter_none')]), ...(h.profiles.length ? [t('st.bk.hm.profiles', { names: h.profiles.join(', ') })] : []), ...(h.url_lost ? [t('st.bk.hm.url_lost')] : [])];
+      const some = (k, n) => (n ? [t('st.bk.hm.' + k + (n === 1 ? '_1' : '_n'), { n })] : []);
+      const devices = [...h.devices, ...some('renamed', h.renamed), ...some('added', h.added)];
+      const what = el('dl', { class: 'st-hm-what', hidden: true }, [...row('filter', filter, h.filter.length || h.profiles.length), ...row('devices', devices.length ? devices : [t('st.bk.hm.devices_none')], h.devices.length), ...row('rest', [h.rest.length ? t('st.bk.hm.rest_open', { what: h.rest.map((k) => t('st.bk.hm.kind_' + k)).join(', ') }) : t('st.bk.hm.rest_d')])]);
+      const option = (take) => {
+        const input = el('input', { type: 'radio', name: 'st-hm-' + i, value: take ? 'backup' : 'today' });
+        input.checked = !take;
+        input.addEventListener('change', () => { rsChoice[i].take = take; what.hidden = !take; });
+        return el('label', { class: 'st-hm-o' }, [input, el('span', null, [el('strong', { text: t(take ? 'st.bk.hm.take' : 'st.bk.hm.keep', { date }) }), el('span', { class: 'st-hint', text: t(take ? 'st.bk.hm.take_d' : 'st.bk.hm.keep_d') })])]);
+      };
+      box.append(el('p', { class: 'st-hint', text: t('st.bk.hm.lead') }), el('div', { class: 'st-hm-opts', role: 'radiogroup', 'aria-labelledby': 'st-hm-' + i }, [option(false), option(true)]), el('div', { 'aria-live': 'polite' }, [what]));
+      return box;
+    });
+  }
   async function previewRestore() {
     if (!rsFile) return;
     $('st-rs-box').hidden = false;
@@ -3164,6 +3196,7 @@
     if (s.rules_lost && s.rules_lost.length) rsHome.push({ warn: true, rules: true, text: t('st.bk.rules_lost', { names: s.rules_lost.join(', ') }) });
     if (s.rules_without) rsHome.push({ warn: true, rules: true, text: t('st.bk.rules_without') });
     rsHome.forEach((x) => prev.appendChild(el('div', { class: (x.warn ? 'st-warn-text ' : '') + (x.rules ? 'st-rules-line' : 'st-home-line'), text: x.text })));
+    homeChoices(s, O.fmtDateTime(s.created_at, lang).split(',')[0]).forEach((x) => prev.appendChild(x));
     if (rsHome.some((x) => x.warn)) prev.dataset.state = 'warn';
     rsPluginAware = !!s.plugin_aware;
     if (s.no_admin) { prev.appendChild(el('div', { class: 'st-incomplete-line st-no-admin', text: t('st.bk.no_admin') })); prev.dataset.state = 'crit'; return; }
@@ -3173,7 +3206,7 @@
   $('st-rs-go').addEventListener('click', async (e) => {
     if (!rsReady) return;
     const detail = t('settings.restore_warning_detail') + ' ' + t('settings.restore_warning_devices') + (rsPluginAware ? ' ' + t('settings.restore_warning_plugins') : '');
-    if (!(await D.confirm({ danger: true, title: t('settings.restore_confirm'), message: [t('settings.restore_warning'), ...rsHome.filter((x) => x.warn).map((x) => x.text)], detail, okLabel: t('settings.restore_confirm_ok') }))) return;
+    if (!(await D.confirm({ danger: true, title: t('settings.restore_confirm'), message: [t('settings.restore_warning'), ...rsHome.filter((x) => x.warn).map((x) => x.text), ...(rsChoice.some((x) => x.take) ? [t('st.bk.hm.warn', { names: rsChoice.filter((x) => x.take).flatMap((x) => x.names).join(', ') }), ...cap(rsChoice.filter((x) => x.take).flatMap((x) => x.warn), 6)] : [])], detail, okLabel: t('settings.restore_confirm_ok') }))) return;
     // „Bist du es?“ before the file goes out (it can be large)
     const btn = $('st-rs-go');
     const token = await window.GCConfirm.ask({ method: 'POST', path: '/api/v1/settings/restore', level: 'admin' });
@@ -3190,7 +3223,13 @@
     }
     if (r.ok) {
       const x = r.restored;
-      const bare = x.home && x.home.bare && x.home.bare.length ? [t('st.bk.home_done_bare', { names: x.home.bare.join(', ') })] : [];
+      const put = x.home_put || { homes: [], fresh: [], left: [] };
+      const without = ((x.home && x.home.bare) || []).filter((n) => !put.fresh.includes(n) && !(put.decide || []).includes(n) && !(put.joined || []).includes(n));
+      const bare = without.length ? [t('st.bk.home_done_bare', { names: without.join(', ') })] : [];
+      if (put.homes.length) bare.push(t('st.bk.hm.done', { names: put.homes.join(', ') }));
+      if (put.fresh.length) bare.push(t('st.bk.hm.done_fresh', { names: put.fresh.join(', ') }));
+      if ((put.decide || []).length) bare.push(t('st.bk.hm.decide', { names: put.decide.join(', ') }));
+      if (put.left.length) bare.push(t('st.bk.hm.left', { names: put.left.join(', ') }));
       if (x.people && x.people.length) bare.push(t('st.bk.home_people', { names: x.people.join(', ') }));
       if (x.factors && x.factors.length) bare.push(t('st.bk.factors', { names: x.factors.join(', ') }));
       if (x.ends && x.ends.length) bare.push(t('st.bk.ends', { names: x.ends.join(', ') }));
@@ -3207,6 +3246,9 @@
       if (x.copy) bare.push(t('st.bk.copy', { name: x.copy }));
       await D.alert({ title: t('settings.restore_done_title'), message: [t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }), ...bare] });
       window.location.reload();
+    } else if (r.code === 'home_changed') {
+      await previewRestore();
+      await D.alert({ message: r.error, danger: true });
     } else { $('st-rs-preview').textContent = restoreError(r); $('st-rs-preview').dataset.state = 'crit'; }
   });
 

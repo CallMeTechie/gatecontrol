@@ -472,16 +472,42 @@ GateControl kennt fünf Sicherungen. Du findest alle unter „Einstellungen“ �
 | `gatecontrol-v…-v…-….db` („Kopien vor Updates und vor dem Einspielen“) | vor jedem Update, das die Datenbank ändert | eine Kopie der Datenbank von GateControl, so wie sie vor dem Update war. Plugin-Daten sind nicht drin. Nur für den Notfall, Zurückspielen geht nur von Hand. |
 | `gatecontrol-restore-v…-….db` (an derselben Stelle) | jedes Mal, bevor eine Sicherung eingespielt wird | eine Kopie der Datenbank von GateControl, so wie sie vorher war. Plugin-Daten und Zugänge für Claude Code sind nicht drin. Klappt die Kopie nicht, spielt GateControl nichts ein. |
 | `gatecontrol-….json` („Lokale Backup-Dateien“) | automatisch nach Zeitplan oder mit „Backup jetzt erstellen“ | alles, was du zum Wiederherstellen brauchst: Geräte, Weiterleitungen, Benutzer, Einstellungen und die Plugins mit ihren Datenbanken und Dateien (bis 512 MB). Passwörter und Schlüssel bleiben verschlüsselt. |
-| `gatecontrol-before-restore-….json` („Lokale Backup-Dateien“) | jedes Mal, bevor eine Sicherung eingespielt wird | dasselbe wie `gatecontrol-….json`. Damit kommst du über die Seite auf den Stand davor zurück. Was in keinem Backup steht, holt nur die Kopie der Datenbank zurück, von Hand: Heimnetz-Einstellungen, Passkeys und verbundene Konten von Gateways und Personen, die in der eingespielten Sicherung fehlten. Die letzten zwei bleiben erhalten, geplante Backups werden dafür nie gelöscht. Klappt dieses Backup nicht, fragt die Seite, ob du nur mit der Kopie der Datenbank weitermachen willst. |
+| `gatecontrol-before-restore-….json` („Lokale Backup-Dateien“) | jedes Mal, bevor eine Sicherung eingespielt wird | dasselbe wie `gatecontrol-….json`. Damit kommst du über die Seite auf den Stand davor zurück. Manches holt nur die Kopie der Datenbank zurück, von Hand: weitere Heimnetz-Einstellungen wie Kameras, Drucker und WLAN-Wächter, Passkeys und verbundene Konten von Gateways und Personen, die in der eingespielten Sicherung fehlten. Die letzten zwei bleiben erhalten, geplante Backups werden dafür nie gelöscht. Klappt dieses Backup nicht, fragt die Seite, ob du nur mit der Kopie der Datenbank weitermachen willst. |
 | `gatecontrol-….gcbk` („Außer Haus“) | nach jedem automatischen Backup, auf deiner NAS oder in der Cloud | dieselbe `.json`, gepackt und mit deiner Passphrase verschlüsselt – deshalb deutlich kleiner. Auf Wunsch mit dem Schlüssel von GateControl, damit ein neuer Server sie lesen kann. |
+
+Auch die **Einstellungen im Heimnetz** stehen drin: Werbefilter mit Profilen und Zeiten, Geräte
+mit Namen und Personen, Adressvergabe, Haus-Failover und Notleitung, ohne Passwörter. In den
+lokalen Dateien ist das lesbar, die Kopien außer Haus sind verschlüsselt.
+
+Beim Einspielen wählst du für jedes Heimnetz, was danach gilt:
+
+- **„So lassen, wie es heute ist“** ist vorgewählt. Nichts ändert sich.
+- **„Aus der Sicherung“:** Profile des Werbefilters und Geräte gelten sofort wieder wie damals.
+  Die Vorschau nennt vorher, was wegfällt, was lockerer wird und welches Gerät dann jemand
+  anderem gehört. Ob der Werbefilter an ist, bleibt wie heute. Der Stand von vorher lässt sich
+  eine Woche lang zurückholen: „Gateways“ → dein Gateway → „DNS-Filter“.
+
+**Adressvergabe, Haus-Failover und Notleitung** ändert das Einspielen nie von selbst. Waren sie
+damals anders, entscheidest du danach: „Gateways“ → dein Gateway → „Notleitung & DHCP“ → „Aus der
+Sicherung“. Dort steht, was sich ändert und was nicht mehr passt. „Übernehmen…“ stellt es so ein,
+„Verwerfen“ lässt alles wie heute. Ein- oder ausgeschaltet wird dabei nichts. Die Notleitung gilt
+erst drei Minuten auf Probe: Drückst du nicht „Passt so“, stellt GateControl von selbst zurück.
+Bei der Adressvergabe und beim Haus-Failover übernehmen Geräte die Änderung nach und nach.
+
+**Zurück zum Stand davor:** Spiele das Backup von vorher ein (`gatecontrol-before-restore-….json`)
+und wähle im Heimnetz wieder „Aus der Sicherung“. Werbefilter und Geräte sind dann wie vorher.
+Ausnahme: Gehörte ein Gerät an deinen Gateways verschiedenen Personen oder war eine Person gesperrt,
+kann es danach jemand anderem gehören. Sieh dann kurz in der Geräteliste nach. Was du am Gateway
+schon übernommen hattest, übernimmst du dort noch einmal zurück. War ein Gateway
+zwischendurch weg, schaltest du Werbefilter, Adressvergabe, Haus-Failover und Notleitung dort
+selbst wieder ein, zuerst die Adressvergabe: Das Haus-Failover braucht sie.
+
+Ein Gateway, das es heute nicht gibt, bekommt Werbefilter und Geräte aus der Sicherung. Der
+Werbefilter und alles andere bleibt dort aus, bis du es einschaltest.
 
 **Nicht drin** sind:
 
-- die **Einstellungen im Heimnetz**: Werbefilter mit Profilen und Zeiten, Geräte mit Namen und
-  Personen, Adressvergabe, Haus-Failover, Notleitung, WLAN-Wächter, Kameras und Drucker.
-  Spielst du die Sicherung auf demselben Server ein, behält jedes Gateway, was heute
-  eingestellt ist. Auf einem neuen Server richtest du das neu ein. Die Seite nennt vor dem
-  Einspielen, welche Gateways es betrifft;
+- **WLAN-Wächter, Kameras und Drucker** im Heimnetz;
 - die Dateien von Drive und Plugins auf einem **Speicherziel** (NAS, Cloud) –
   sie bleiben dort liegen, das Backup kennt nur ihre Liste;
 - kurzlebige Daten wie Anmeldungen, Protokolle, Login-Versuche und

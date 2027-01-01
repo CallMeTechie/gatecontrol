@@ -212,7 +212,8 @@ describe('another server, or another gateway', () => {
     const r = await backup.restoreBackup(file);
     assert.deepEqual(r.home.bare, ['pi']);
     assert.notEqual(idOf('pi'), pi.peer.id);
-    assert.equal(row('SELECT COUNT(*) AS n FROM netwatch_devices').n, 0);
+    // not its rows of today: its devices as they are in the file (backupHome.js)
+    assert.equal(row('SELECT COUNT(*) AS n FROM netwatch_devices WHERE ip IS NOT NULL OR online = 1').n, 0);
   });
 
   it('the one that handed out the addresses goes, another one of the home stays: it is noted that perhaps nobody does it', async (t) => {

@@ -259,6 +259,53 @@ function restore(peerId, sideId, at, actor = {}) {
   return { home: r.home };
 }
 
+// ─── A backup in place of what a home has today (backupHome.js) ─────────
+
+/** Rows of the home for these devices, whoever decided last first → [row | null] */
+const rowsOf = (home, macs) => macs.map((m) => db().prepare(`SELECT * FROM netwatch_devices WHERE mac = ? AND peer_id IN (${marks(home)}) ORDER BY decided_at IS NULL, decided_at DESC, id LIMIT 1`).get(m, ...home) || null);
+/**
+ * What changes in a home when other settings take the place of its own, as in losses(). to: { settings | null, devices: [{ mac, owner_user_id,
+ * guest, name? }] }; more: names of people by number, for those who are nobody today
+ */
+function compare(home, to, more = new Map(), wide = home) {
+  const macs = to.devices.map((d) => d.mac);
+  const all = rowsOf(wide, macs); // wide: the whole home, when this is about some of its gateways
+  const then = { ids: home, filter: to.settings && { settings: to.settings }, devices: to.devices };
+  const out = new Map();
+  for (const ids of sidesOf(home)) {
+    const now = filterOf(ids);
+    const here = { ids, filter: to.settings && { settings: now ? now.settings : dns().get(ids[0]) }, devices: rowsOf(ids, macs).map((x, i) => x || all[i] || { mac: macs[i], owner_user_id: null, guest: 0 }) };
+    const q = { devices: macs, sides: [here, then] };
+    const [names, dev] = lookup(q);
+    for (const [id, n] of more) names.set(id, n);
+    for (const d of to.devices) if (!dev.has(d.mac) && d.name) dev.set(d.mac, d.name);
+    for (const x of losses(q, here, then, names, dev)) out.set(JSON.stringify(x), x);
+  }
+  return [...out.values()];
+}
+/** The sides a home has right now: one, or while it is open which holds, each of them → [[gateway]] */
+function sidesOf(home) { const q = home.length > 1 ? look(home, stored().agreed) : null; return q ? q.sides.map((x) => x.ids) : [home.slice()]; }
+/** They were never made alike, as far as anybody knows: if they differ, it is asked which holds. */
+function undecided(home) { const s = stored(); s.agreed = s.agreed.filter((x) => !x.ids.every((id) => home.includes(id))); store(s); }
+/** Gateways that came together by a restore and not by themselves: none follows the other unasked. before: the homes until then */
+function parted(before) {
+  const among = (homes, ids) => homes.some((h) => ids.every((id) => h.includes(id)));
+  const now = require('./homeNetwork').gatewayHomes();
+  const s = stored();
+  const next = s.agreed.filter((x) => among(before, x.ids) || !among(now, x.ids));
+  if (next.length !== s.agreed.length) { s.agreed = next; store(s); }
+}
+/** Other settings take their place in a moment: what the home has now is kept for a week. filter: that as well; by, was: how the page names the two. */
+function keepNow(home, macs, { filter, by, was }) {
+  const ids = home.slice().sort((a, b) => a - b);
+  const s = stored();
+  const now = Date.now();
+  s.replaced = [...s.replaced.filter((x) => !x.home.some((id) => ids.includes(id))), { home: ids, at: now, until: now + KEEP_MS, by: { ids: [0], name: by },
+    sides: sidesOf(ids).map((side, i, l) => { const f = filter ? filterOf(side) : null; return { ids: side, name: l.length > 1 ? `${was} (${nameOf(side)})` : was, settings: f && f.settings, devices: rowsOf(side, macs).map(keepDevice).filter(Boolean) }; }) }];
+  agree(s, ids);
+  store(s);
+}
+
 // ─── For the page ───────────────────────────────────────────────────────
 
 function people(ids) { const l = [...new Set(ids)]; return new Map(l.length ? db().prepare(`SELECT id, username, display_name FROM users WHERE id IN (${marks(l)})`).all(...l).map((u) => [u.id, u.display_name || u.username]) : []); }
@@ -399,4 +446,4 @@ function replacedView(peerId) {
   }) };
 }
 
-module.exports = { ChoiceError, open, need, noTrial, alike, renumber, together, resting, refresh, settle, choose, restore, view, viewAfter, replacedView, KEEP_MS };
+module.exports = { ChoiceError, open, need, noTrial, alike, renumber, together, resting, refresh, settle, compare, keepNow, sidesOf, parted, undecided, choose, restore, view, viewAfter, replacedView, KEEP_MS };

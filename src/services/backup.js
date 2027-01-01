@@ -499,7 +499,10 @@ function exportTables(db, miss) {
 
   // ── settings / webhooks / route_auth (unchanged) ────────────
   // of a network change on trial the values before it: nobody has said yet that it works (services/netTrial.js)
-  const settings = require('./netTrial').untried(db.prepare('SELECT key, value FROM settings').all());
+  // … and without what only holds on this server right now: questions about the home that are open or were answered (backupKeep.js TODAY),
+  // which would hold the address of a DNS provider in the clear as well
+  const ofToday = require('./backupKeep').TODAY;
+  const settings = require('./netTrial').untried(db.prepare('SELECT key, value FROM settings').all()).filter((s) => !ofToday.includes(s.key));
 
   const rawWebhooks = db.prepare('SELECT * FROM webhooks').all();
   const webhooks = rawWebhooks.map(w => ({
@@ -564,6 +567,8 @@ function exportTables(db, miss) {
       gateway_pools: gatewayPools,
       domains: require('./backupZones').domains(db, ...byNumber),
       egress_routes: require('./backupZones').ways(db, ...byNumber),
+      // what is set up at home on the gateways (backupHome.js)
+      home: part('home', () => require('./backupHome').exportHome(db)),
       settings,
       webhooks,
       route_auth: routeAuth,
@@ -1106,10 +1111,10 @@ let running = false;
  *   It fails or is not complete: { code: 'backup_before', reason: 'space' | 'failed' | 'incomplete' }, nothing is put in
  * file: the name of the file that is put in; never cleaned away
  */
-async function restoreBackup(backup, { before = null, file = null } = {}) {
+async function restoreBackup(backup, { before = null, file = null, homes = [] } = {}) {
   if (running) throw Object.assign(new Error('a backup is being restored already'), { code: 'running', applied: false });
   running = true;
-  const state = { applied: false, copy: null, before, backup: null };
+  const state = { applied: false, copy: null, before, backup: null, homes };
   const auto = require('./autobackup');
   const copies = require('../db/preMigrationBackup');
   const dbPath = getDb().name;
@@ -1193,6 +1198,9 @@ async function putIn(backup, state) {
   // nobody could sign in to put it right
   const refuse = (x) => { if (x.no_admin) throw Object.assign(new Error('Backup restore refused: no active administrator would be left'), { code: 'no_admin' }); };
   refuse(require('./backupKeep').look(backup.data));
+  // homes for which a person chose the settings of the backup (backupHome.js); not there any more: nothing is done
+  const atHome = require('./backupHome');
+  atHome.choose(backup.data, state.homes);
   // the way back: a whole backup, when it is wanted …
   if (state.before) {
     const no = (reason, err) => Object.assign(new Error(`backup before the restore: ${reason}${err ? `: ${err.message}` : ''}`), { code: 'backup_before', reason, cause: err });
@@ -1212,6 +1220,7 @@ async function putIn(backup, state) {
   const targetsLooked = targetsLook(backup.data);
   let zones = null;
   refuse(looked);
+  const chosen = atHome.choose(backup.data, state.homes);
   const restore = db.transaction(() => {
     // the times in which devices and entries may be reached go along to their new numbers (backupRules.js)
     const timeRules = require('./backupRules').keep(db);
@@ -1748,6 +1757,10 @@ async function putIn(backup, state) {
     } catch (err) { parts.lost('bridges', err); bridgesResult = { state: 'failed' }; }
   }
 
+  // The home network, as a step of its own: it is like something a person changes there (backupHome.js)
+  let home = null;
+  try { home = atHome.apply(backup.data, chosen, backup.created_at); } catch (err) { parts.lost('home', err); }
+
   // Everything a device fetches may differ now — tell the open app streams.
   try {
     const control = require('./notify/control');
@@ -1779,6 +1792,7 @@ async function putIn(backup, state) {
     ...looked,
     ...rulesLooked,
     targets: targetsLooked,
+    home_put: home,
     copy: safety && safety.name,
     backup: state.backup,
     missing: [...parts.list(), ...(pluginResult.skipped.length ? [{ what: 'plugins', names: pluginResult.skipped.map((p) => p.id), count: pluginResult.skipped.length }] : [])],

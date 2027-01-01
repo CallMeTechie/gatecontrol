@@ -61,6 +61,8 @@ router.use('/gateways', require('./gatewaySsh').gwRouter);
 router.use('/gateways', require('./gatewayDhcp'));
 // „Haus-Failover“: the card „Haus-Failover“ of a gateway (admin session only, routes/api/gatewayHouse.js)
 router.use('/gateways', require('./gatewayHouse'));
+// „Aus der Sicherung“: what a backup would set up at a gateway (admin session only, routes/api/gatewayFromBackup.js)
+router.use('/gateways', require('./gatewayFromBackup'));
 // phase 3c, step 4: the cameras of a gateway (admin session only, routes/api/gatewayCameras.js)
 router.use('/gateways', require('./gatewayCameras'));
 router.use('/gateways', require('./gatewayLocations').gatewayRouter);
