@@ -3,11 +3,7 @@
 // Switching on the way in for Claude in the cloud (docs/feature-mcp-cloud.md „Eingang“): its own name, whether that leads
 // here, and the door of a person for half an hour. Off is the state of every server until an administrator confirms with a
 // passkey, and off means: no name in the web server, no address, no key that works.
-//
-//   RANGES      the addresses Anthropic publishes for connectors (platform.claude.com/docs/en/api/ip-addresses). Everybody who
-//               uses Claude comes from them: one more barrier, never the one that protects. Outside of them: 404.
 
-const { BlockList, isIPv4 } = require('node:net');
 const { getDb } = require('../../db/connection');
 const accesses = require('./accesses');
 const requests = require('./requests');
@@ -16,18 +12,13 @@ const store = require('./store');
 const factors = require('./factors');
 const signIn = require('./cloudSignIn');
 const { McpError } = require('./errors');
+const { RANGES } = require('./cloudRange');
 const logger = require('../../utils/logger');
 
-const RANGES = Object.freeze(['160.79.104.0/21', '153.61.216.0/21']);
 const PATHS = Object.freeze(['/mcp/*', '/oauth/token', '/oauth/revoke', '/.well-known/oauth-protected-resource/mcp/*', '/.well-known/oauth-authorization-server/mcp/*']);
 const ACME = Object.freeze(['/.well-known/acme-challenge/*']);
 const NAME_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2,}[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/;
 const db = () => getDb();
-
-const list = new BlockList();
-for (const r of RANGES) { const [net, bits] = r.split('/'); list.addSubnet(net, Number(bits), 'ipv4'); }
-/** An address somebody can really be connected from (utils/doors.js sender); null: nobody can say, so no. */
-const fromClaude = (ip) => typeof ip === 'string' && isIPv4(ip) && list.check(ip, 'ipv4');
 
 const row = () => db().prepare('SELECT * FROM mcp_cloud WHERE id = 1').get() || null;
 /** The name while it is switched on, for the web server and for who may not take it. */
@@ -169,4 +160,4 @@ function site(proxy) {
   };
 }
 
-module.exports = { RANGES, PATHS, fromClaude, name, management, check, suggestion, passkeys, view, begin, open, cancel, off, site };
+module.exports = { PATHS, name, management, check, suggestion, passkeys, view, begin, open, cancel, off, site };

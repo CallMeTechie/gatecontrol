@@ -12,6 +12,7 @@ const B = '/api/v1/mcp';
 const NAME = 'claude.example.com';
 const V4 = '203.0.113.5';
 const CLAUDE = '160.79.104.10';
+const range = require('../src/services/mcp/cloudRange');
 let w, kim, lisa, door, signIn, accesses, store, caddy, domains, dns, sync, keyOf;
 const config = () => JSON.stringify(caddy.buildCaddyConfig());
 const on = () => w.db.prepare('SELECT domain, on_at FROM mcp_cloud').get();
@@ -52,7 +53,7 @@ beforeEach(() => {
 describe('the web server', () => {
   it('off: not a word of it; on and off again: exactly as before', async () => {
     const was = config();
-    assert.ok(!was.includes(door.RANGES[0]) && !was.includes(NAME));
+    assert.ok(!was.includes(range.RANGES[0]) && !was.includes(NAME));
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     assert.notEqual(config(), was);
     await kim.del(`${B}/cloud`).expect(200);
@@ -66,7 +67,7 @@ describe('the web server', () => {
     const ways = routes.filter((r) => JSON.stringify(r).includes('reverse_proxy'));
     assert.equal(ways.length, 1);
     const [m] = ways[0].match;
-    assert.deepEqual([ways[0].match.length, m.protocol, m.remote_ip.ranges, m.path, m.client_ip], [1, 'https', door.RANGES, door.PATHS, undefined]);
+    assert.deepEqual([ways[0].match.length, m.protocol, m.remote_ip.ranges, m.path, m.client_ip], [1, 'https', range.RANGES, door.PATHS, undefined]);
     assert.ok(!m.path.some((p) => ['/*', '/', '/login', '/api/*'].includes(p)));
     const set = JSON.stringify(ways[0]);
     assert.ok(set.includes('X-GC-Sender') && set.includes('{http.request.remote.host}'), 'it says who is connected');
@@ -92,7 +93,7 @@ describe('the web server', () => {
 
 describe('who is connected', () => {
   it('only the addresses of Claude get an answer; nobody can claim one', async () => {
-    for (const [ip, is] of [[CLAUDE, true], ['160.79.111.255', true], ['153.61.216.1', true], ['160.79.112.0', false], ['160.79.103.255', false], ['10.8.0.5', false], ['127.0.0.1', false], ['::1', false], [null, false], ['', false], ['x', false]]) assert.equal(door.fromClaude(ip), is, String(ip));
+    for (const [ip, is] of [[CLAUDE, true], ['160.79.111.255', true], ['153.61.216.1', true], ['160.79.112.0', false], ['160.79.103.255', false], ['10.8.0.5', false], ['127.0.0.1', false], ['::1', false], [null, false], ['', false], ['x', false]]) assert.equal(range.fromClaude(ip), is, String(ip));
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     const { path } = signIn.linkOf(kim.id);
     const ask = (ip, p = `/.well-known/oauth-protected-resource/mcp/${path}`) => supertest(w.app).get(p).set('Host', NAME).set('X-Forwarded-For', ip);
@@ -101,8 +102,8 @@ describe('who is connected', () => {
   });
   it('over the port of the server nobody can say who is connected, so nobody is let in', () => {
     const { sender } = require('../src/utils/doors');
-    assert.equal(door.fromClaude(sender({ socket: { gcDoor: 'port' }, ip: CLAUDE, headers: { 'x-forwarded-for': CLAUDE, 'x-gc-sender': CLAUDE } })), false);
-    assert.equal(door.fromClaude(sender({ socket: { gcDoor: 'caddy' }, ip: '127.0.0.1', headers: { 'x-gc-sender': CLAUDE } })), true);
+    assert.equal(range.fromClaude(sender({ socket: { gcDoor: 'port' }, ip: CLAUDE, headers: { 'x-forwarded-for': CLAUDE, 'x-gc-sender': CLAUDE } })), false);
+    assert.equal(range.fromClaude(sender({ socket: { gcDoor: 'caddy' }, ip: '127.0.0.1', headers: { 'x-gc-sender': CLAUDE } })), true);
   });
   it('what goes wrong under its name shuts out nobody', async () => {
     const block = require('../src/services/ipBlock');
