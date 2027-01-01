@@ -1181,6 +1181,12 @@ function makeGc(info) {
         const o = opts && typeof opts === 'object' ? opts : {};
         return hostCall('actions.run', { userId: o.userId, actionId: o.actionId, plugin: o.plugin, id: o.id, params: o.params, lang: o.lang, state: o.state, via: o.via, interactive: o.interactive });
       },
+      // how an action that answered { pending: true } to another plugin's run ended (since 1.389.0): runId of runQuickAction,
+      // result 'ok' | 'failed' | 'unknown', message? → { accepted }
+      report: (opts) => {
+        const o = opts && typeof opts === 'object' ? opts : {};
+        return hostCall('actions.report', { runId: o.runId, result: o.result, message: o.message });
+      },
     }),
     /**
      * notify(message, { severity }) or notify({ topic, title, body, priority, users, devices, silent, collapseKey, ttl, data, image })
@@ -1413,6 +1419,11 @@ async function handleCall(method, payload) {
       // runs one of the actions quickActions listed for that viewer (the host checked the id)
       if (typeof plugin.runQuickAction !== 'function') throw new Error('this plugin has no quick actions');
       return plugin.runQuickAction(payload, gc);
+    case 'actionResult':
+      // optional: how an action this plugin ran with gc.actions.run ended, when the run answered `pending`
+      // ({ runId, plugin, id, userId, result, message, at }); may come twice, the answer is ignored
+      if (typeof plugin.actionResult === 'function') await plugin.actionResult(payload, gc);
+      return {};
     case 'notifyAction':
       // optional: a person pressed a `callback` button of one of this plugin's pushes
       // ({ userId, notificationId, action, data }); called once per push and button, the answer is ignored

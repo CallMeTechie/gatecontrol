@@ -1102,6 +1102,8 @@ async function restoreBackup(backup) {
     // a network change on trial ends: what is in the backup counts (docs/feature-net-trial.md); not while one is being made
     require('./netTrial').mayRestore();
     require('./netTrial').dropAll();
+    // results of quick actions still to come: for accounts and plugins of before (docs/plugins.md "Results that come later")
+    require('./plugins/actionResults').dropAll();
     // Clear existing data in dependency order
     db.prepare('DELETE FROM route_peer_acl').run();
     db.prepare('DELETE FROM route_auth_otp').run();
