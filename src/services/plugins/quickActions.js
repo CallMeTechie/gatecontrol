@@ -18,6 +18,9 @@
 //     control / value: only when the app moved a control of the action's
 //     widget (the control's id and the validated value — a number for a
 //     stepper / slider, an option id for a choice); absent otherwise.
+//     runId: only for gc.actions.run — an answer { ok: true, pending: true }
+//     says the action is under way; the plugin reports how it ended with
+//     gc.actions.report (actionResults.js).
 //     target: 'on'|'off' only for a toggle that declares `targets: true`
 //     when the run asks for a state — the plugin sets that state (never
 //     flips); absent otherwise.
@@ -493,6 +496,15 @@ async function listOf(pluginId, user, lang) {
   return forViewer(p, user, sanitizeList(out)).map(({ household: _hh, ...a }) => ({ plugin: p.id, pluginName, ...a }));
 }
 
+/** Is the action still offered to this viewer? true | false, null when the plugin cannot say right now. */
+async function offers(pluginId, actionId, user, lang) {
+  const p = pluginById(pluginId);
+  if (!p) return null;
+  let out;
+  try { out = await runtime.call(p.id, 'quickActions', { user, lang: lang2(lang) }, HOOK_MS); } catch { return null; }
+  return forViewer(p, user, sanitizeList(out)).some((a) => a.id === actionId);
+}
+
 const VIA_PERSON = new Set(['app', 'notification']);
 
 /**
@@ -516,9 +528,10 @@ function controlValue(c, v) {
  *   the hook validated; without `control` the hook gets neither. state:
  *   'on'|'off', the state a toggle should end in (never with `control`) —
  *   `target` in the payload of a `targets` toggle, else the host's fallback
- *   (no run when already there, a flip when in the other state).
+ *   (no run when already there, a flip when in the other state). runId: of
+ *   gc.actions.run, for the hook only — never in the answer.
  * @returns {Promise<{status: number, body: object}>}
- *   200 { ok, message, state, widget, unchanged } · 400 invalid_state |
+ *   200 { ok, message, state, widget, unchanged, pending? } (pending: true — under way, not done) · 400 invalid_state |
  *   invalid_control | invalid_value · 404 not_found · 409 state_unknown |
  *   control_disabled (the listed control is disabled; nothing reaches the plugin) ·
  *   502 plugin_error · 504 timeout
@@ -565,10 +578,11 @@ async function run(pluginId, actionId, user, lang, opts = {}) {
     payload.control = c.id;
     payload.value = value;
   }
+  if (byPlugin && typeof opts.runId === 'string') payload.runId = opts.runId;
   let out;
   try { out = await runtime.call(p.id, 'runQuickAction', payload, runMs); } catch (e) { return fail(e); }
   if (!out || typeof out !== 'object' || Array.isArray(out)) return { status: 502, body: { ok: false, error: 'plugin_error' } };
-  return { status: 200, body: { ok: out.ok !== false, message: text(out.message, 120), state: state(out.state), widget: sanitizeWidget(out.widget), unchanged: false } };
+  return { status: 200, body: { ok: out.ok !== false, message: text(out.message, 120), state: state(out.state), widget: sanitizeWidget(out.widget), unchanged: false, ...(out.ok !== false && out.pending === true ? { pending: true } : {}) } };
 }
 
 function _setRunTimeoutForTest(ms) {
@@ -576,6 +590,6 @@ function _setRunTimeoutForTest(ms) {
 }
 
 module.exports = {
-  list, listOf, run, sanitize, sanitizeWidget, sanitizeDevice, sanitizeLook, sanitizeVerbs, sanitizeReading, sanitizeReadings, sanitizeValueRow, sanitizeBadge, sanitizeTimeline,
+  list, listOf, offers, run, sanitize, sanitizeWidget, sanitizeDevice, sanitizeLook, sanitizeVerbs, sanitizeReading, sanitizeReadings, sanitizeValueRow, sanitizeBadge, sanitizeTimeline,
   HOOK_MS, MAX_READINGS, TONES, RUN_MS, MAX_ACTIONS, MAX_CONTROLS, ACTION_ID_RE, CONTROL_ID_RE, DEVICE_ID_RE, VIA_PERSON, TOGGLE_STATES, MAX_VERB, BADGE_STATES, MAX_SEGMENTS, _setRunTimeoutForTest,
 };

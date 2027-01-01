@@ -138,6 +138,7 @@ module.exports = {
           let result;
           if (b.op === 'run') result = await gc.actions.run(b.opts);
           else if (b.op === 'get') result = await gc.actions.get(b.opts);
+          else if (b.op === 'report') result = await gc.actions.report(b.opts);
           else result = await gc.actions.list(b.opts);
           return { json: { ok: true, result } };
         } catch (e) { return { status: 400, json: { ok: false, code: e.code || null, error: e.message } }; }
@@ -330,8 +331,21 @@ module.exports = {
       ...('control' in payload || 'value' in payload ? { control: payload.control, value: payload.value } : {}),
       ...('target' in payload ? { target: payload.target } : {}),
     });
+    await gc.storage.set('quick-run-id', payload.runId || null);
+    // "quick-report": reports before it answers (tests/plugins_action_results.test.js)
+    const early = await gc.storage.get('quick-report');
+    if (early && payload.runId) await gc.storage.set('quick-reported', await gc.actions.report({ ...early, runId: payload.runId }));
     const r = await gc.storage.get('quick-result');
     return r === null || r === undefined ? { ok: true, message: 'ran ' + payload.id, state: 'on' } : r;
+  },
+
+  // results that come later (tests/plugins_action_results.test.js): kv "action-results" keeps every payload,
+  // "action-result-mode" throw makes the hook fail
+  async actionResult(payload, gc) {
+    const got = (await gc.storage.get('action-results')) || [];
+    got.push(payload);
+    await gc.storage.set('action-results', got);
+    if ((await gc.storage.get('action-result-mode')) === 'throw') throw new Error('broken on purpose');
   },
 
   // app tab (tests/plugins_app.test.js): hidden for the user ids in kv

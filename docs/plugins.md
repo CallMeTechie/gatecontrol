@@ -1099,6 +1099,7 @@ module.exports = {
   async publicRequest({ method, path, query, headers, user, token, body, url, originalUrl, proofUrl }, gc) {  // optional
     return { status: 200, json: {} };       // (`publicEndpoints`, since 1.211.0) — see "Public endpoints"
   },
+  async actionResult({ runId, plugin, id, userId, result, message, at }, gc) {}, // optional (`actions`, since 1.391.0) — see "Results that come later"
   async devicesChanged({ removed, added }, gc) {},  // optional (`devices`, since 1.322.0): devices revoked / added (see "Devices")
   async groupsChanged({ changes }, gc) {},  // optional (`groups`): batched group changes (see "Groups")
   async groupUsage({ groupId, successorUserId }, gc) {  // optional (`groups`): what the plugin keeps for a group
@@ -1142,6 +1143,7 @@ module.exports = {
 | `gc.actions.list({ userId, lang, interactive, withWidget })` | the quick actions the *other* plugins offer to that user → `[{ actionId, plugin, pluginName, id, label, title, subtitle, icon, kind, state, needsConfirm, confirmWhen, verbs, targets, device, widget? }]` (`actions`; `actionId`, `label`, `needsConfirm`, `confirmWhen` since 1.180.0; `withWidget: true` adds `widget` — the device values — since 1.181.0) — see "Running other plugins' quick actions" |
 | `gc.actions.get({ userId, actionId, lang, interactive, withWidget })` | one of them (`'<plugin>/<id>'`, or `plugin` + `id`) exactly as `list` answers it, or `null` when that plugin does not offer it to the user — asks only that plugin's hook (`actions`, since 1.181.0) — see "Device values" |
 | `gc.actions.run({ userId, actionId, params, via, interactive, lang })` | run one of them as that user (`interactive: true`: a person tapped it in this plugin, needs `actions: { interactive: true }`) — `actionId` `'<plugin>/<id>'` from the list (or `plugin` + `id`), `params.state` (`'on'`/`'off'`, optional; or `state`) the state a toggle should end in → `{ ok, result, code, message, state, unchanged }` (`code` when not `ok`; `actions`, ≤ 60 runs per minute; `actionId`, `params`, `via`, `result`, `code` since 1.180.0, before ≤ 60 per hour) |
+| `gc.actions.report({ runId, result, message })` | how a quick action of this plugin ended that answered `pending: true` to `gc.actions.run` of another one: `result` `'ok'` \| `'failed'` \| `'unknown'` → `{ accepted }` (since 1.391.0; `permissions.portal`) — see "Results that come later" |
 | `gc.notify(message, { severity })` | activity log + webhooks, and a push on `plugin:<id>:default` (`notify`, ≤ 30/h or `perHour`) — see "Notifications" |
 | `gc.notify({ topic, title, body, priority, users, collapseKey, ttl, data, image })` | push on a declared `notifyTopics` topic (+ activity row) → `{ pushed, id }`; `image` `{ data, mime }` or `{ mediaId }` — see "Pictures" |
 | `gc.notify({ topic: <chat topic>, title, body, users, conversation, sender, … })` | a chat notification (`notifyTopics[].chat`) → `{ pushed, id, skipped }` — see "Chat notifications" |
@@ -5564,10 +5566,11 @@ async quickActions({ user, lang }, gc) {
     { id: 'scene:evening', title: 'Abend', kind: 'button', confirm: true },
   ];
 },
-async runQuickAction({ user, lang, id, via, automation, control, value, target }, gc) {
+async runQuickAction({ user, lang, id, via, automation, control, value, target, runId }, gc) {
   // via: 'app' | 'notification' | '<plugin id>' (gc.actions.run); automation: true only for gc.actions.run without interactive
   // control / value: only when the app moved a control of the action's widget (see "Widgets")
   // target: 'on' | 'off' only for a toggle declaring targets: true (see "Target states")
+  // runId: only for gc.actions.run — answer { ok: true, pending: true } when it is not done yet (see "Results that come later")
   return { ok: true, message: 'Licht eingeschaltet', state: 'on' };   // state optional (new toggle state)
 },
 ```
@@ -5623,7 +5626,8 @@ async runQuickAction({ user, lang, id, via, automation, control, value, target }
   plugin says `ok: false`, `message` ≤ 120 characters (or `null`), `state`
   `on`/`off` (or `null`), `widget` like a listed one (or `null`),
   `unchanged` `false` (`true` only when the host skipped a run with `state`,
-  see "Target states"). Every run is an activity log entry
+  see "Target states"); `pending: true` is added (only then there) when the
+  plugin says so: the action is under way, not done. Every run is an activity log entry
   `plugin_quick_action` (info, details
   `{ plugin, action, userId, ok, via, control?, state?, unchanged? }` — no
   text of the plugin, no value).
@@ -5655,7 +5659,7 @@ POST /api/v1/client/actions/:plugin/:id        (≤ 30 runs per minute and token
   body { source?: 'app' | 'notification',      (default 'app'; → via of runQuickAction)
          control?: string, value?: number | string,   (a control of the widget, see "Widgets")
          state?: 'on' | 'off' }                (the state a toggle should end in, see "Target states")
-  200 { ok, message, state, widget, unchanged }
+  200 { ok, message, state, widget, unchanged, pending? }   (pending: true — under way, not done yet)
   400 { ok: false, error: 'invalid_source' }   source not 'app' / 'notification'
   400 { ok: false, error: 'invalid_state' }    state not 'on' / 'off', on a button, or with control
   400 { ok: false, error: 'invalid_control' }  control is not a control of the action's widget
@@ -6153,6 +6157,69 @@ const car = await gc.actions.get({ userId: 7, actionId: 'gatecontrol-fahrzeuge/l
 * **Errors** (thrown): `ERR_ACTIONS_DENIED` (no `permissions.actions`, or
   `interactive: true` without `{ interactive: true }`),
   `ERR_INVALID` (also a non-boolean `withWidget`), `ERR_RATE_LIMIT` (runs only).
+
+### Results that come later
+
+Since 1.391.0. Some actions are only accepted when `runQuickAction` answers: a
+car is told to lock and says a minute later whether it did. The plugin that
+runs the action answers `pending: true` and reports later how it ended; the
+plugin that asked puts that into its own log (e.g. the log of a rule).
+
+```js
+// the plugin that runs the action
+async runQuickAction({ user, id, runId }, gc) {
+  sendToCar(id, { runId });                                    // remember runId (own table, for a restart)
+  return { ok: true, pending: true, message: 'Befehl unterwegs' };
+},
+// … when it knows (gc.actions.report is missing before 1.391.0):
+const { accepted } = await gc.actions.report({ runId, result: 'failed', message: 'Das Auto meldet: nicht verriegelt' });
+
+// the plugin that asked
+const r = await gc.actions.run({ userId: 7, actionId: 'gatecontrol-fahrzeuge/lock:42', params: { state: 'on' } });
+// { ok: true, pending: true, runId: '5f0c…', result: { … }, message: 'Befehl unterwegs', … }
+async actionResult({ runId, plugin, id, userId, result, message, at }, gc) {
+  // result 'ok' | 'failed' | 'unknown'; message ≤ 120 characters or null; at ISO
+},
+```
+
+* **Who reports tells the person.** A plugin that answers `pending` must
+  itself tell the person when the action fails later (its own notification
+  topic). The plugin that asked only writes its log and sends nothing:
+  otherwise the same failure arrives twice.
+* **`pending` is not "done".** Whoever runs an action — a rule, a chat, an
+  app, the KI-Assistent or Claude Code if they run actions one day — says
+  "under way" (`unterwegs`) and never "done" on such an answer. GateControl's
+  activity log says `(pending)` instead of `(ok)`.
+* **`runId`**: `runQuickAction` gets one for every run through
+  `gc.actions.run` (also an interactive one), never for a tap in an app or
+  the button of a push. The caller gets it only together with
+  `pending: true`. It is known to these two plugins only: GateControl gives
+  it to no browser and no app and writes it into no log. Do the same.
+* **`pending: true` without `runId`**: no result will come — too many open
+  runs (100 per pair of plugins). Treat it like a result that never arrived.
+* **`report({ runId, result, message? })`** → `{ accepted }`. Needs no
+  permission of its own (`permissions.portal`, like quick actions). Only the
+  plugin that runs the action can report, once, within **2 hours** of its
+  answer; also before it answered. Everything else answers
+  `accepted: false`, without saying why. `message` is text: one line, no
+  control or invisible characters, cut to 120. Malformed arguments →
+  `ERR_INVALID`.
+* **`actionResult`**: called when the asking plugin runs, else once it runs
+  again (tried every minute; a plugin that does not answer makes its other
+  results wait for the next minute). A hook that fails is tried five times, so the
+  same result may come twice. It can come before `run` has been written to
+  your log: keep a result whose `runId` you do not know yet for a moment.
+  A `runId` you no longer know (the rule was deleted) is nothing to report;
+  return without an error. Show `message` as text, never as HTML.
+* **Ends without a word**: when the person's account is gone or disabled, the
+  asking plugin may no longer run actions, or the person is no longer
+  offered this action, the result is dropped. The reporting plugin does not
+  learn of it. Without a result after 2 hours the outcome is unknown.
+* Open runs survive a restart. They end when either plugin is removed and
+  when a backup is restored, and are in no backup.
+* **Activity log**: one entry `plugin_automation_result` (warning unless
+  `ok`) with details `{ plugin: '<caller>', target, action, userId, result }`
+  — no text of the plugin.
 
 ## App (permissions.app, ui.app, client API)
 
@@ -7239,7 +7306,8 @@ install (`plugin_installed`) · update (`plugin_updated`) · enable/disable
 · access targets (`plugin_target_changed`) · a setup notice marked as done
 (`plugin_notice_done`) · plugin notifications
 (`plugin_notice`) · quick actions run from an app (`plugin_quick_action`) ·
-quick actions run by another plugin (`plugin_automation`) ·
+quick actions run by another plugin (`plugin_automation`), how they ended when
+that came later (`plugin_automation_result`) ·
 kiosk users marked/unmarked (`kiosk_user_allowed`/`kiosk_user_disallowed`,
 only when something changed) · services called by another plugin
 (`plugin_service`) · media quota changed (`plugin_media_quota`) · "Plugin-Medien

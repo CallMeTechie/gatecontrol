@@ -9,7 +9,8 @@
 const { getDb } = require('../db/connection');
 const logger = require('../utils/logger');
 const { withCaddySync } = require('./routesSync');
-const { restoreRouteRow } = require('./routesRollback');
+const rowsUndo = require('./rowsUndo');
+const { inTurn } = require('./inTurn');
 const { parseHstsDefault, normalizeHstsDefault, hstsOfRoute, hstsDefaultToFields, validateTlsMinVersion, normalizeWafDefault, parseWafDefault, wafModeChanged } = require('./routesValidation');
 
 // ─── Host aliases (docs/feature-security-options.md §A) ──
@@ -271,24 +272,21 @@ function assertNoUdpBehindGateway(rows, target) {
 
 /**
  * Re-target routes (one transaction) and run exactly one Caddy sync; on sync
- * failure every route row is restored from its snapshot and `extraRollback`
- * runs in the same transaction. Returns the snapshots.
+ * failure what was written is taken back. hosts / domains: what `extraWrite`
+ * changes besides the routes. Returns the rows as they were.
  */
-async function retarget(db, routeIds, target, { beforeRows, extraWrite, extraRollback, label }) {
+async function retarget(db, routeIds, target, { beforeRows, extraWrite, hosts, domains, label }) {
   const snapshots = beforeRows || (routeIds.length
     ? db.prepare(`SELECT * FROM routes WHERE id IN (${routeIds.map(() => '?').join(',')})`).all(...routeIds)
     : []);
+  const undo = rowsUndo.begin(db, { routes: snapshots.map((r) => r.id), hosts, domains });
   db.transaction(() => {
     if (extraWrite) extraWrite();
     rewriteTargets(db, snapshots.map((r) => r.id), target);
   })();
+  undo.written();
   if (snapshots.length === 0) return snapshots;
-  await withCaddySync(syncToCaddy, () => {
-    db.transaction(() => {
-      for (const row of snapshots) restoreRouteRow(db, row.id, row);
-      if (extraRollback) extraRollback();
-    })();
-  }, label);
+  await withCaddySync(syncToCaddy, () => undo.back(), label);
   return snapshots;
 }
 
@@ -642,7 +640,7 @@ async function applyGateway(domainId, input) {
   await retarget(db, rows.map((r) => r.id), target, {
     beforeRows: rows,
     extraWrite: () => setZone.run(target.kind, target.peer_id, target.pool_id, zone.id),
-    extraRollback: () => setZone.run(zone.gateway_kind, zone.gateway_peer_id, zone.gateway_pool_id, zone.id),
+    domains: [zone.id],
     label: 'zone gateway apply',
   });
 
@@ -723,6 +721,7 @@ async function updateDefaults(domainId, {
     updated_at = datetime('now') WHERE id = ?`);
   const nowIso = new Date().toISOString();
 
+  const undo = rowsUndo.begin(db, { routes: [...snapshots.keys()], domains: [zone.id] });
   db.transaction(() => {
     setZone.run(nextExternal, nextHstsJson, nextTlsMin, nextWafJson, zone.id);
     for (const r of hstsRows) {
@@ -745,12 +744,8 @@ async function updateDefaults(domainId, {
   // The TLS profile lives in the Caddy server config (tls_connection_policies)
   // → one sync, same rollback as the HSTS/WAF apply.
   if (snapshots.size > 0 || tlsChanged) {
-    await withCaddySync(syncToCaddy, () => {
-      db.transaction(() => {
-        for (const row of snapshots.values()) restoreRouteRow(db, row.id, row);
-        setZone.run(zone.default_external_enabled, zone.hsts_default, prevTlsMin, zone.waf_default, zone.id);
-      })();
-    }, snapshots.size > 0 ? 'zone defaults apply' : 'zone tls profile');
+    undo.written();
+    await withCaddySync(syncToCaddy, () => undo.back(), snapshots.size > 0 ? 'zone defaults apply' : 'zone tls profile');
   }
   if (tlsChanged) {
     try {
@@ -923,6 +918,9 @@ function reconcile() {
   return summary;
 }
 
+/** Every web address of a domain, for what changes all of them. */
+const routesOfZone = (zoneId) => getDb().prepare('SELECT r.id FROM routes r JOIN service_bundles b ON b.id = r.bundle_id WHERE b.domain_id = ?').all(Number(zoneId) || 0).map((r) => r.id);
+
 module.exports = {
   httpError,
   resolveZone,
@@ -951,7 +949,7 @@ module.exports = {
   getZone,
   getHost,
   getEntry,
-  applyGateway,
-  updateDefaults,
+  applyGateway: inTurn(routesOfZone, applyGateway),
+  updateDefaults: inTurn(routesOfZone, updateDefaults),
   reconcile,
 };

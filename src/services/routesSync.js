@@ -15,6 +15,10 @@ const logger = require('../utils/logger');
  *      back the way it was, then re-throw the original sync error so
  *      the API caller sees "sync failed", not "rollback succeeded".
  *
+ * syncToCaddy gives false, without an error, when the web server could not be
+ * asked or belongs to another instance. Nothing is rolled back then: what was
+ * stored stays, and caddySync.noted() tells the caller and tries on.
+ *
  * Rollback failures are LOGGED but do NOT replace the sync error in
  * the propagation chain — the caller cares about the sync failure;
  * the rollback failure is a secondary inconsistency for ops to
@@ -25,8 +29,9 @@ const logger = require('../utils/logger');
  * with fake functions and no module mocking.
  */
 async function withCaddySync(syncFn, rollback, label = 'route mutation') {
+  let result;
   try {
-    await syncFn();
+    result = await syncFn();
   } catch (err) {
     try {
       await rollback(err);
@@ -36,8 +41,14 @@ async function withCaddySync(syncFn, rollback, label = 'route mutation') {
         'Rollback failed after Caddy sync error — DB may be inconsistent with Caddy',
       );
     }
+    // the web server may have taken it all the same (its answer came too late), and it may start anew before the next change
+    try {
+      require('./caddyConfig').persistStored();
+      require('./caddySync').noted(false);
+    } catch (e) { logger.warn({ err: e.message, label }, 'the web server is not looked at again by itself'); }
     throw err;
   }
+  if (result === false) require('./caddySync').noted(false);
 }
 
 // Answer budget of a delete (config.caddy.answerBudgetMs): resolves true when

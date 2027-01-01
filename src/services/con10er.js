@@ -922,13 +922,10 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
 
   // 3. apply in the database (snapshots for the rollback)
   const routesSvc = require('./routes');
-  const { restoreRouteRow, reinsertRouteRow } = require('./routesRollback');
-  const snapshots = [];
+  const undo = require('./rowsUndo').begin(db, { routes: [...applicable.filter((p) => p.existing).map((p) => p.existing.id), ...deletes.map((r) => r.id)] });
   const created = [];
-  const authSnapshots = new Map();
   const deleted = [];
   const applied = [];
-  const authOf = (id) => db.prepare('SELECT * FROM route_auth WHERE route_id = ?').get(id) || null;
   for (const plan of applicable) {
     const c = plan.cols;
     try {
@@ -953,8 +950,6 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
         plan.res.ui_url = uiUrl(row.id);
       } else {
         const id = plan.existing.id;
-        snapshots.push(plan.existing);
-        authSnapshots.set(id, authOf(id));
         db.prepare(`UPDATE routes SET domain = @domain, route_type = @route_type, target_kind = 'gateway', target_peer_id = @target_peer_id,
             target_pool_id = NULL, original_peer_id = NULL, target_lan_host = @target_lan_host, target_lan_port = @target_lan_port,
             target_port = @target_port, l4_protocol = @l4_protocol, l4_listen_port = @l4_listen_port, l4_tls_mode = @l4_tls_mode,
@@ -980,39 +975,21 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
     }
   }
   for (const row of deletes) {
-    deleted.push({ row, rules: require('./accessRules').listRules('route', row.id), auth: authOf(row.id) });
+    deleted.push({ row });
     db.transaction(() => {
       db.prepare('DELETE FROM routes WHERE id = ?').run(row.id);
       require('./accessRules').deleteForTarget('route', row.id);
     })();
   }
 
+  undo.written({ routes: created });
+
   // 4. one Caddy sync for all of it
   const changed = applied.length > 0 || deleted.length > 0;
   if (changed) {
     const { withCaddySync } = require('./routesSync');
-    const restoreAuth = (id, snap) => {
-      db.prepare('DELETE FROM route_auth WHERE route_id = ?').run(id);
-      if (snap) {
-        const cols = Object.keys(snap).filter((k) => k !== 'id');
-        db.prepare(`INSERT INTO route_auth (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((k) => snap[k]));
-      }
-    };
     try {
-      await withCaddySync(() => require('./caddyConfig').syncToCaddy(), () => {
-        db.transaction(() => {
-          for (const id of created) {
-            db.prepare('DELETE FROM route_auth WHERE route_id = ?').run(id);
-            db.prepare('DELETE FROM routes WHERE id = ?').run(id);
-          }
-          for (const snap of snapshots) { restoreRouteRow(db, snap.id, snap); restoreAuth(snap.id, authSnapshots.get(snap.id)); }
-          for (const d of deleted) {
-            reinsertRouteRow(db, d.row);
-            require('./accessRules').restoreRules(d.rules);
-            if (d.auth) restoreAuth(d.row.id, d.auth);
-          }
-        })();
-      }, 'con10er routes');
+      await withCaddySync(() => require('./caddyConfig').syncToCaddy(), () => undo.back(), 'con10er routes');
     } catch (err) {
       logger.error({ err: err.message, installationId }, 'con10er: Caddy sync failed — every change of this request rolled back');
       for (const plan of applied) {
@@ -1148,5 +1125,5 @@ module.exports = {
   API_LEVEL, API_LEVEL_MIN, CAPABILITIES, IntegrationError, isUuid,
   register, touchInstallation, info,
   listGateways, createGateway, patchGateway, deleteGateway, checkGateway, gatewayRow, formatGateway, requestsPerMinute,
-  putRoutes, getRoutes, normalizeSpec, certificates, retryCertificate, accessLog, installationHash,
+  putRoutes: require('./inTurn').inTurn((installationId) => getDb().prepare('SELECT id FROM routes WHERE managed_by = ?').all(installationId).map((r) => r.id), putRoutes), getRoutes, normalizeSpec, certificates, retryCertificate, accessLog, installationHash,
 };
