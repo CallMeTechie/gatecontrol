@@ -5531,6 +5531,13 @@ const migrations = [
       ALTER TABLE mcp_accesses ADD COLUMN cloud_path TEXT;`,
     detect: (db) => hasColumn(db, 'mcp_accesses', 'cloud_path') && ['mcp_cloud', 'mcp_cloud_links', 'mcp_cloud_codes', 'mcp_cloud_tokens'].every((t) => tableExists(db, t)),
   },
+  {
+    version: 204,
+    name: 'plugin_media_gone_parked',
+    // the name an old copy has while it is looked whether the file is at its new place (services/plugins/mediaAreas.js removeOld)
+    sql: 'ALTER TABLE plugin_media_gone ADD COLUMN parked TEXT;',
+    detect: (db) => hasColumn(db, 'plugin_media_gone', 'parked'),
+  },
 ];
 
 module.exports = { migrations };

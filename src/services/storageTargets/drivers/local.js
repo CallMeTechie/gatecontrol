@@ -41,11 +41,17 @@ function create(cfg) {
     return fs.createReadStream(f, range ? { start: range.start, end: range.end } : {});
   }
 
+  /** Which folder it is now: another disk may be mounted there at any time. */
+  async function where() { try { const st = await fs.promises.stat(root); return `${st.dev}:${st.ino}`; } catch { return null; } }
+
   async function head(key) {
     try {
       const st = await fs.promises.stat(full(key));
       return st.isFile() ? { size: st.size, mtime: st.mtimeMs } : null;
-    } catch { return null; }
+    } catch (e) {
+      if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null;
+      throw StorageError.from(e); // not „it is not there“
+    }
   }
 
   async function remove(key) {
@@ -128,7 +134,7 @@ function create(cfg) {
     if (!st.isDirectory()) throw new StorageError('not_found', 'not a folder');
   }
 
-  return { kind: 'local', ranges: true, files: true, put, get, head, remove, move, copy, list, space, prepare };
+  return { kind: 'local', ranges: true, files: true, where, put, get, head, remove, move, copy, list, space, prepare };
 }
 
 module.exports = { create };
