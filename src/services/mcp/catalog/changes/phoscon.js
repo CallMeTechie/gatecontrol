@@ -2,8 +2,8 @@
 
 // Which web addresses and ports lead to Phoscon (deCONZ) of a gateway. While it takes new apps for a minute, whoever gets
 // there can keep the Zigbee devices for good: so every way counts, by what it leads to and not by how it was made, and one
-// nobody can judge counts as well, but is called what it is. Not seen: a second address of the gateway (LAN and Wi-Fi at
-// once), for it reports only one.
+// nobody can judge counts as well, but is called what it is. An older gateway reports only one of its addresses: a
+// way over the other one is not seen then.
 
 const ipaddr = require('ipaddr.js');
 const { getDb } = require('../../../../db/connection');
@@ -55,9 +55,8 @@ function waysTo(id) {
   const members = (x) => db.prepare('SELECT peer_id FROM gateway_pool_members WHERE pool_id = ?').all(x).map((m) => m.peer_id);
   const here = gateway(id);
   const home = net.homeOf(id).map(Number);
-  let reported = null;
-  try { reported = JSON.parse(here.last_health || '{}').telemetry.lan_ip; } catch { reported = null; }
-  const lan = new Set([here.lan_ip, reported].map(ip).filter(Boolean));
+  const atHome = (x) => net.gatewayAddresses(x.last_health, x.lan_ip);
+  const lan = new Set(atHome(here));
   const vpn = new Set(addressOf(id).map(ip).filter(Boolean));
   // surely another house: both told their networks, and none is the same
   const nets = net.gatewaySubnets(here.last_health);
@@ -72,7 +71,7 @@ function waysTo(id) {
       if (!lan.has(at)) return null;
       if (via === null || via.some((x) => home.includes(x))) return { unclear: null };
       // a gateway of its own at this address: another house
-      return via.some((x) => ip(gateway(x).lan_ip) !== at) ? { unclear: 'house' } : null;
+      return via.some((x) => !atHome(gateway(x)).includes(at)) ? { unclear: 'house' } : null;
     }
     // nobody looks the name up here: it may be this gateway
     return via === null || via.some((x) => !elsewhere(x)) ? { unclear: 'name' } : null;
