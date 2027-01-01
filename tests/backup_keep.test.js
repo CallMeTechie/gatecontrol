@@ -489,6 +489,29 @@ describe('devices, people and entries that are the same today', () => {
       assert.equal(with_({ password_hash: '!' }), false);
     });
 
+    it('a device that is somebody else\'s today: by the file it goes back, but without what it may reach', async () => {
+      const [eva, ute] = [user('eva'), user('ute')];
+      const [d, other] = [device('tablet'), device('handy')];
+      db.prepare('UPDATE peers SET user_id = ?, last_user_id = ?').run(eva, eva);
+      const ip = (id) => row('SELECT allowed_ips AS i FROM peers WHERE id = ?', id).i.split('/')[0];
+      const r = entry('a.example.com');
+      const l = entry('b.example.com');
+      db.prepare('UPDATE routes SET acl_enabled = 1 WHERE id = ?').run(r);
+      for (const id of [d, other]) db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(r, id);
+      db.prepare("UPDATE routes SET ip_filter_enabled = 1, ip_filter_mode = 'whitelist', ip_filter_rules = ? WHERE id = ?").run(JSON.stringify([d, other].map((id) => ({ type: 'ip', value: ip(id) }))), l);
+      const file = await copy();
+      require('../src/services/deviceGrants').assign([d], ute);
+      assert.deepEqual(look(file).owners, ['tablet']);
+      const reach = (id) => [row('SELECT COUNT(*) AS n FROM route_peer_acl WHERE peer_id = ?', id).n, JSON.parse(row('SELECT ip_filter_rules AS x FROM routes WHERE id = ?', l).x).some((x) => x.value === ip(id))];
+      await backup.restoreBackup(file);
+      assert.deepEqual([row('SELECT user_id AS u, last_user_id AS l FROM peers WHERE id = ?', d), reach(d), reach(other)], [{ u: eva, l: eva }, [0, false], [1, true]]);
+      // nobody's by the file: with whom it was last is not forgotten, so the next person does not get it either
+      file.data.peers.find((p) => p.name === 'handy').user_id = null;
+      require('../src/services/deviceGrants').assign([other], ute);
+      await backup.restoreBackup(file);
+      assert.deepEqual([row('SELECT user_id AS u, last_user_id AS l FROM peers WHERE id = ?', other), reach(other)], [{ u: null, l: ute }, [0, false]]);
+    });
+
     it('a number is nobody: what names a person by it goes, or belongs to nobody, when it is somebody else now', async () => {
       const ben = user('ben');
       const file = await copy();
