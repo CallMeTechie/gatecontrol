@@ -131,13 +131,18 @@ module.exports = (ctx) => {
       step('… and it is on with new keys', await until(page, (x) => { const e = document.querySelector(x); return !!e && e.getAttribute('aria-checked') === 'true'; }, again) && await soon(() => on(S.phone)) && key() !== was);
 
       // ── A backup: what was locked since gets in again. Only asked, not put in ──
+      const rule = withDb((db) => Number(db.prepare("INSERT INTO access_rules (target_type, target_id, mode, schedule, label) VALUES ('peer', ?, 'block', 'Mo 00:00-00:01', 'e2e')").run(S.nas).lastInsertRowid));
       await page.goto(BASE + '/settings/gefahr');
-      await page.setInputFiles('#st-rs-file', { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 5, created_at: '2026-01-01T00:00:00.000Z', data: { peers: [], routes: [], settings: [], webhooks: [] } })) });
+      await page.setInputFiles('#st-rs-file', { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 5, created_at: '2026-01-01T00:00:00.000Z', data: { peers: [{ name: 'e2e-old', public_key: 'e2e-old-key', allowed_ips: '10.8.0.240/32', enabled: 1 }], routes: [], settings: [], webhooks: [] } })) });
       await until(page, () => !document.getElementById('st-rs-go').hidden);
+      step('… whose time rules find nobody in it is named', await page.$eval('.st-rules-line', (e) => /nas/i.test(e.textContent)).catch(() => false));
+      await page.locator('#st-rs-preview').scrollIntoViewIfNeeded();
+      await shot(page, 'device-access-backup-preview');
       await page.click('#st-rs-go');
       step('putting in a backup says that devices locked since get in again', /(locked or deleted since|gesperrte oder gelöschte Geräte)/.test(await asks(page)));
       await shot(page, 'device-access-backup');
       await page.keyboard.press('Escape');
+      withDb((db) => db.prepare('DELETE FROM access_rules WHERE id = ?').run(rule));
 
       // ── To another person: without what it may reach ──
       const list = withDb((db) => { const r = Number(db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, acl_enabled) VALUES (?, '10.8.0.203', 8010, 1, 'http', 1)").run(LOST).lastInsertRowid); db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(r, S.phone); return r; });
