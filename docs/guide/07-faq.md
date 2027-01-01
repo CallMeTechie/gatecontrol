@@ -433,6 +433,19 @@ connected accounts of your users afterwards.
 **Check:** under “Local backup files” the newest backup has no ⚠; for the
 off-site target “Test restore” reports no warning.
 
+### “Files are missing” at a storage target
+
+Once a week GateControl checks whether all encrypted files are still on the
+storage target. What is missing there and still on the server is uploaded
+again. Nothing is deleted.
+
+- **“… are neither on the storage target nor on this server”:** click **Show
+  the names**. Put the files back in the same place from a backup of your NAS
+  and click **Check now**.
+- **“Is the right disk mounted?”:** GateControl does not find a single file
+  there. Check the disk first. Only click **The disk is right, upload again**
+  when it really is the right one.
+
 ### Off-site backup to a NAS behind the VPN
 
 Message when testing an off-site backup target, e.g. `WebDAV PROPFIND failed:

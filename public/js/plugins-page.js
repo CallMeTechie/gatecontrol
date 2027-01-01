@@ -1765,6 +1765,7 @@
     if (a.state === 'unreachable') return pill(t('plugins.areas.st_unreachable'), 'crit', true);
     if (a.state === 'moving') return pill(t('plugins.areas.st_moving', { done: a.moving.done, total: a.moving.total }), 'blue', true);
     if (a.state === 'pending') return pill(t('plugins.areas.st_pending', { count: a.pending.count }), 'warn', true);
+    if (a.check && (a.check.none || a.check.lost)) return pill(t('plugins.areas.st_missing'), 'warn', true);
     return pill(t(a.target.id == null ? 'plugins.areas.st_server' : 'plugins.areas.st_ok'), 'good', true);
   }
 

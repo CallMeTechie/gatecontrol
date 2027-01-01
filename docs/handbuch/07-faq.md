@@ -537,6 +537,19 @@ sieh danach die Passkeys und verbundenen Konten deiner Benutzer durch.
 **Prüfen:** Unter „Lokale Backup-Dateien“ steht beim neuesten Backup kein ⚠;
 beim Ziel außer Haus meldet „Wiederherstellung testen“ keine Warnung.
 
+### „Dateien fehlen“ bei einem Speicherziel
+
+GateControl sieht einmal in der Woche nach, ob alle verschlüsselten Dateien
+noch auf dem Speicherziel liegen. Was dort fehlt und noch auf dem Server ist,
+lädt es neu hoch. Gelöscht wird dabei nichts.
+
+- **„… liegen weder auf dem Speicherziel noch auf diesem Server“:** Klicke auf
+  **Namen ansehen**. Hole die Dateien aus einer Sicherung deiner NAS zurück an
+  dieselbe Stelle und klicke auf **Jetzt prüfen**.
+- **„Ist das richtige Laufwerk eingehängt?“:** GateControl findet dort keine
+  einzige Datei. Prüfe zuerst das Laufwerk. Klicke erst dann auf **Laufwerk ist
+  richtig, neu hochladen**, wenn es wirklich das richtige ist.
+
 ### Offsite-Backup auf eine NAS hinter dem VPN
 
 Meldung beim Testen eines Ziels „Backups außer Haus“, z. B. `WebDAV PROPFIND

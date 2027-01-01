@@ -9006,6 +9006,7 @@
   "plugins.areas.retired_hint": "Das Speicherziel ist seit {{at}} stillgelegt. Neue Dateien bleiben auf diesem Server.",
   "plugins.areas.retired_only": "{{count}} Dateien ({{size}}) lagen nur dort und lassen sich gerade nicht öffnen.",
   "plugins.areas.err_retired": "Dieses Speicherziel ist stillgelegt.",
+  "plugins.areas.st_missing": "Dateien fehlen",
   "plugins.areas.check_at": "Zuletzt geprüft {{at}}",
   "plugins.areas.check_never": "Noch nicht geprüft, ob alle Dateien auf dem Speicherziel liegen",
   "plugins.areas.check_now": "Jetzt prüfen",

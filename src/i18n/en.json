@@ -9006,6 +9006,7 @@
   "plugins.areas.retired_hint": "The storage target has been retired since {{at}}. New files stay on this server.",
   "plugins.areas.retired_only": "{{count}} files ({{size}}) were only there and cannot be opened right now.",
   "plugins.areas.err_retired": "This storage target is retired.",
+  "plugins.areas.st_missing": "Files are missing",
   "plugins.areas.check_at": "Last checked {{at}}",
   "plugins.areas.check_never": "Not checked yet whether all files are on the storage target",
   "plugins.areas.check_now": "Check now",
