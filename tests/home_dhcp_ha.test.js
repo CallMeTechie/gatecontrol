@@ -455,6 +455,9 @@ describe('two gateways of one home hand out addresses', () => {
     for (const [at, seen, n] of [[Date.now() - 60000, false, 0], [Date.now() + 60000, true, 0], [Date.now() + 60000, false, 1]]) { look(at, seen); assert.equal(kinds().length, n); }
     const [first, last] = keysOf();
     assert.ok(first === last && first > 0);
+    await new Promise((r) => { setTimeout(r, 100); });
+    const notes = db.prepare("SELECT event_type, collapse_key FROM notifications WHERE collapse_key LIKE 'dhcp-twice:%' ORDER BY id").all();
+    assert.ok(notes.length && notes.at(-1).collapse_key === `dhcp-twice:${first}`, JSON.stringify(notes));
     together();
   });
 
