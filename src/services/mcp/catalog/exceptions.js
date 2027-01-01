@@ -23,6 +23,8 @@ const LOCKED = Object.freeze([
 
 /** Not callable this way; what replaces it, if anything, comes with later parts. */
 const OTHER = Object.freeze({
+  // decided: only a person does this, on the page
+  by_hand: ['POST /settings/restore', 'POST /settings/restore/preview', 'DELETE /settings/autobackup/:filename', 'DELETE /settings/backup/pre-migration/:name', 'POST /settings/clear-logs'],
   // a file: it goes to the computer, not through the model (part E: a claim ticket)
   file: ['GET /gateways/:id/radio/zigbee/backups/:backup', 'GET /gateways/:id/update-sh', 'GET /logs/access/export', 'GET /logs/activity/export', 'GET /logs/events/export', 'GET /logs/server/export',
     'GET /peers/:id/support-bundles/:bundleId/download', 'GET /settings/autobackup/download/:filename', 'GET /settings/backup', 'GET /settings/backup/pre-migration/:name', 'GET /storage-targets/:id/lost.csv', 'GET /system/update-sh'],

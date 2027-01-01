@@ -225,11 +225,7 @@ function surplus(files, keep) {
  * Enforce retention limit — delete what surplus() names
  */
 function enforceRetention() {
-  const cfg = getSettings();
-  // one made before Claude Code got access for a while stays a week longer than that
-  let kept = new Set();
-  try { kept = require('./mcp/grants').backups(); } catch (err) { logger.warn({ error: err.message }, 'Backups of an access for a while not known, nothing deleted'); return; }
-  const toDelete = surplus(filesWithInfo().filter((f) => !kept.has(f.filename)), cfg.retention);
+  const toDelete = doomed(filesWithInfo());
   if (toDelete.length) {
     for (const f of toDelete) {
       try {
@@ -241,6 +237,16 @@ function enforceRetention() {
     }
   }
 }
+
+/** What the limit takes of these files (newest first). */
+function doomed(files) {
+  // one made before Claude Code got access for a while stays a week longer than that
+  let kept = new Set();
+  try { kept = require('./mcp/grants').backups(); } catch (err) { logger.warn({ error: err.message }, 'Backups of an access for a while not known, nothing deleted'); return []; }
+  return surplus(files.filter((f) => !kept.has(f.filename)), getSettings().retention);
+}
+/** What goes when one more is made, and that one can be read and is complete. */
+const goesWithNext = () => doomed([{ filename: 'next', incomplete: [] }, ...filesWithInfo()]);
 
 /**
  * List backup files sorted by modification time (newest first)
@@ -414,6 +420,7 @@ function restartScheduler() {
 }
 
 module.exports = {
+  goesWithNext,
   getSettings,
   updateSettings,
   runBackup,

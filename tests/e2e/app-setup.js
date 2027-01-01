@@ -216,6 +216,26 @@ async function control(b) {
     db().prepare("DELETE FROM peers WHERE name = 'pi-garten'").run();
     db().prepare('UPDATE gateway_meta SET last_health = ?, alive = ?, last_seen_at = ? WHERE peer_id = ?').run(...Object.values(alone));
   }
+  if (b.claude && b.claude.backup) { // 'fresh': at the storage target and checked there; 'old': neither
+    require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, l4_routes: -1, gateway_http_targets: -1, gateway_peers: -1, api_tokens: true, route_auth: true, scheduled_backups: true });
+    const auto = require('../../src/services/autobackup');
+    const offsite = require('../../src/services/offsite');
+    const fresh = b.claude.backup === 'fresh';
+    for (const f of auto.listBackupFiles()) auto.deleteBackupFile(f.filename);
+    const made = await auto.runBackup({ offsite: false });
+    const when = new Date(Date.now() - (fresh ? 9 * 3600000 : 23 * 86400000));
+    require('node:fs').utimesSync(require('node:path').join(auto.BACKUP_DIR, made), when, when);
+    require('../../src/services/settings').set('autobackup_retention', '1');
+    const archive = offsite.remoteNameFor(made);
+    db().prepare('DELETE FROM backup_targets').run();
+    db().prepare("INSERT INTO backup_targets (id, name, type, config_enc, enabled, keep, created_at, last_run_at, last_status, last_verify_status, last_verify_detail) VALUES (1, 'NAS im Keller', 'smb', 'x', ?, 7, '2026-01-01', ?, 'ok', 'ok', ?)").run(fresh ? 1 : 0, new Date().toISOString(), fresh ? JSON.stringify({ file: archive }) : null);
+    offsite.getOffsiteSettings = () => ({ passphrase_set: true, include_key: true });
+    offsite.listRemoteFiles = async () => [{ name: archive, size: 48 * 1048576 }];
+    offsite.verifyTarget = async () => ({ file: archive, size: 48 * 1048576, gc_version: '1.406.0', include_key: true, counts: { peers: 14, routes: 23, users: 4, settings: 9 }, plugins_incomplete: [], warnings: [] });
+    offsite.uploadAfterBackup = async () => ({});
+    require('../../src/services/autoUpdate').getStatus = () => ({ status: 'active', mode: 'auto', window: { enabled: true }, running_version: '1.406.0' });
+    require('../../src/services/releaseWatch').latestVersion = () => '1.407.0';
+  }
   if (b.claude && b.claude.hears) { // a device of the person that gets notifications
     const a = require('../../src/services/mcp/store').accesses()[0];
     const made = require('../../src/services/tokens').create({ name: 'handy', scopes: ['client'], peerId: null });

@@ -45,6 +45,7 @@ You set for every area what applies:
 | Opening to the internet | Making, changing, switching and deleting web addresses and hosts; saying who gets in | Ask, Off |
 | Devices and gateways | Changing names, notes, tags and locations, checking and updating gateways, setting up groups of gateways, switching devices on and off | Alone, Ask, Off |
 | Home network | Renaming sensors, looking for devices and printers, measuring Zigbee and Wi-Fi, switching functions of a gateway, setting up the DNS filter, address assignment, backup line and Wi-Fi guard | Alone, Ask, Off |
+| Backup and updates | Starting and checking a backup, updating GateControl | Ask, Off |
 | Server and protection | Change the DNS servers for all devices, on trial | Ask, Off |
 
 “Alone” means: without asking you. For your own devices Claude asks all the same.
@@ -91,6 +92,23 @@ access for a while.
 
 The update may be running all the same. Do not start it again. Look at the page “Gateways” after
 a few minutes to see which version it has.
+
+### Backup and updates
+
+Claude can start a backup, check the newest one at a storage target and update GateControl. It
+**always** asks for that, also with access for a while. If the computer was connected before,
+this area is off at first; set it to “Ask” when you need it.
+
+- **Starting a backup:** the page says where the backup goes and whether an older one is deleted
+  for it.
+- **Checking a backup:** GateControl fetches the backup from the storage target and opens it as a
+  test. The result is in the request afterwards. A backup that lies only on the server cannot be
+  checked this way.
+- **Updating GateControl:** the server is away for some minutes afterwards, the VPN is cut and
+  connects again. If the last backup is older than a day, the page warns you. Start a new one
+  first then.
+
+Only you yourself can put in or delete backups and delete logs.
 
 ### In the home network
 
