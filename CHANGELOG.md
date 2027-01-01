@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.405.0] — 2027-01-01
+
+### Features
+- Persönliches und Zugriff auf Zeit für Claude Code, höchstens 24 Stunden und jederzeit zu beenden (#792)
+
+---
+
 ## [1.404.0] — 2027-01-01
 
 ### Features
