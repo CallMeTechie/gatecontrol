@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.399.0] — 2027-01-01
+
+### Features
+- Werbefilter und Notleitung gelten bei Claude Code erst drei Minuten auf Probe (#771)
+
+---
+
 ## [1.398.0] — 2027-01-01
 
 ### Features
