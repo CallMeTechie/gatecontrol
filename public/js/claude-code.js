@@ -54,7 +54,7 @@
       j = await res.json();
     } catch (_) { j = null; }
     if (j && j.ok) return j;
-    if (res && res.status === 401) window.location.assign(box.dataset.request || box.dataset.access ? `/login?returnTo=${encodeURIComponent(window.location.pathname)}` : '/login'); // and back to this page
+    if (res && res.status === 401) window.location.assign(box.dataset.request ? `/login?returnTo=${encodeURIComponent(window.location.pathname)}` : '/login'); // and back to this page
     const e = new Error((j && j.error) || T('mcp.ui.err'));
     e.code = j && j.code;
     e.silent = !j; // no answer from GateControl at all
