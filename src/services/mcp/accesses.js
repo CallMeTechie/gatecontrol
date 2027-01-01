@@ -173,7 +173,8 @@ const purposeOf = (p) => `mcp:access:${store.sha(store.canonical({ id: p.id, pee
 function save(p, userId, now = Date.now()) {
   if (p.id !== null) {
     if (!store.setAccess(p.id, p)) throw new McpError('not_found');
-    if (p.sees) store.setSees(p.id, p.sees);
+    // what was laid by of an answer may hold what is not allowed any more
+    if (p.sees) { store.setSees(p.id, p.sees); require('./parts').drop(p.id); }
     if (p.asks) store.setBasis(p.id, personBasis(userId), computerBasis(peer(p.peerId)));
     return p.id;
   }
