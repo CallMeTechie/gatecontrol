@@ -180,7 +180,7 @@ function tellKept() {
 
 /**
  * The person's own files that are nowhere, of every plugin: those with an entry, and the names of those that went with their storage target
- * (gone: how many of the latter, they can be cleared). → { files: [{ plugin, path, version, bytes }], count, gone }
+ * (gone: how many of the latter, they can be cleared). → { files: [{ plugin, path, version, bytes, goneAt? }], count, gone }
  */
 function ownLost(userId) {
   if (!Number.isSafeInteger(userId)) return { files: [], count: 0, gone: 0 };
@@ -188,7 +188,7 @@ function ownLost(userId) {
   const names = new Map();
   const nameOf = (id) => { if (!names.has(id)) names.set(id, pluginName(id)); return names.get(id); };
   const now = db().prepare(`${NAMED}, pm.plugin ${from} ORDER BY pm.plugin, path LIMIT ?`).all(userId, SHOWN).map((f) => ({ ...f, plugin: nameOf(f.plugin) }));
-  const was = db().prepare('SELECT path, version_at AS version, bytes, plugin FROM plugin_media_lost WHERE user_id = ? ORDER BY plugin, path LIMIT ?').all(userId, SHOWN - now.length);
+  const was = db().prepare('SELECT path, version_at AS version, bytes, plugin, at AS goneAt FROM plugin_media_lost WHERE user_id = ? ORDER BY plugin, path LIMIT ?').all(userId, SHOWN - now.length);
   const gone = db().prepare('SELECT COUNT(*) AS n FROM plugin_media_lost WHERE user_id = ?').get(userId).n;
   return { files: [...now, ...was], count: db().prepare(`SELECT COUNT(*) AS n ${from}`).get(userId).n + gone, gone };
 }

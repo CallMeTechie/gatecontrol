@@ -415,6 +415,7 @@ describe('removed for good', () => {
     const C = require('../src/services/plugins/mediaCheck');
     const mine = C.ownLost(whose);
     assert.deepEqual([mine.count, mine.gone, mine.files.length], [1501, 1501, 500]);
+    assert.ok(mine.files.every((f) => !Number.isNaN(Date.parse(f.goneAt))));
     assert.ok(mine.files.some((f) => /x\.txt/.test(f.path)) || mine.count > 500);
     const note = db().prepare("SELECT title, body FROM notifications WHERE event_type = 'storage_files_missing'").all();
     assert.equal(note.length, 1);

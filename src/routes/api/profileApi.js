@@ -23,9 +23,9 @@
  *   DELETE …/profile/emails/:id            → { ok, profile }
  *   GET    …/profile/export                the JSON file "Meine Daten" (Content-Disposition: attachment)
  *
- *   GET    …/profile/missing-files         { ok, files: [{ plugin, path, version, bytes }], count, gone }: the person's own files that are neither
+ *   GET    …/profile/missing-files         { ok, files: [{ plugin, path, version, bytes, goneAt? }], count, gone }: the person's own files that are neither
  *                                            at their storage target nor on this server (services/plugins/mediaCheck.js); gone: of these, how
- *                                            many went with their storage target for good
+ *                                            many went with their storage target for good (goneAt: when)
  *   DELETE …/profile/missing-files         → { ok, cleared }: the names of the latter go
  *
  * "Meine Orte" (services/places.js, docs/feature-user-profile.md "Meine Orte"):

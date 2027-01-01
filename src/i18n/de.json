@@ -18446,6 +18446,7 @@
   "myprofile.missing.clear": "Liste leeren",
   "myprofile.missing.clear_title": "Liste leeren?",
   "myprofile.missing.clear_text": "Die Namen der Dateien, die mit ihrem Speicherziel entfernt wurden, sind danach weg. Andere fehlende Dateien bleiben in der Liste.",
+  "myprofile.missing.gone": "Speicherziel entfernt am {{at}}",
   "myprofile.missing.title": "Diese Dateien fehlen",
   "myprofile.missing.lead": "GateControl findet sie weder auf dem Speicherziel noch auf dem Server. Frag deinen Administrator, ob eine Sicherung sie noch hat. Hast du sie noch auf einem Gerät, lade sie neu hoch.",
   "myprofile.missing.more": "und {{n}} weitere",
