@@ -158,6 +158,33 @@ module.exports = (ctx) => {
         await page.waitForTimeout(300);
         step('dhcp-ha: 390 px without sideways scroll', (await overflow(page)) <= 1, 'overflow ' + (await overflow(page)));
         await cardShot(page, 'gatewaydhcpha-390');
+
+        // both hand out addresses: on already before they came into one home
+        withDb((db) => {
+          const own = JSON.parse(db.prepare('SELECT settings FROM gateway_features WHERE peer_id = ?').get(P).settings);
+          own.dhcp.ha = null;
+          const other = { ...own, dhcp: { ...own.dhcp, reservations: [], net: { ...own.dhcp.net, self: '198.51.100.21' } } };
+          for (const [id, v] of [[P, own], [S, other]]) db.prepare('INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?) ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings').run(id, JSON.stringify(v), Date.now());
+        });
+        await heartbeat(P);
+        await heartbeat(S, { mode: 'on', state: 'running' });
+        withDb((db) => db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id = ?').run(Date.now() - 10 * MIN, S));
+        await loadFresh(page, `${BASE}/gateways#gw/${P}/lte`);
+        step('dhcp-ha: two hand out addresses: said at the top, with the way to the other one', await until(page, (sid) => {
+          const n = document.querySelector('#gwe-tabpanel > [data-dhcp-twice]:first-child');
+          return n && /beide Adressen/.test(n.textContent) && !!n.querySelector(`a[href="#gw/${sid}/lte"]`);
+        }, S));
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await shot(page, 'gatewaydhcpha-zwei-390', false);
+        await page.click('[data-fk="gdh-twice-off"]');
+        const box = page.locator('[role="dialog"]:visible, [role="alertdialog"]:visible, dialog[open]:visible').last();
+        await box.waitFor({ timeout: 6000 });
+        const said = await box.textContent();
+        step('dhcp-ha: switching off here says what is lost and that the other one is offline', /Eine feste Adresse/.test(said) && /nicht erreichbar/.test(said), said.slice(0, 300));
+        await page.waitForTimeout(300);
+        await shot(page, 'gatewaydhcpha-zwei-aus-390', false);
+        await box.locator('.btn-danger').click();
+        step('dhcp-ha: switched off here: the note is gone', await until(page, () => document.querySelector('[data-dhcp]') && !document.querySelector('[data-dhcp-twice]')));
         await page.setViewportSize({ width: 1440, height: 1000 });
       } finally {
         withDb((db) => {
