@@ -725,6 +725,7 @@
   "POST /system/auto-update/trigger": "+abc+ccccc+cccccccce",
   "POST /system/dns/protection/resume": "+abcncccccncccccccce",
   "POST /system/notices/child-vpn/dismiss": "+abcocccccocccccccce",
+  "POST /system/notices/dhcp-nobody/dismiss": "+abcocccccocccccccce",
   "POST /system/notices/pihole-removed/dismiss": "+abcocccccocccccccce",
   "POST /system/notices/route-list-off/dismiss": "+abcocccccocccccccce",
   "POST /system/whats-new/seen": "+abcocccccocccccccce",
