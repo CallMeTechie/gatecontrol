@@ -417,6 +417,41 @@ function needReady(r) {
   if (!r.net) throw new DhcpError('no_net', 'the gateway did not report its home network yet');
 }
 
+/** Addresses of the home network that belong to something which keeps them: → [{ ip, what: 'gateway' | 'house', fixed }] */
+function keptAddresses(peerId) {
+  const out = [];
+  for (const id of homeIds(peerId)) {
+    const t = id === Number(peerId) ? {} : telemetryOf(id);
+    // one that gets its address by DHCP may have it from this very range
+    if (usableHost(t.lan_ip)) out.push({ ip: t.lan_ip.trim(), what: 'gateway', fixed: (addressState(t) || {}).ok === true });
+  }
+  let house = null;
+  try { house = require('./homeFailover').houseOf(peerId); } catch { house = null; }
+  if (house && house.settings.stage !== 'off') for (const ip of [house.settings.vip, house.settings.vipB]) if (ip) out.push({ ip, what: 'house', fixed: true });
+  return out;
+}
+/** Is this the MAC of the device that has the address there? A gateway may have a reservation of its own. */
+function isAt(peerId, mac, ip) {
+  const ids = homeIds(peerId);
+  return !!db().prepare(`SELECT 1 FROM netwatch_devices WHERE lower(mac) = ? AND ip = ? AND peer_id IN (${ids.map(() => '?').join(',')})`).get(mac, ip, ...ids);
+}
+/** What must not be handed out a second time, for what this change turns. Throws DhcpError. */
+function needFree(peerId, before, out, { range, reservations }) {
+  const kept = range || reservations ? keptAddresses(peerId) : [];
+  if (range) {
+    const list = pools(out, out.net).list;
+    const hit = kept.find((k) => k.fixed && list.some(([a, b]) => v4Int(k.ip) >= v4Int(a) && v4Int(k.ip) <= v4Int(b)));
+    if (hit) throw new DhcpError(`${hit.what}_in_range`, `dhcp: the address of ${hit.what === 'house' ? 'the house failover' : 'another gateway'} is in the range`);
+  }
+  if (reservations) {
+    const had = new Set(before.reservations.map((r) => `${r.mac} ${r.ip}`));
+    for (const r of out.reservations) {
+      const hit = had.has(`${r.mac} ${r.ip}`) ? null : kept.find((k) => k.ip === r.ip);
+      if (hit && !(hit.what === 'gateway' && isAt(peerId, r.mac, r.ip))) throw new DhcpError(`reservation_${hit.what}`, `dhcp: a reservation uses the address of ${hit.what === 'house' ? 'the house failover' : 'another gateway'}`);
+    }
+  }
+}
+
 /**
  * After a patch: stage changes (prepare needs a ready gateway and valid settings; on only after prepare),
  * the network taken from the gateway when preparing, a new `gen` whenever what the gateway gets changes.
@@ -448,6 +483,12 @@ function finalize(peerId, before, after, patch, tel, now = Date.now()) {
     const net = out.stage !== 'off' ? out.net : (netOf(tel) || out.net);
     const probs = out.stage === 'off' && !net ? [] : problemsOf(out, net).filter((p) => p.code !== 'range_required' || out.stage !== 'off');
     if (probs.length) throw new DhcpError(probs[0].code, `dhcp: ${probs[0].code}`);
+  }
+  const turned = (...keys) => keys.some((k) => patch && patch[k] !== undefined);
+  needFree(peerId, before, out, { range: out.stage !== 'off' && !!out.net && (turned('rangeStart', 'rangeEnd', 'excludes') || (out.stage !== before.stage && before.stage !== 'on')), reservations: turned('reservations') });
+  // while the primary is away a partner hands out the addresses, by what this gateway's settings tell it: it would stop at once
+  if (haReq && before.ha && !alive(peerId, now).online && (haReq.standby !== before.ha.standby.id || haReq.backup !== (before.ha.backup ? before.ha.backup.id : null))) {
+    throw new DhcpError('ha_first_offline', 'the gateway that hands out the addresses is not reachable: its partner would stop at once');
   }
   // step 4: partners of the failover (only while the primary hands out the addresses)
   if (haReq) out.ha = buildHa(peerId, out, before.ha, haReq, tel, now);

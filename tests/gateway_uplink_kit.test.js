@@ -141,3 +141,13 @@ describe('gateway uplink view: static contract', () => {
     for (const k of K.EVENT_KINDS.concat('other')) assert.ok(de['gwu.log.kind.' + k] && en['gwu.log.kind.' + k], k);
   });
 });
+
+describe('a lower limit on the backup line', () => {
+  it('says when the tunnel would pause at once', () => {
+    const view = { settings: { limitMb: 500 }, status: { active: 'backup', bytes: { month: 400 * 1048576 } } };
+    assert.deepEqual(K.usedUp(view, 300), { used: 400 * 1048576, now: true });
+    for (const mb of [0, 401, 500]) assert.equal(K.usedUp(view, mb), null, String(mb));
+    assert.equal(K.usedUp({ ...view, settings: { limitMb: 100 } }, 50), null, 'it pauses already');
+    assert.equal(K.usedUp({ ...view, status: { ...view.status, active: 'lan' } }, 300).now, false, 'as soon as the line is needed');
+  });
+});
