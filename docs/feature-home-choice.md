@@ -33,5 +33,9 @@ verschieden, gewinnt keiner von selbst: Jedes behält seinen Stand, bis eine Per
 - **Probe:** Läuft eine Änderung am Filter auf Probe, endet sie zuerst (`409 choice_trial`).
 - **Wer:** nur eine angemeldete Person aus der Verwaltung. Claude Code kann es nicht
   (`catalog/exceptions.js`); seine Filter-Funktionen antworten so lange `home_choice`.
+- **Gateway löschen:** Geräte, die direkt in einem Profil stehen, bleiben dort
+  (`homeDns.keepDevices()`, auch im ersetzten Stand). Kennt nur das gelöschte Gateway ein Gerät,
+  übernimmt ein verbleibendes den Eintrag mit Name und Person, als noch nicht gesehen. Sieht es das
+  Gerät später, gilt das Profil sofort.
 - **Nicht dabei:** Haus-Failover und Notleitung gleichen sich nicht ab. Vergeben zwei Gateways
   Adressen: `docs/feature-home-dhcp.md`.

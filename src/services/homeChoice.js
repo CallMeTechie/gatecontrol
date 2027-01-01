@@ -29,7 +29,7 @@ function stored() {
   let v = null;
   try { v = JSON.parse(require('./settings').get(KEY, '') || '{}'); } catch { v = null; }
   const o = v && typeof v === 'object' ? v : {};
-  return { agreed: (Array.isArray(o.agreed) ? o.agreed : []).filter((x) => x && isIds(x.ids) && x.ids.length > 1 && Number.isFinite(x.at)), told: (Array.isArray(o.told) ? o.told : []).filter((x) => typeof x === 'string'),
+  return { agreed: (Array.isArray(o.agreed) ? o.agreed : []).filter((x) => x && isIds(x.ids) && x.ids.length > 1 && x.at), told: (Array.isArray(o.told) ? o.told : []).filter((x) => typeof x === 'string'),
     replaced: (Array.isArray(o.replaced) ? o.replaced : []).filter((x) => x && isIds(x.home) && x.by && Array.isArray(x.sides) && Number.isFinite(x.until)) };
 }
 function store(s) {
@@ -41,6 +41,8 @@ const nameOf = (ids) => ids.map((id) => dns().gatewayName(id) || `#${id}`).join(
 
 // ─── What differs ───────────────────────────────────────────────────────
 
+/** When was this gateway made alike with the others of its set last? One that was away is older. */
+const atOf = (set, id) => (typeof set.at === 'number' ? set.at : Number(set.at[id]) || 0);
 /** The gateways of a home in groups that were made alike before. */
 function groups(home, agreed) {
   const rest = new Set(home);
@@ -51,7 +53,7 @@ function groups(home, agreed) {
     g.forEach((id) => rest.delete(id));
     // apart for a while: whoever was changed for itself since is a side of its own; the others follow
     const parts = [];
-    for (const id of g) { const to = parts.find((x) => x.every((y) => !bothChanged(y, id, set.at))); if (to) to.push(id); else parts.push([id]); }
+    for (const id of g) { const to = parts.find((x) => x.every((y) => !bothChanged(y, id, Math.min(atOf(set, y), atOf(set, id))))); if (to) to.push(id); else parts.push([id]); }
     out.push(...parts);
   }
   return [...out, ...[...rest].map((id) => [id])].map((g) => g.sort((a, b) => a - b)).sort((a, b) => a[0] - b[0]);
@@ -111,7 +113,9 @@ function look(home, agreed) {
   const devices = devicesOf(list);
   if (!filter && !devices.length) return null;
   const sides = list.map((ids, i) => ({ ids, filter: filters[i], devices: devices.map((d) => d.rows[i]) }));
-  const digest = crypto.createHash('sha256').update(JSON.stringify(sides.map((s) => [s.ids, s.filter && s.filter.settings, s.devices.map((r) => r && [r.mac, r.owner_user_id, r.guest])]))).digest('hex').slice(0, 24);
+  // who decided last about each of them: that holds when the chosen side never did
+  const last = devices.map((d) => d.rows.filter(Boolean).sort((a, b) => b.decided_at - a.decided_at)[0].id);
+  const digest = crypto.createHash('sha256').update(JSON.stringify([last, sides.map((s) => [s.ids, s.filter && s.filter.settings, s.devices.map((r) => r && [r.mac, r.owner_user_id, r.guest])])])).digest('hex').slice(0, 24);
   return { home: home.slice().sort((a, b) => a - b), sides, filter, devices: devices.map((d) => d.mac), digest };
 }
 /** The open question of the home of this gateway, or null. Throws when it cannot be told: whoever writes must not go on then. */
@@ -129,10 +133,23 @@ function together(home) {
 /** Devices nobody decides about until the question is answered → Set of MAC */
 const resting = (home) => { const q = look(home, stored().agreed); return new Set(q ? q.devices : []); };
 
+/** What is kept, with other numbers of its devices (homeDns.js keepDevices()). fn(settings, home) → settings | null: as it is */
+function renumber(fn) {
+  const s = stored();
+  for (const x of s.replaced) for (const y of x.sides) { const z = y.settings && fn(y.settings, x.home); if (z) y.settings = z; }
+  store(s);
+}
+
 // ─── Agreed by themselves, and the notice ───────────────────────────────
 
 function agree(s, home) {
-  s.agreed = [...s.agreed.map((x) => ({ ...x, ids: x.ids.filter((id) => !home.includes(id)) })).filter((x) => x.ids.length > 1), { ids: home.slice().sort((a, b) => a - b), at: Date.now() }];
+  // one that is away right now stays in it, with its time
+  const at = {};
+  const mine = s.agreed.filter((x) => x.ids.some((id) => home.includes(id)));
+  for (const x of mine) for (const id of x.ids) at[id] = Math.max(at[id] || 0, atOf(x, id));
+  const now = Date.now();
+  for (const id of home) at[id] = now;
+  s.agreed = [...s.agreed.filter((x) => !mine.includes(x)), { ids: Object.keys(at).map(Number).sort((a, b) => a - b), at }];
 }
 /** The filter was just written to all of them (homeDns.js changed()). */
 function alike(home) { if (home.length < 2) return; const s = stored(); if (!look(home, s.agreed)) { agree(s, home); store(s); } }
@@ -213,7 +230,11 @@ function choose(peerId, digest, actor = {}) {
   db().transaction(() => { settle(q, peerId, actor); if (filter) dns().writeHome(q.home, filter.settings); })();
   return { home: q.home };
 }
-const replacedOf = (peerId) => stored().replaced.find((x) => x.home.includes(Number(peerId)) && x.until > Date.now()) || null;
+function replacedOf(peerId) {
+  const x = stored().replaced.find((y) => y.home.includes(Number(peerId)) && y.until > Date.now());
+  // without the ones that are deleted since
+  return x ? { ...x, home: x.home.filter((id) => dns().gatewayName(id)) } : null;
+}
 /** „Zurückholen“: what a side had holds for all of them. What held until now is kept instead, for a week. */
 function restore(peerId, sideId, at, actor = {}) {
   const r = replacedOf(peerId);
@@ -379,4 +400,4 @@ function replacedView(peerId) {
   }) };
 }
 
-module.exports = { ChoiceError, open, need, noTrial, alike, together, resting, refresh, settle, choose, restore, view, viewAfter, replacedView, KEEP_MS };
+module.exports = { ChoiceError, open, need, noTrial, alike, renumber, together, resting, refresh, settle, choose, restore, view, viewAfter, replacedView, KEEP_MS };

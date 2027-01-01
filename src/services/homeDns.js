@@ -466,6 +466,38 @@ function deleteProfile(peerId, pid, actor = {}) {
   return { removed: true };
 }
 
+/**
+ * Gateways are about to be deleted, and their rows of the network watch with them. A device put into a profile is kept by the number
+ * of such a row: every filter that stays gets the number of the same device on a gateway that stays. One that no other has seen is
+ * taken over there. Call it in the transaction of the deletion, before it. → the gateways to be told
+ */
+function keepDevices(gone) {
+  const out = gone.map(Number);
+  const rows = new Map(db().prepare(`SELECT * FROM netwatch_devices WHERE peer_id IN (${marks(out)})`).all(...out).map((r) => [r.id, r]));
+  if (!rows.size) return [];
+  const moved = new Map(); // home and MAC → the new number: the same for all gateways of a home
+  const heir = (home, r) => {
+    const key = `${home[0]}:${r.mac}`;
+    if (!moved.has(key)) {
+      const there = db().prepare(`SELECT id FROM netwatch_devices WHERE mac = ? AND peer_id IN (${marks(home)}) ORDER BY id LIMIT 1`).get(r.mac, ...home);
+      moved.set(key, there ? there.id : require('./netwatch').takeOver(r, home[0]));
+    }
+    return moved.get(key);
+  };
+  const renumbered = (settings, home) => {
+    if (!settings.profiles.some((p) => p.devices.some((id) => rows.has(id)))) return null;
+    return normalize({ ...settings, profiles: settings.profiles.map((p) => ({ ...p, devices: p.devices.map((id) => (rows.has(id) ? heir(home, rows.get(id)) : id)) })) });
+  };
+  const told = [];
+  for (const { peer_id: id, updated_at: at } of db().prepare(`SELECT peer_id, updated_at FROM gateway_dns WHERE peer_id NOT IN (${marks(out)}) ORDER BY peer_id`).all(...out)) {
+    const after = renumbered(get(id), homeIds(id).filter((x) => !out.includes(x)));
+    // nobody changed it: its time stays
+    if (after) { save(id, after, at); told.push(id); }
+  }
+  require('./homeChoice').renumber((settings, home) => { const left = home.filter((x) => !out.includes(x)); return left.length ? renumbered(settings, left) : null; });
+  return told;
+}
+
 // ─── Members → MAC addresses ───────────────────────────────────────────
 
 /** The network-watch rows of every gateway in the home network of `peerId` (several per MAC possible). */
@@ -966,5 +998,5 @@ module.exports = {
   normSchedule, patterns, patternsSoft, cleanText: text,
   normPattern, normalize, get, setGeneral, createProfile, updateProfile, deleteProfile,
   configPayload, profileOfUser, nextSchedule, allDay, ALL_DAY, dayKey, zoned, ingest, retention, telemetryDns, view, test, checkDown, outageOf,
-  assignment, devicesOf, gatewayName, validDohUrl, needGateway, reconcileHomes, writeHome, putBack,
+  assignment, devicesOf, gatewayName, validDohUrl, needGateway, reconcileHomes, writeHome, keepDevices, putBack,
 };
