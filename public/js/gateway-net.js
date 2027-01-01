@@ -488,7 +488,14 @@
     } else {
       const forget = h('button', { type: 'button', class: 'btn btn-ghost gwn-forget', text: t('gwn.dlg.forget') });
       forget.addEventListener('click', async () => {
-        const ok = await D.confirm({ title: t('gwn.dlg.forget_title', { name: devTitle(x) }), message: t('gwn.dlg.forget_msg'), okLabel: t('gwn.dlg.forget'), danger: true });
+        // looked up now: a pause may have begun since the page was loaded
+        const at = url(g.peer_id, '/netwatch/devices/' + encodeURIComponent(x.id) + '/forget');
+        forget.disabled = true;
+        const loses = await U.api('GET', at).catch(() => null);
+        forget.disabled = false;
+        const more = !loses ? [t('gwn.dlg.forget_not_known')]
+          : [...loses.profiles.map((name) => t('gwn.dlg.forget_profile', { name })), ...(loses.paused ? [t('gwn.dlg.forget_pause')] : [])];
+        const ok = await D.confirm({ title: t('gwn.dlg.forget_title', { name: devTitle(x) }), message: [t('gwn.dlg.forget_msg'), ...more], okLabel: t('gwn.dlg.forget'), danger: true });
         if (!ok) return;
         U.api('DELETE', url(g.peer_id, '/netwatch/devices/' + encodeURIComponent(x.id)))
           .then(() => { dlg.close(true); U.toast(t('gwn.dlg.forgotten')); reload('net', g.peer_id); })
