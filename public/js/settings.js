@@ -3157,6 +3157,7 @@
       if (x.targets && x.targets.ways.length) bare.push(t('st.bk.targets_ways', { names: x.targets.ways.join(', ') }));
       if (x.targets && x.targets.standing_in.length) bare.push(t('st.bk.targets_standing_in', { names: x.targets.standing_in.join(', ') }));
       if (x.rules_lost && x.rules_lost.length) bare.push(t('st.bk.rules_done', { names: x.rules_lost.join(', ') }));
+      if (x.missing && x.missing.length) bare.push(t('st.bk.missing', { parts: x.missing.map((m) => t('st.bk.part.' + m.what) + (m.names.length ? ` (${m.names.join(', ')})` : m.count > 1 ? ` (${m.count})` : '')).join(', ') }));
       if (x.copy) bare.push(t('st.bk.copy', { name: x.copy }));
       await D.alert({ title: t('settings.restore_done_title'), message: [t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }), ...bare] });
       window.location.reload();

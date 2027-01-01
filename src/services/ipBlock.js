@@ -799,7 +799,8 @@ function exportBackup() {
   return activeBans().filter((b) => b.manual).map((b) => ({ ip: b.ip, reason: b.reason, detail: b.detail, created_at: b.created_at, expires_at: b.expires_at }));
 }
 
-function restoreBackup(list) {
+/** publish: false inside a transaction; then rebuild() once it is through */
+function restoreBackup(list, { publish = true } = {}) {
   if (!Array.isArray(list)) return 0;
   let n = 0;
   for (const b of list) {
@@ -811,7 +812,7 @@ function restoreBackup(list) {
       VALUES (?, 1, 0, 'manual', ?, NULL, ?, ?, NULL)`).run(p.text, typeof b.detail === 'string' ? b.detail.slice(0, 500) : null, Number(b.created_at) || now(), exp);
     n++;
   }
-  rebuild();
+  if (publish) rebuild();
   return n;
 }
 

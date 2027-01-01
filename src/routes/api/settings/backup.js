@@ -225,6 +225,7 @@ router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation(
     if (err.code === 'trial_running') return res.status(409).json({ ok: false, code: err.code, error: req.t('net_trial.err.restore') });
     if (err.code === 'no_admin') return res.status(409).json({ ok: false, code: err.code, error: req.t('st.bk.no_admin') });
     logger.error({ error: err.message, applied: !!err.applied }, 'Failed to restore backup');
+    if (err.code === 'part' && !err.applied) return res.status(409).json({ ok: false, code: 'part', part: err.part, error: req.t('st.bk.fail_part', { part: `${req.t('st.bk.part.' + err.part)}${err.name ? ` (${err.name})` : ''}` }) });
     const why = { invalid: [400, 'st.bk.fail_invalid'], other_key: [400, 'st.bk.fail_key'], no_space: [507, 'st.bk.fail_space'], copy_failed: [500, 'st.bk.fail_copy'] }[err.code];
     if (why && !err.applied) return res.status(why[0]).json({ ok: false, code: err.code, error: req.t(why[1]), ...(err.errors ? { errors: err.errors } : {}) });
     res.status(500).json({ ok: false, code: err.applied ? 'half' : 'failed', error: req.t(err.applied ? 'st.bk.fail_half' : 'st.bk.fail_other') });
