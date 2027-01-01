@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.394.0] — 2027-01-01
+
+### Features
+- Claude Code legt fest, wer an einer Webadresse hineinkommt, immer mit Bestätigung (#768)
+
+---
+
 ## [1.393.0] — 2027-01-01
 
 ### Features
