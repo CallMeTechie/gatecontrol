@@ -276,6 +276,12 @@ function exportTables(db) {
   const routeCols = columnsOf(db, 'routes');
   const rawRoutes = db.prepare('SELECT * FROM routes').all();
   const peerNameById = new Map(rawPeers.map(p => [p.id, p.name]));
+  // groups of gateways, and the names beside the numbers of other rows (backupTargets.js)
+  const targets = require('./backupTargets');
+  const gatewayPools = targets.pools(db);
+  const poolNameById = new Map(gatewayPools.map((p) => [p.pool_ref, p.name]));
+  const zoneById = new Map(db.prepare('SELECT id, domain FROM domains').all().map((d) => [d.id, d.domain]));
+  const byNumber = [(id) => peerNameById.get(id), (id) => poolNameById.get(id)];
   const routes = rawRoutes.map(r => {
     const entry = pickColumns(r, routeCols);
     entry.peer_name = r.peer_id ? (peerNameById.get(r.peer_id) || null) : null;
@@ -290,6 +296,7 @@ function exportTables(db) {
     try {
       entry.group_refs = db.prepare('SELECT group_id FROM route_group_acl WHERE route_id = ? ORDER BY group_id').all(r.id).map(g => g.group_id);
     } catch { entry.group_refs = []; }
+    Object.assign(entry, targets.names(r, ...byNumber));
     entry.access_rules = require('./backupRules').rulesOf(db, 'route', r.id);
     delete entry.id;
     delete entry.peer_id;
@@ -311,6 +318,7 @@ function exportTables(db) {
       rdpRoutes = rawRdp.map(rr => {
         const entry = pickColumns(rr, rdpCols);
         entry.gateway_peer_name = rr.gateway_peer_id ? (peerNameById.get(rr.gateway_peer_id) || null) : null;
+        entry.target_pool_name = poolNameById.get(rr.gateway_pool_id) || null;
         delete entry.id;
         delete entry.gateway_peer_id;
         // L4-link is re-created by the service layer on sync — don't persist the fk
@@ -330,6 +338,7 @@ function exportTables(db) {
       serviceBundles = db.prepare('SELECT * FROM service_bundles').all().map(sb => {
         const entry = pickColumns(sb, sbCols);
         entry.bundle_ref = sb.id;
+        entry.zone = sb.domain_id == null ? null : zoneById.get(sb.domain_id) || null;
         delete entry.id;
         return entry;
       });
@@ -521,6 +530,9 @@ function exportTables(db) {
       tags,
       gateway_locations: gatewayLocations,
       gateway_meta: gatewayMeta,
+      gateway_pools: gatewayPools,
+      domains: require('./backupZones').domains(db, ...byNumber),
+      egress_routes: require('./backupZones').ways(db, ...byNumber),
       settings,
       webhooks,
       route_auth: routeAuth,
@@ -889,6 +901,8 @@ function validateBackup(backup) {
   }
 
   errors.push(...require('./backupRules').validate(backup.data));
+  errors.push(...require('./backupTargets').validate(backup.data));
+  errors.push(...require('./backupZones').validate(backup.data));
   errors.push(...require('./plugins/backup').validate(backup.data.plugins));
   errors.push(...require('./builtinBackup').validate(backup.data.builtin_integrations));
   errors.push(...require('./bridges/backup').validate(backup.data.bridges));
@@ -910,6 +924,8 @@ function validateBackup(backup) {
 /**
  * Get summary of backup contents
  */
+/** Entries without a target in this file, and those that stay with the gateway that stood in (backupTargets.js) */
+function targetsLook(data) { return { ...require('./backupTargets').look(data, require('./backupKeep').sameId(data)), ways: require('./backupZones').look(data) }; }
 function rulesLook(data) {
   const { lost, without } = require('./backupRules').look(data);
   return { rules_lost: lost, rules_without: without };
@@ -949,6 +965,7 @@ function getBackupSummary(backup) {
     bridges: require('./bridges/backup').summaryOf(d.bridges),
     // what stays as it is today, and what does not come back (backupKeep.js)
     ...require('./backupKeep').look(d),
+    targets: targetsLook(d),
     // devices and entries whose time rules may find nobody in this file, and a file that has none (backupRules.js)
     ...rulesLook(d),
   };
@@ -1107,9 +1124,12 @@ async function restoreBackup(backup) {
   try { offsiteVia = require('./offsite').viaSnapshot(db); } catch (err) { logger.warn({ err: err.message }, 'backup restore: off-site connections not noted'); }
   const looked = require('./backupKeep').look(backup.data);
   const rulesLooked = rulesLook(backup.data);
+  const targetsLooked = targetsLook(backup.data);
+  let zones = null;
   const restore = db.transaction(() => {
     // the times in which devices and entries may be reached go along to their new numbers (backupRules.js)
     const timeRules = require('./backupRules').keep(db);
+    zones = require('./backupZones').start(db, backup.data);
     // Plans of the assistant: no open one survives, the emergency stop does (docs/feature-ki-assistent-plaene.md)
     const settlePlans = require('./assistant/plans').beforeRestore();
     // addresses in the VPN of today: not for a new device until the web server has the restored lists
@@ -1307,11 +1327,14 @@ async function restoreBackup(backup) {
       try { dynamicInsert(db, 'tags', [], t); } catch (e) { logger.warn({ err: e.message, tag: t.name }, 'tag restore skipped'); }
     }
 
+    // groups of gateways, then the domains, for both are named by what follows
+    const targets = require('./backupTargets').restore(db, backup.data, { peerIdMap, sameId: kept.sameId, insert: (table, row) => dynamicInsert(db, table, [], row) });
+    zones.domains({ peerIdMap, poolId: targets.poolId });
     // Restore service_bundles, mapping the exported bundle_ref → new id
     const bundleIdMap = new Map();
     for (const sb of serviceBundles) {
       try {
-        const row = { ...sb };
+        const row = { ...sb, domain_id: zones.zoneOf(sb) };
         const result = dynamicInsert(db, 'service_bundles', ['bundle_ref'], row);
         if (sb.bundle_ref != null) bundleIdMap.set(sb.bundle_ref, result.lastInsertRowid);
       } catch (e) {
@@ -1332,6 +1355,7 @@ async function restoreBackup(backup) {
       if (row.target_pool_id != null) row.target_peer_id = null;
       if (row.bundle_id != null) row.bundle_id = bundleIdMap.get(row.bundle_id) || null;
       if (row.enabled === undefined) row.enabled = 1;
+      targets.route(r, row);
       row.circuit_breaker_status = 'closed';
       // acl_people (docs/groups.md "Zugriff per Gruppe"): a backup from before
       // the switch gets the rule of migration 111 (ACL on + persons → 0, only
@@ -1393,7 +1417,7 @@ async function restoreBackup(backup) {
       try {
         const row = { ...rr };
         row.gateway_peer_id = rr.gateway_peer_name ? (peerIdMap.get(rr.gateway_peer_name) || null) : null;
-        if (row.gateway_pool_id != null) row.gateway_peer_id = null; // pool wins (migration 159)
+        if (row.gateway_pool_id != null) { row.gateway_peer_id = null; row.gateway_pool_id = targets.pool({ target_pool_id: rr.gateway_pool_id, target_pool_name: rr.target_pool_name }); } // pool wins (migration 159)
         row.user_ids = remapIdList(row.user_ids, remapUsers);
         dynamicInsert(db, 'rdp_routes', ['gateway_peer_name'], row);
       } catch (e) {
@@ -1501,6 +1525,7 @@ async function restoreBackup(backup) {
 
     kept.done({ userIdByName });
     timeRules.done();
+    zones.ways({ peerIdMap, poolId: targets.poolId });
 
     // Tables of the former built-in integrations (kept until imported into
     // their plugins): replaced only when the backup carries them.
@@ -1564,6 +1589,7 @@ async function restoreBackup(backup) {
   require('./unusedRedirects').report();
   require('./emptyLists').report();
   require('./deviceAccess').reportEnded();
+  if (zones.changed()) { try { require('./domainZones').reconcile(); } catch (err) { logger.warn({ err: err.message }, 'backup restore: the domains are looked through at the next start'); } }
   // other numbers now
   require('./accessReconciler').renumbered();
 
@@ -1634,6 +1660,7 @@ async function restoreBackup(backup) {
     bridges: bridgesResult,
     ...looked,
     ...rulesLooked,
+    targets: targetsLooked,
   };
 }
 

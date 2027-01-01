@@ -15,6 +15,7 @@
 //   keep(db, data)                      at the beginning of the restore, in its transaction
 //   kept.clear(table)                   instead of DELETE FROM table: all but the rows that stay
 //   kept.settle(table, fromFile, id)    the row was inserted as `id` → the number it has from now on
+//   kept.sameId(id)                     a device that keeps its row?
 //   kept.done({ userIdByName })         everything is back
 
 const { getDb } = require('../db/connection');
@@ -145,6 +146,9 @@ function missing(db, users) {
   for (const r of [...db.prepare('SELECT settings FROM gateway_dns').all(), ...db.prepare('SELECT settings FROM vpn_dns').all()]) { try { for (const p of JSON.parse(r.settings).profiles || []) for (const u of p.users || []) used.add(u); } catch { /* none */ } }
   return users.today.filter((u) => used.has(u.id) && !names.has(u.username) && !keys.has(personKey(u, true))).map((u) => u.display_name || u.username);
 }
+/** → (number in the file) → is it a device that keeps its row? */
+function sameId(data) { const ids = new Set([...same(getDb(), 'peers', data || {}).same.values()].map((t) => t.id)); return (id) => ids.has(Number(id)); }
+
 function keep(db, data) {
   const found = Object.fromEntries(Object.keys(KINDS).map((k) => [k, same(db, k, data)]));
   // without people in the file all of today's stay, untouched
@@ -183,6 +187,7 @@ function keep(db, data) {
   for (const [t, key] of [['user_avatars', 'user_avatars'], ['user_phones', 'user_phones'], ['user_emails', 'user_emails'], ['user_places', 'user_places']]) if (Array.isArray(data[key])) fromFile(t, 'user_id', 'users');
 
   return {
+    sameId: (id) => stays.has(Number(id)),
     clear(table) {
       const ids = [...found[table].same.values()].map((t) => t.id);
       db.prepare(`DELETE FROM ${table} WHERE id NOT IN (${ids.map(() => '?').join(',')})`).run(...ids);
@@ -281,4 +286,4 @@ function vpnProfiles(db, peers, device, person) {
   }
 }
 
-module.exports = { look, keep, TABLES };
+module.exports = { look, sameId, keep, TABLES };
