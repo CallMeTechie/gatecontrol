@@ -169,6 +169,8 @@ function coreContext(type, details) {
   else if (type === 'assistant_watch_digest') collapseKey = 'assistant-watch:digest';
   else if (type === 'assistant_order_fired' && ORDER_ID_RE.test(String(d.orderId || ''))) collapseKey = `assistant-order:${d.orderId}`;
   else if (type === 'assistant_week_report') collapseKey = 'assistant-report';
+  // two gateways of one home: one notice, also when the first of them is gone
+  else if (type.startsWith('dhcp_') && d.dhcpKey === 'twice' && num(d.twice)) collapseKey = `dhcp-twice:${num(d.twice)}`;
   else if (type.startsWith('dhcp_') && peerId) collapseKey = `dhcp-${/^[a-z]{1,10}$/.test(String(d.dhcpKey || '')) ? d.dhcpKey : 'state'}:${peerId}`;
   return { peerId, name: name ? sanitize.line(name, 80) : null, collapseKey };
 }
@@ -485,7 +487,7 @@ function emitMcp(type, { userId, requestId, accessId, factor, when, ttlS = null 
   }, { route: { users: [num(userId)], unmutable: true } });
 }
 
-const TRIAL_NOTES = Object.freeze({ started: 'high', returned: 'high', changed: 'normal', stuck: 'high' });
+const TRIAL_NOTES = Object.freeze({ started: 'high', returned: 'high', changed: 'normal', stuck: 'high', waits: 'high' });
 /**
  * A network change on trial (services/netTrial.js), to the person who confirmed it, past every rule: whoever does not hear
  * of it cannot say „Passt so“. The text names no setting. → { id, devices } or null

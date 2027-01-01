@@ -316,6 +316,17 @@ function takenAddresses(peerId, n, now = Date.now()) {
   return out;
 }
 
+/** Which other device has this address right now: by the leases, else by the network watch. → { mac, name } | null */
+function holderOf(peerId, ip, mac, now = Date.now()) {
+  const n = homeNet(peerId);
+  const watch = watchDevices(peerId);
+  const nameOf = (m) => { const d = watch.get(m); return (d && (d.name || d.hostname)) || null; };
+  const cutoff = now - SEEN_DAYS * 24 * 3600 * 1000;
+  const holders = [...[...leaseMap(n)].filter(([, l]) => l.ip === ip).map(([m]) => m), ...[...watch.values()].filter((d) => String(d.ip || '').trim() === ip && Number(d.last_seen) >= cutoff).map((d) => d.mac)];
+  const other = holders.find((m) => m !== mac);
+  return other ? { mac: other, name: nameOf(other) } : null;
+}
+
 /**
  * The router address against the home network → [code] (empty = fine). `own`: the address the house failover already
  * uses — the network watch sees it on the gateway holding it, that does not make it taken.
@@ -529,6 +540,18 @@ function notifyAll(peerId, before, after) {
  * address and the members must stay valid, the gateways and the DHCP get it with the next pull.
  */
 function save(peerId, body, meta = {}, now = Date.now()) {
+  const { owner, before, out } = planned(peerId, body, now);
+  write(owner, out, meta, 'house');
+  notifyAll(peerId, before, out);
+  return out;
+}
+/**
+ * The same without saving it: → { owner, before, out }, or the HouseError it would end with. found: a list that gets every word of
+ * what is wrong instead; some of them say which devices are at home (mcp/catalog/changes/house.js).
+ */
+function planned(peerId, body, now = Date.now(), found = null) {
+  const wrong = (code, message) => { if (!found) throw new HouseError(code, message); found.push(code); };
+  const resolved = (macs) => { try { return keepVia(resolveDevices(peerId, macs, n, next.allowGuests, next.vip, next.vipB), before.devices); } catch (e) { if (!found || !(e instanceof HouseError)) throw e; found.push(e.code); return before.devices; } };
   const patch = parsePatch(body);
   const owner = owners(peerId);
   const before = settingsOf(owner);
@@ -536,44 +559,42 @@ function save(peerId, body, meta = {}, now = Date.now()) {
   const next = { ...before, ...patch };
   const home = homeIds(peerId);
   if (patch.members) {
-    for (const id of patch.members) if (!home.includes(id)) throw new HouseError('not_in_home', `gateway ${id} is not in this home network`);
+    for (const id of patch.members) if (!home.includes(id)) wrong('not_in_home', `gateway ${id} is not in this home network`);
   }
   if (patch.vip) {
     const vp = vipProblems(patch.vip, peerId, n, now, before.vip, next.vipB);
-    if (vp.length) throw new HouseError(vp[0], `house.vip: ${vp[0]}`);
+    for (const c of vp) wrong(c, `house.vip: ${c}`);
   }
   // step 6: the second address — the same checks as the first, and never the first
   if (patch.vipB) {
     const vp = vipProblems(patch.vipB, peerId, n, now, before.vipB, next.vip);
-    if (vp.length) throw new HouseError(vp[0], `house.vipB: ${vp[0]}`);
+    for (const c of vp) wrong(c, `house.vipB: ${c}`);
   }
-  if (patch.devices) next.devices = keepVia(resolveDevices(peerId, patch.devices, n, next.allowGuests, next.vip, next.vipB), before.devices);
-  else if (patch.allowGuests === false || patch.vip !== undefined || patch.vipB !== undefined) next.devices = keepVia(resolveDevices(peerId, before.devices.map((d) => d.mac), n, next.allowGuests, next.vip, next.vipB), before.devices);
-  if (patch.vipB === '' && before.lb !== 'off') throw new HouseError('lb_on', 'switch the load balancing off first');
+  if (patch.devices) next.devices = resolved(patch.devices);
+  else if (patch.allowGuests === false || patch.vip !== undefined || patch.vipB !== undefined) next.devices = resolved(before.devices.map((d) => d.mac));
+  if (patch.vipB === '' && before.lb !== 'off') wrong('lb_on', 'switch the load balancing off first');
   if (patch.assign === 'auto') next.devices = proposal(next.devices);
   else if (patch.assign) {
-    for (const mac of Object.keys(patch.assign)) if (!next.devices.some((d) => d.mac === mac)) throw new HouseError('device_unknown', `house.assign: ${mac} is not a selected device`);
+    for (const mac of Object.keys(patch.assign)) if (!next.devices.some((d) => d.mac === mac)) wrong('device_unknown', `house.assign: ${mac} is not a selected device`);
     next.devices = next.devices.map((d) => (patch.assign[d.mac] ? { ...d, via: patch.assign[d.mac] } : d));
   }
   if (before.lb === 'on' && patch.members && (next.members.length < 2 || next.members.slice(0, 2).join() !== before.members.slice(0, 2).join())) {
     // the two gateways that hold A and B normally must stay able to
-    for (const id of next.members.slice(0, 2)) if (!candidate(id, n).lb) throw new HouseError('lb_update', `gateway ${id} does not know the load balancing yet`);
-    if (next.members.length < 2) throw new HouseError('lb_members_required', 'the load balancing needs two gateways');
+    for (const id of next.members.slice(0, 2)) if (!candidate(id, n).lb) wrong('lb_update', `gateway ${id} does not know the load balancing yet`);
+    if (next.members.length < 2) wrong('lb_members_required', 'the load balancing needs two gateways');
   }
   if (before.stage !== 'off') {
-    if (!next.vip) throw new HouseError('vip_required', 'the router address is needed while the house failover is on');
-    if (!next.members.length) throw new HouseError('members_required', 'at least one gateway must hold the router address');
+    if (!next.vip) wrong('vip_required', 'the router address is needed while the house failover is on');
+    if (!next.members.length) wrong('members_required', 'at least one gateway must hold the router address');
     for (const id of next.members) {
       const c = candidate(id, n);
       // a member that already holds the address keeps its place while offline
-      if (!c.ok && !(before.members.includes(id) && c.reasons.every((r) => ['no_static', 'no_net'].includes(r)))) throw new HouseError('member_not_ready', `gateway "${c.name || id}" cannot hold the router address: ${c.reasons[0]}`);
+      if (!c.ok && !(before.members.includes(id) && c.reasons.every((r) => ['no_static', 'no_net'].includes(r)))) wrong('member_not_ready', `gateway "${c.name || id}" cannot hold the router address: ${c.reasons[0]}`);
     }
-    if (!next.devices.length) throw new HouseError('devices_required', 'at least one device');
+    if (!next.devices.length) wrong('devices_required', 'at least one device');
   }
   const out = normalizeSettings({ ...next, vridB: next.vipB ? (before.vridB || vridBFor(before.vrid || vridFor(peerId))) : before.vridB, gen: (before.gen || 0) + 1 });
-  write(owner, out, meta, 'house');
-  notifyAll(peerId, before, out);
-  return out;
+  return { owner, before, out };
 }
 
 /** „Einschalten“ */
@@ -1145,8 +1166,8 @@ function badge(peerId) {
 }
 
 module.exports = {
-  normalizeSettings, parsePatch, save, enable, disable, tick, configPayload, dhcpPart, ipv4OnlyFor, parseEvent, onEvent, view, badge, status,
-  houseOf, homeNet, candidate, vipProblems, suggestVip, readiness, drainState, pushFor, houseTel, vridFor,
+  normalizeSettings, parsePatch, save, planned, holderOf, homeNet, enable, disable, tick, configPayload, dhcpPart, ipv4OnlyFor, parseEvent, onEvent, view, badge, status,
+  houseOf, candidate, vipProblems, suggestVip, readiness, drainState, pushFor, houseTel, vridFor,
   lbEnable, lbDisable, lbReadiness, lbDrainState, lbCapable, proposal, keepVia, vridBFor, potOf, blockFor, potTick,
   newAuth, HouseError, DEFAULTS, CAPABILITY, CAPABILITY_LB, MIN_GATEWAY, MIN_GATEWAY_LB, PRIOS, PRIOS_B, LB_PREEMPT_S, MAX_DEVICES, MAX_MEMBERS, _homeState: homeState,
   _pot: { told: potTold, blocked: potBlocked },

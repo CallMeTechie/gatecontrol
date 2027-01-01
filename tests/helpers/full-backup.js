@@ -40,9 +40,14 @@ function fill(db) {
   const gw = add('peers', { name: 'pi', ...keys(22), peer_type: 'gateway' });
   const site = add('gateway_locations', { name: 'Zuhause', created_at: now, updated_at: now });
   add('gateway_meta', { peer_id: gw, api_token_hash: HEX, push_token_encrypted: enc('push'), created_at: now, location_id: site });
+  const pool = add('gateway_pools', { name: 'Haus', failback_cooldown_s: 60 });
+  add('gateway_pool_members', { pool_id: pool, peer_id: gw });
+  add('domains', { domain: 'example.com' });
   add('tags', { name: 'mobil' });
   const bundle = add('service_bundles', { name: 'paket' });
   const route = add('routes', { domain: 'app.example.com', target_ip: '10.8.0.20', target_port: 80, peer_id: phone, bundle_id: bundle });
+  const port = add('routes', { route_type: 'l4', l4_protocol: 'tcp', l4_listen_port: '9100', target_ip: '10.8.0.22', target_port: 9100, target_kind: 'gateway', target_peer_id: gw, external_enabled: 0 });
+  add('egress_routes', { name: 'Drucker', near_peer_id: gw, vip_ip: '192.0.2.9', lan_listen_port: 9100, target_route_id: port });
   add('route_auth', { route_id: route, auth_type: 'password', password_hash: 'x' });
   add('rdp_routes', { name: 'pc', host: '10.8.0.20' });
   const family = add('groups', { kind: 'family', name: 'Familie' });

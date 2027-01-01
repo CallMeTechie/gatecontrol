@@ -44,19 +44,13 @@ Für jeden Bereich stellst du ein, was gilt:
 | Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
 | Ins Internet öffnen | Webadressen und Hosts anlegen, ändern, ein- und ausschalten, löschen; festlegen, wer hineinkommt | Fragen, Aus |
 | Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen, Geräte ein- und ausschalten | Allein, Fragen, Aus |
-| Heimnetz | Sensoren umbenennen, Geräte und Drucker suchen, Zigbee und WLAN messen, Funktionen eines Gateways schalten | Allein, Fragen, Aus |
+| Heimnetz | Sensoren umbenennen, Geräte und Drucker suchen, Zigbee und WLAN messen, Funktionen eines Gateways schalten, Werbefilter, Adressvergabe, Notleitung und WLAN-Wächter einstellen | Allein, Fragen, Aus |
 | Server und Schutz | DNS-Server für alle Geräte ändern, auf Probe | Fragen, Aus |
 
 „Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
 Es fragt auch immer, bevor es ein Gerät ein- oder ausschaltet, seinen Namen im VPN
 ändert oder die Liste der Standorte bearbeitet. Deine eigenen Geräte und den Rechner,
 auf dem es arbeitet, kann es gar nicht ausschalten.
-
-Im Heimnetz sucht und misst Claude allein, wenn du es erlaubst. Es fragt immer, bevor es
-einen Sensor umbenennt, etwas ein- oder ausschaltet, etwas vergisst oder leert, die
-Internetleitung misst oder Zigbee für neue Apps öffnet. Welche Geräte zu Hause sind,
-sieht es dabei nicht. Deshalb kann es einzelne Geräte dort noch nicht umbenennen oder
-vergessen und keinen WLAN-Alarm als gesehen markieren.
 
 An deinen Webadressen fragt Claude bei jeder Änderung, auch wenn sie nur im VPN
 gelten. Stellt es etwas ins Internet, ist das immer eine eigene Anfrage mit einer
@@ -77,30 +71,114 @@ Kann Claude nach einem Update in einem Bereich mehr als vorher, fragt es dort
 wieder, bis du „Allein“ neu wählst. Ändert es in kurzer Zeit sehr viel, fragt es
 bei allem, bis du etwas bestätigst.
 
+### Im Heimnetz
+
+Ohne Rückfrage darf Claude hier nur suchen und messen, wenn du den Bereich auf „Allein“
+stellst. Bei allem anderen fragt es **immer**. Die Seite schreibt vorher aus, was sich ändert.
+
+| Thema | Was Claude einstellen kann |
+|---|---|
+| Sensoren und Funktionen | Sensoren umbenennen, Funktionen eines Gateways ein- und ausschalten, den Zwischenspeicher leeren, die Internetleitung messen |
+| Werbefilter | ein und aus, Quad9 oder Cloudflare, Ausnahmen, Sperrlisten und Zeiten für alle Geräte |
+| Fernseher | zum Haushaltsgerät machen |
+| Adressvergabe (DHCP) | Bereich, vorbereiten, ein und aus, einspringende Gateways |
+| Haus-Failover | Adresse, Gateways und Datenvolumen, ein und aus |
+| Notleitung | Ersatzrouter, ein und aus, Datenvolumen |
+| WLAN-Wächter | ein und aus, ab wann er Alarm gibt, Funksensor |
+
+**Geräte und Personen:** Welche Geräte zu Hause sind, sieht Claude nicht. Deshalb kann es
+noch keine Profile für Personen ändern, keinem Gerät eine feste Adresse geben, keines
+umbenennen und keinen WLAN-Alarm als gesehen markieren. Mach das selbst in GateControl.
+
+**Das trägst nur du selbst ein:** einen eigenen DNS-Server. Er sähe jede Seite, die deine
+Geräte aufrufen.
+
+#### Werbefilter
+
+Wird etwas lockerer, steht auf der Seite, was danach nicht mehr gesperrt ist, bei Zeiten mit
+Wochentag und Uhrzeit. Lies das genau, wenn Kinder betroffen sind. Wechselst du von Quad9 zu
+Cloudflare, sperrt der Anbieter selbst keine bekannten Schadseiten mehr.
+
+Hast du mehrere Gateways zu Hause, gilt der Filter für alle. Sind sie gerade verschieden
+eingestellt, ändert Claude nichts und versucht es später noch einmal.
+
+#### Fernseher
+
+Ein Haushaltsgerät gehört niemandem. Mails, Chats und Notizen der Person sind dort nicht mehr
+zu sehen. Was du für den Fernseher selbst freigegeben hast, bleibt für alle erreichbar, die
+davor sitzen. Die Seite nennt diese Adressen. Zurück geht es nur von Hand.
+
+#### Adressvergabe und Haus-Failover
+
+- **Einschalten:** Das Gateway fängt erst an, wenn du die Adressvergabe im Heimrouter
+  ausgeschaltet hast.
+- **Ausschalten:** Danach vergibt niemand mehr Adressen, bis du sie im Heimrouter wieder
+  einschaltest. Geräte verlieren sonst nach und nach ihre Verbindung, auch dein Handy im WLAN.
+- **Neuer Bereich:** Geräte mit einer Adresse außerhalb bekommen bald eine andere. Feste
+  Adressen bleiben.
+
+Claude lehnt ab, was dein Netz stören würde: einen Bereich mit der festen Adresse eines anderen
+Gateways, das Ausschalten der Adressvergabe bei eingeschaltetem Haus-Failover und neue
+einspringende Gateways, solange das erste offline ist. Kommt das erste nicht wieder, gib die
+Adressvergabe an den Heimrouter zurück und richte sie auf einem anderen Gateway neu ein.
+Mehr dazu in Kapitel
+[9. Adressvergabe](09-adressvergabe-dhcp.md).
+
+#### Notleitung
+
+Läuft das Gateway gerade über die Notleitung, ändert Claude an ihr nichts. Sonst wäre das
+Gateway womöglich weg. Ist das Datenvolumen eines Monats verbraucht, pausiert der Tunnel
+bis zum nächsten Monat. Alarme kommen weiter an. Mehr dazu in Kapitel
+[8. Notleitung](08-notleitung.md).
+
 ### Netzänderung auf Probe
 
-Unter „Server und Schutz“ kann Claude die DNS-Server für alle Geräte ändern. Der Bereich
-ist aus, bis du ihn einschaltest.
+Manche Änderungen können dir den Weg zu GateControl oder zu einem Gateway abschneiden:
+
+- die DNS-Server für alle Geräte (Bereich „Server und Schutz“),
+- der Werbefilter zu Hause, ein oder aus,
+- Ersatzrouter und Schalter der Notleitung.
+
+Sie gelten nach deiner Bestätigung zuerst **3 Minuten auf Probe**:
+
+1. Probiere aus, ob alles funktioniert. Die Seite sagt dir, womit.
+2. Drücke **„Passt so“**. Dann bleibt die Änderung.
+3. Drückst du nichts oder kommst du nicht mehr auf die Seite, stellt GateControl den
+   alten Stand nach 3 Minuten selbst wieder her. Du musst nichts tun.
+
+Änderst du in dieser Zeit dieselbe Einstellung selbst, gilt deine. Es läuft immer nur eine
+Probe.
+
+#### DNS-Server für alle Geräte
 
 Lies vor dem Bestätigen die Hinweise auf der Seite. Ein DNS-Server sieht, welche Seiten
 deine Geräte aufrufen, und kann falsche Antworten geben. Das merkst du beim Ausprobieren
 nicht. Übernommen werden die Server von der GateControl-App auf Handys, Tablets, Fernsehern
 und Windows-PCs. Alle anderen Geräte und solche mit eigenen DNS-Servern behalten ihre.
 
-So eine Änderung kann dir den Weg zu GateControl abschneiden. Deshalb gilt sie nach
-deiner Bestätigung zuerst **3 Minuten auf Probe**:
-
-1. Probiere aus, ob alles funktioniert, mit einem Gerät mit der GateControl-App, das
-   mit dem VPN verbunden ist. Bittet dich die Seite darum, verbinde das VPN einmal neu.
-2. Drücke **„Passt so“**. Dann bleibt die Änderung.
-3. Drückst du nichts oder kommst du nicht mehr auf die Seite, stellt GateControl den
-   alten Stand nach 3 Minuten selbst wieder her. Du musst nichts tun.
+Probiere es mit einem Gerät mit der GateControl-App aus, das mit dem VPN verbunden ist.
+Bittet dich die Seite darum, verbinde das VPN einmal neu.
 
 Verbundene Geräte holen den alten Stand von selbst, wenn sie GateControl erreichen. Findet
 eines keine Seiten mehr, schalte das VPN dort einmal aus und wieder ein.
 
 Lade während der Probe keine WireGuard-Datei und keinen QR-Code: Der neue DNS-Server
 bleibt darin dauerhaft stehen.
+
+#### Werbefilter und Notleitung
+
+„Passt so“ geht erst, wenn das Gateway die Änderung übernommen hat, meist nach ein paar
+Sekunden. Ist es offline, hat die Probe dort noch nicht begonnen. Die 3 Minuten laufen trotzdem.
+
+Beim Werbefilter öffne zu Hause im WLAN eine Seite, am besten ohne VPN. Steht das Gateway als
+DNS-Server im Heimrouter, leere dort das Feld, **bevor** du den Filter ausschaltest. Sonst
+finden deine Geräte keine Seiten mehr.
+
+Springt während der Probe die Notleitung ein, wird sie nicht zurückgestellt, solange das
+Gateway darüber läuft. Du bekommst eine Mitteilung. GateControl stellt zurück, sobald der
+Hauptanschluss wieder läuft. Du kannst vorher **„Passt so“** drücken oder **„Trotzdem jetzt
+zurückstellen“**. Geht die alte Einstellung nicht, ist das Gateway dann weg, bis der
+Hauptanschluss wieder läuft.
 
 ### Domain für Claude
 
@@ -203,6 +281,18 @@ Zwei Ausnahmen gibt es:
 - Nach 600 Abfragen in einer Stunde wartet Claude bis zur nächsten vollen Stunde.
 
 ## Fehlersuche
+
+#### Claude sagt, es kann gerade nichts ändern
+
+- **Gateways werden angeglichen:** Deine Gateways zu Hause haben verschiedene Werbefilter.
+  Warte ein paar Minuten.
+- **Andere Probe läuft:** Beende sie zuerst mit „Passt so“ oder „Jetzt zurückstellen“.
+- **Gateway läuft über die Notleitung:** Warte, bis der Hauptanschluss wieder läuft.
+
+#### „Netzänderung noch nicht zurückgestellt“
+
+Das Gateway läuft seit über einer Stunde über die Notleitung oder meldet sich nicht mehr.
+Öffne die Änderung über das Dashboard. Funktioniert die neue Notleitung, drücke „Passt so“.
 
 #### „Auf diesem Rechner arbeitet Claude“
 

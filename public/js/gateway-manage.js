@@ -478,8 +478,16 @@
   }
 
   // ── Disable / enable (PUT /api/v1/peers/:id/toggle) ──
+  /** One line for each service that is on there and goes on, or is no longer heard (services/gatewayGoesOn.js). */
+  function goesOn(impact) {
+    var KEY = { wlan: 'gwm.goes_on_wlan', house: 'gwm.goes_on_house', dns: 'gwm.goes_on_dns' };
+    return ((impact && impact.goesOn) || []).filter(function (k) { return KEY[k]; }).map(function (k) { return T(KEY[k]); });
+  }
   function setEnabled(id, on, name) {
-    var ask = on ? Promise.resolve(true) : D.confirm({ title: T('gwm.disable_title'), message: T('gwm.disable_confirm', { name: name || '' }), danger: true, okLabel: T('gwm.disable_ok') });
+    // it goes on with its last settings: who hands out addresses has to stop before. Not known: asked without it
+    var ask = on ? Promise.resolve(true) : api('GET', '/api/v1/peers/' + encodeURIComponent(id) + '/delete-impact').catch(function () { return null; }).then(function (x) {
+      return D.confirm({ title: T('gwm.disable_title'), message: [T('gwm.disable_confirm', { name: name || '' })].concat(x && x.dhcp ? T('gwm.disable_dhcp') : [], goesOn(x)), danger: true, okLabel: T('gwm.disable_ok') });
+    });
     return ask.then(function (ok) {
       if (!ok) return;
       return api('GET', '/api/v1/peers/' + encodeURIComponent(id)).then(function (r) {
@@ -505,6 +513,14 @@
       d.box.classList.add('gwm-delete');
       d.body.appendChild(el('div', { class: 'gwm-warn' }, [el('strong', { text: T('gateway_delete_warning_title') }), el('div', { text: T('gateway_delete_warning_body') })]));
       d.body.appendChild(el('div', { class: 'form-group' }, [el('span', { class: 'form-label', text: T('gateway_delete_peer_label') }), el('div', { class: 'gwm-summary', text: peer.name + '  (' + peer.ip + ')' })]));
+      var dhcp = impact.dhcp;
+      if (dhcp) {
+        d.body.appendChild(el('div', { class: 'gwm-warn', id: 'gwm-dhcp' }, [el('strong', { text: T('gwm.del_dhcp_title') }), el('div', { text: T('gwm.del_dhcp') }),
+          dhcp.partners.length ? el('div', { text: T('gwm.del_dhcp_partners', { names: dhcp.partners.join(', ') }) }) : null,
+          dhcp.reservations ? el('div', { text: T(dhcp.reservations === 1 ? 'gwm.del_dhcp_res_one' : 'gwm.del_dhcp_res', { count: dhcp.reservations }) }) : null].filter(Boolean)));
+      }
+      var still = goesOn(impact);
+      if (still.length) d.body.appendChild(el('div', { class: 'gwm-warn', id: 'gwm-goes-on' }, still.map(function (x) { return el('div', { text: x }); })));
       var routes = (impact.httpRoutes || []).map(function (r) { return r.domain || ('#' + r.id); })
         .concat((impact.rdpRoutes || []).map(function (r) { return 'RDP: ' + (r.name || r.host); }));
       if (routes.length) {
@@ -513,7 +529,7 @@
           el('ul', { class: 'gwm-routes' }, routes.map(function (x) { return el('li', { text: x }); })),
           el('small', { class: 'form-hint', text: T('gateway_delete_routes_hint', { count: routes.length }) }),
         ]));
-      } else {
+      } else if (!dhcp) {
         d.body.appendChild(el('p', { class: 'form-hint', text: T('gateway_delete_no_routes') }));
       }
       var input = el('input', { type: 'text', class: 'form-input gwm-ip', id: 'gwm-delete-ip', autocomplete: 'off', spellcheck: 'false', placeholder: peer.ip });
@@ -540,7 +556,8 @@
       });
       d.foot.appendChild(cancel);
       d.foot.appendChild(go);
-      input.focus();
+      // what stands at the top is read first, also on a phone
+      input.focus({ preventScroll: true });
       return d.promise;
     }).catch(function (e) { return fail(e.message); });
   }

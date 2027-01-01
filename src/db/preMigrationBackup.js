@@ -14,6 +14,9 @@
 // a database nobody can go back to. Emergency exit for an admin who knows
 // what they are doing: GC_SKIP_PRE_MIGRATION_BACKUP=1.
 //
+// The same copy is taken before a backup is restored (snapshotBeforeRestore, services/backup.js):
+//   …/pre-migration/gatecontrol-restore-v<schema>-<ts>.db, the newest KEEP of these as well.
+//
 // Kept free of app services (settings, logger config beyond the shared
 // logger): it runs from src/bin/export-caddy-config.js in the entrypoint too.
 
@@ -24,7 +27,8 @@ const { ensurePrivateDir, PRIVATE_FILE_MODE } = require('../utils/fileModes');
 
 const KEEP = 3;
 const NAME_RE = /^gatecontrol-v(\d{1,6})-v(\d{1,6})-(\d{8}-\d{6})\.db$/;
-const PARTIAL_RE = /^\.gatecontrol-v\d{1,6}-v\d{1,6}-\d{8}-\d{6}\.db\.[0-9a-f]{12}\.partial$/;
+const RESTORE_RE = /^gatecontrol-restore-v(\d{1,6})-(\d{8}-\d{6})\.db$/;
+const PARTIAL_RE = /^\.gatecontrol-(?:restore|v\d{1,6})-v\d{1,6}-\d{8}-\d{6}\.db\.[0-9a-f]{12}\.partial$/;
 
 function isFileDb(dbPath) {
   return typeof dbPath === 'string' && dbPath !== '' && dbPath !== ':memory:' && !dbPath.startsWith('file:');
@@ -45,12 +49,15 @@ function stampToIso(ts) {
 
 /**
  * @param {string} name
- * @returns {null|{from_version:number,to_version:number,created_at:string}}
+ * @returns {null|{kind:string,from_version:number,to_version:number,created_at:string}} kind: 'update' | 'restore'
  */
 function parseName(name) {
-  const m = typeof name === 'string' ? NAME_RE.exec(name) : null;
+  if (typeof name !== 'string') return null;
+  const r = RESTORE_RE.exec(name);
+  if (r) return { kind: 'restore', from_version: Number(r[1]), to_version: Number(r[1]), created_at: stampToIso(r[2]) };
+  const m = NAME_RE.exec(name);
   if (!m) return null;
-  return { from_version: Number(m[1]), to_version: Number(m[2]), created_at: stampToIso(m[3]) };
+  return { kind: 'update', from_version: Number(m[1]), to_version: Number(m[2]), created_at: stampToIso(m[3]) };
 }
 
 /**
@@ -77,28 +84,22 @@ function listSnapshots(dbPath) {
 }
 
 /**
- * Absolute path of a snapshot for download, or null (strict name check, no
- * path separators, must be a regular file in the snapshot directory).
+ * Absolute path of a snapshot for download or removal, or null. The name asked for is only compared: the path is made of the name
+ * read from the directory itself (listSnapshots: strict names, regular files only).
  */
 function snapshotPath(dbPath, name) {
-  if (!isFileDb(dbPath) || !parseName(name)) return null;
-  const dir = preMigrationDir(dbPath);
-  const p = path.join(dir, name);
-  if (path.dirname(p) !== dir) return null;
-  try {
-    const st = fs.lstatSync(p);
-    return st.isFile() ? p : null;
-  } catch { return null; }
+  const found = listSnapshots(dbPath).find((f) => f.name === name);
+  return found ? path.join(preMigrationDir(dbPath), found.name) : null;
 }
 
-function prune(dir, keep, logger) {
+function prune(dir, keep, logger, kind = 'update') {
   let names;
   try { names = fs.readdirSync(dir); } catch { return; }
   // Leftovers of an interrupted snapshot (crash mid-VACUUM).
   for (const n of names) {
     if (PARTIAL_RE.test(n)) { try { fs.unlinkSync(path.join(dir, n)); } catch { /* best effort */ } }
   }
-  const snaps = names.map((n) => ({ n, m: parseName(n) })).filter((x) => x.m)
+  const snaps = names.map((n) => ({ n, m: parseName(n) })).filter((x) => x.m && x.m.kind === kind)
     .sort((a, b) => b.m.created_at.localeCompare(a.m.created_at) || b.n.localeCompare(a.n));
   for (const s of snaps.slice(keep)) {
     try {
@@ -178,6 +179,61 @@ function snapshotBeforeMigrations(db, { dbPath, fromVersion, toVersion, logger, 
   return { name, path: finalPath, size };
 }
 
+/**
+ * The same before a backup goes in: in steps, for the server is running (`db.backup`). Throws { code: 'copy_failed' | 'no_space' },
+ * then nothing is restored. → null without a database file. The older ones go only after the restore (pruneRestores): one that fails
+ * takes its copy away again (removeSnapshot) and pushes none out.
+ */
+async function snapshotBeforeRestore(db, { logger, now } = {}) {
+  const dbPath = db.name;
+  if (!isFileDb(dbPath)) return null;
+  const dir = preMigrationDir(dbPath);
+  const version = db.prepare('SELECT COALESCE(MAX(version), 0) AS v FROM migration_history').get().v;
+  // never over one that is there
+  let at = now || new Date();
+  let name = `gatecontrol-restore-v${version}-${utcStamp(at)}.db`;
+  while (fs.existsSync(path.join(dir, name))) { at = new Date(at.getTime() + 1000); name = `gatecontrol-restore-v${version}-${utcStamp(at)}.db`; }
+  const finalPath = path.join(dir, name);
+  const tmpPath = path.join(dir, `.${name}.${crypto.randomBytes(6).toString('hex')}.partial`);
+  try {
+    ensurePrivateDir(dir);
+    const need = db.pragma('page_count', { simple: true }) * db.pragma('page_size', { simple: true }) + 64 * 1024 * 1024;
+    let free = null;
+    try { const st = await fs.promises.statfs(dir); free = Number(st.bavail) * Number(st.bsize); } catch { /* not known: the copy tells */ }
+    if (free !== null && free < need) throw Object.assign(new Error(`not enough free disk space: ${need} bytes needed, ${free} free`), { code: 'no_space' });
+    fs.closeSync(fs.openSync(tmpPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, PRIVATE_FILE_MODE));
+    let last = Infinity;
+    let restarts = 0;
+    // somebody writes all the time: after a few new beginnings the rest in one piece
+    await db.backup(tmpPath, { progress: ({ remainingPages }) => { if (remainingPages > last) restarts++; last = remainingPages; return restarts >= 5 ? 0x7fffffff : 1000; } });
+    dropPrivateHistory(db, tmpPath);
+    fs.chmodSync(tmpPath, PRIVATE_FILE_MODE);
+    try {
+      fs.linkSync(tmpPath, finalPath); // fails when somebody else has the name by now
+      fs.unlinkSync(tmpPath);
+    } catch (err) {
+      // a disk without hard links (exFAT, some network shares): only one restore runs at a time, so a look is enough
+      if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK'].includes(err.code) || fs.existsSync(finalPath)) throw err;
+      fs.renameSync(tmpPath, finalPath);
+    }
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch { /* not created */ }
+    throw Object.assign(new Error(`copy of the database before the restore failed: ${err.message}`), { code: err.code === 'no_space' || err.code === 'ENOSPC' || err.code === 'SQLITE_FULL' ? 'no_space' : 'copy_failed', cause: err });
+  }
+  const size = fs.statSync(finalPath).size;
+  if (logger) logger.info({ file: finalPath, size }, 'Database copy before a restore written');
+  return { name, path: finalPath, size };
+}
+/** The newest KEEP copies before a restore stay. */
+function pruneRestores(dbPath, { logger } = {}) { if (isFileDb(dbPath)) prune(preMigrationDir(dbPath), KEEP, logger, 'restore'); }
+/** → false when there is none of that name */
+function removeSnapshot(dbPath, name) {
+  const p = snapshotPath(dbPath, name);
+  if (!p) return false;
+  fs.unlinkSync(p);
+  return true;
+}
+
 module.exports = {
   KEEP,
   NAME_RE,
@@ -186,5 +242,8 @@ module.exports = {
   listSnapshots,
   snapshotPath,
   snapshotBeforeMigrations,
+  snapshotBeforeRestore,
+  pruneRestores,
+  removeSnapshot,
   _utcStamp: utcStamp,
 };

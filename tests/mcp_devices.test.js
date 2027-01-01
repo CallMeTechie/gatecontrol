@@ -137,6 +137,12 @@ describe('always asked', () => {
 
   it('a gateway: another warning', async () => {
     assert.deepEqual((await texts(await change('peers.switch', { id: gw, on: false }))).warnings, ['gateway_goes']);
+    // it goes on without GateControl: what is on there is said
+    w.db.prepare("INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, 1) ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings").run(gw, JSON.stringify({ wlanguard: { enabled: true }, dhcp: { stage: 'on', rangeStart: '192.0.2.100', rangeEnd: '192.0.2.120', net: { subnet: '192.0.2.0/24', router: '192.0.2.1', self: '192.0.2.5' } } }));
+    w.db.prepare('DELETE FROM mcp_requests').run();
+    assert.deepEqual((await texts(await change('peers.switch', { id: gw, on: false }))).warnings, ['gateway_goes', 'gateway_on_dhcp', 'gateway_on_wlan']);
+    w.db.prepare('DELETE FROM gateway_features WHERE peer_id = ?').run(gw);
+    w.db.prepare('DELETE FROM mcp_requests').run();
   });
 
   it('the name in the VPN: what cannot be is said before anybody confirms it', async () => {

@@ -204,12 +204,17 @@ function get(peerId) {
 }
 
 function save(peerId, s, at = Date.now()) {
+  const was = get(peerId);
   db().prepare(`INSERT INTO gateway_dns (peer_id, settings, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`)
     .run(peerId, JSON.stringify(s), at);
+  require('./netTrial').wrote('dns', peerId, was, s);
   // profiles shared with the DNS protection of the VPN devices follow (vpnDns.js; nothing happens without a shared one)
   try { require('./vpnDns').homeChanged(Number(peerId)); } catch (e) { logger.debug({ err: e.message }, 'vpn dns not told about the DNS filter settings'); }
 }
+
+/** Exactly these fields as they were before a change on trial (netTrialGateway.js); everything else stays. */
+function putBack(peerId, fields) { save(peerId, normalize({ ...get(peerId), ...fields })); }
 
 /** The peer ids of the home network of a gateway (itself included). */
 function homeIds(peerId) {
@@ -926,5 +931,5 @@ module.exports = {
   normSchedule, patterns, patternsSoft, cleanText: text,
   normPattern, normalize, get, setGeneral, createProfile, updateProfile, deleteProfile,
   configPayload, profileOfUser, nextSchedule, allDay, ALL_DAY, dayKey, zoned, ingest, retention, telemetryDns, view, test, checkDown, outageOf,
-  assignment, gatewayName, validDohUrl, reconcileHomes,
+  assignment, devicesOf, gatewayName, validDohUrl, reconcileHomes, putBack,
 };
