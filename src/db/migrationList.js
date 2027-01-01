@@ -5477,6 +5477,13 @@ const migrations = [
       CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_accesses_cloud ON mcp_accesses(owner_user_id) WHERE kind = 'cloud' AND revoked_at IS NULL;`,
     detect: (db) => hasColumn(db, 'mcp_accesses', 'kind') && hasColumn(db, 'mcp_accesses', 'expires_at'),
   },
+  {
+    version: 199,
+    name: 'mcp_cloud_sees',
+    // What an access without a computer may look up, by section (services/mcp/cloud.js). Empty: nothing.
+    sql: 'ALTER TABLE mcp_accesses ADD COLUMN sees TEXT;',
+    detect: (db) => hasColumn(db, 'mcp_accesses', 'sees'),
+  },
 ];
 
 module.exports = { migrations };

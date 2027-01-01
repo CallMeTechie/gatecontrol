@@ -5,7 +5,7 @@ Claude in der Claude-App und in Cloud-Sitzungen benutzt den MCP-Zugang über das
 | Teil | Inhalt | Stand |
 |---|---|---|
 | 1 | Zugang ohne Rechner (`kind = 'cloud'`, Migration 198) und seine Regeln. Noch kein Weg, einen anzulegen, und kein Eingang | **vorhanden** |
-| 2 | „Nachsehen“ je Bereich | geplant |
+| 2 | „Nachsehen“ je Abschnitt (`services/mcp/cloud.js`, Migration 199) und eigene Werkzeuge | **vorhanden** |
 | 3 | Anmeldung (OAuth 2.1), Schlüssel, Zustimmungsseite, noch nicht erreichbar | geplant |
 | 4 | Eigener Name im Webserver, Einschalten, Liste der Zugänge | geplant |
 | 5 | Ändern: festgelegter Passkey, Hinweis auf der Seite der Anfrage | geplant |
@@ -26,6 +26,26 @@ Ein Zugang gehört zu einer Person, nicht zu einem Rechner: `peer_id` ist leer, 
 - Was zu ist, wird abgelehnt, **bevor** die Funktion etwas nachsieht (`requests.prepared`).
 - **Bestätigen** (`requests.passkeyFor`, `reauth.begin` mit `passkey`): nur der festgelegte Passkey, kein anderer der Person und kein Code der 2FA-App. Fehlt er, heißt es `other_passkey`. Das gilt auch für jede Lockerung. Nimmt die Person selbst etwas zurück, gilt jeder Faktor, der hier zählt; das geht auch, wenn der Zugang aus ist.
 - „Von diesem Rechner aus nicht“ (`same_computer`) entfällt, denn es gibt keinen. An seine Stelle tritt der festgelegte Passkey.
+
+## Nachsehen (Teil 2)
+
+Der Bereich `read` bleibt für diesen Zugang aus. An seine Stelle treten fünf Abschnitte, die die Person einzeln erlaubt (`sees` am Zugang):
+
+| `sees` | Inhalt |
+|---|---|
+| `state` | Zustand und Störungen: Auslastung, Updates, Sicherungen, Warnungen und Fehler der Protokolle |
+| `addresses` | Webadressen, Domains und Zertifikate |
+| `devices` | Geräte, Gateways und Verbünde |
+| `home` | Heimnetz: Adressvergabe, Internet, Notleitung, Funk |
+| `plugins` | welche Plugins es gibt und ob sie laufen |
+
+- **Von Hand zugeordnet** (`cloud.SECTIONS`). Eine neue Funktion im Verzeichnis gibt es hier erst, wenn jemand sie einträgt. Personen, Anmeldung, Schutz, Schlüssel, Speicherziele, Orte, Kameras und die Einstellungen von Plugins stehen in keinem Abschnitt.
+- **Weniger in den Antworten** (`cloud.trim`): Wer eine Webadresse öffnen darf, die Adresse des Servers im Internet, Standorte, Sensoren und Lampen fehlen. Störungen nennen die Webadresse nur, wenn auch `addresses` erlaubt ist.
+- **Wer gerade online ist**, fehlt bei allen Geräten, die einer Person gehören, auch bei denen der Person selbst.
+- **Protokolltexte** durchlaufen dieselben Filter wie im VPN. Ein Name, der im Satz steht, bleibt stehen.
+- Höchstens 200 Abfragen je Stunde (im VPN 600).
+- Ein Abschnitt kommt nur mit dem festgelegten Passkey dazu und geht ohne Bestätigung weg.
+- **Werkzeuge:** ohne `gc_web_address`, mit eigener Anleitung für das Modell. `gc_find` und `gc_describe` nennen nur, was es für diesen Zugang gibt.
 
 ## Ende
 

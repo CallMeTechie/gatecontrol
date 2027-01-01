@@ -42,18 +42,19 @@ function addAccess(a, now) {
   return Number(db().prepare('INSERT INTO mcp_accesses (owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas, created_at, web_domain, alone) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)')
     .run(a.ownerId, a.peerId, a.personBasis, a.computerBasis, a.account, JSON.stringify(a.areas), now, a.webDomain || null, aloneFor(a.areas)).lastInsertRowid);
 }
-/** a: { ownerId, personBasis, passkeyId, expiresAt, areas }: an access without a computer. It takes the place of the one before. */
+/** a: { ownerId, personBasis, passkeyId, expiresAt, areas, sees }: an access without a computer. It takes the place of the one before. */
 function addCloud(a, now) {
   return db().transaction(() => {
     db().prepare("UPDATE mcp_accesses SET enabled = 0, revoked_at = ? WHERE kind = 'cloud' AND owner_user_id = ? AND revoked_at IS NULL").run(now, a.ownerId);
-    return Number(db().prepare("INSERT INTO mcp_accesses (kind, owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas, created_at, passkey_id, expires_at, alone) VALUES ('cloud', ?, NULL, ?, '', '', 1, ?, ?, ?, ?, '{}')")
-      .run(a.ownerId, a.personBasis, JSON.stringify(a.areas), now, a.passkeyId, a.expiresAt).lastInsertRowid);
+    return Number(db().prepare("INSERT INTO mcp_accesses (kind, owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas, created_at, passkey_id, expires_at, sees, alone) VALUES ('cloud', ?, NULL, ?, '', '', 1, ?, ?, ?, ?, ?, '{}')")
+      .run(a.ownerId, a.personBasis, JSON.stringify(a.areas), now, a.passkeyId, a.expiresAt, JSON.stringify(a.sees)).lastInsertRowid);
   })();
 }
 /** webDomain undefined: stays. areas: as they count now, so an „alone“ in it was confirmed for every function there is. */
 function setAccess(id, { enabled, areas, webDomain }) {
   return db().prepare(`UPDATE mcp_accesses SET enabled = ?, areas = ?, alone = ?${webDomain === undefined ? '' : ', web_domain = ?'} WHERE id = ? AND revoked_at IS NULL`).run(enabled ? 1 : 0, JSON.stringify(areas), aloneFor(areas), ...(webDomain === undefined ? [] : [webDomain]), id).changes === 1;
 }
+const setSees = (id, sees) => db().prepare("UPDATE mcp_accesses SET sees = ? WHERE id = ? AND kind = 'cloud' AND revoked_at IS NULL").run(JSON.stringify(sees), id);
 /** Confirmed anew: what the access stands on from now on. */
 const setBasis = (id, person, computer) => db().prepare('UPDATE mcp_accesses SET person_basis = ?, computer_basis = ? WHERE id = ?').run(person, computer, id);
 const revoke = (id, now) => db().prepare('UPDATE mcp_accesses SET enabled = 0, revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now, id).changes === 1;
@@ -147,4 +148,4 @@ function prune(now) {
   return db().prepare("DELETE FROM mcp_requests WHERE state NOT IN ('open', 'approved', 'running') AND created_at < ?").run(now - KEEP_MS).changes;
 }
 
-module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, addCloud, setAccess, setBasis, revoke, used, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, setUndo, setReplaced, requestOfTrial, undoOf, inState, liveOf, byKey, rejections, rejectedAt, list, prune };
+module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, addCloud, setAccess, setSees, setBasis, revoke, used, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, setUndo, setReplaced, requestOfTrial, undoOf, inState, liveOf, byKey, rejections, rejectedAt, list, prune };

@@ -183,7 +183,7 @@ async function saveAccess(id, body, who) {
   if (!plan.enabled) requests.cancel('off', saved);
   for (const kind of [...(plan.enabled ? [] : [grants.FULL]), ...(plan.enabled && plan.areas.personal === 'ask' ? [] : KINDS)]) grants.endAll(plan.enabled ? 'area' : 'off', { accessId: saved, kind, who });
   notices.log(id === null ? 'mcp_access_created' : 'mcp_access_changed', `Access for Claude Code ${id === null ? 'created' : 'changed'}`,
-    { accessId: saved, peerId: plan.peerId, account: plan.account, enabled: plan.enabled, areas: plan.areas, webDomain: plan.webDomain || null, userId: who.userId, method }, { ip: who.ip, severity: plan.asks ? 'warning' : 'info' });
+    { accessId: saved, peerId: plan.peerId, account: plan.account, enabled: plan.enabled, areas: plan.areas, ...(plan.sees ? { sees: plan.sees } : {}), webDomain: plan.webDomain || null, userId: who.userId, method }, { ip: who.ip, severity: plan.asks ? 'warning' : 'info' });
   // switched on, new or looser: the person hears of it on every device, whoever sat there
   if (plan.asks) notices.access(store.access(saved), true);
   return accesses.view(store.access(saved), who.userId);
