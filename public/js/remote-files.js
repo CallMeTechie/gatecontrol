@@ -101,7 +101,7 @@
       return p;
     }
     /** What became of rights and owner, when it is not what was meant → [text] */
-    function notes(r) { return [r.root ? N('stays_root', r.root) : '', r.special ? N('special_gone', r.special) : ''].filter(Boolean); }
+    function notes(r) { return [r.root ? N('stays_root', r.root) : '', r.special ? N('special_gone', r.special) : '', r.group ? N('group_gone', r.group) : ''].filter(Boolean); }
     /** Show what is there now, when the page still shows where it was done. */
     function after(w) { if (S.find && w.root === S.root) { seek(S.find.text); return Promise.resolve(); } return S.fault || w.root !== S.root || w.dir !== S.dir ? Promise.resolve() : reload(); }
 
@@ -786,7 +786,7 @@
       }
       function refused(e, text, bytes) {
         if (e.code === 'keeps_owner') {
-          return ask(T('text_not_saved'), [el('p', { text: T('err_keeps_owner') + (S.sudo ? ' ' + T('text_as_root') : '') + ' ' + T('text_kept') })], [{ text: T('text_copy'), cls: 'is-pri', value: true }]).then(function (y) { return y && edit === me ? asCopy(bytes) : null; });
+          return ask(T('text_not_saved'), [el('p', { text: T(w.root ? 'text_keeps_group' : 'err_keeps_owner') + (S.sudo && !w.root ? ' ' + T('text_as_root') : '') + ' ' + T('text_kept') })], [{ text: T('text_copy'), cls: 'is-pri', value: true }]).then(function (y) { return y && edit === me ? asCopy(bytes) : null; });
         }
         if (e.code !== 'stale') return tell(T('text_not_saved'), say(e.code, me.name, w) + '\n' + T('text_kept'));
         return act(w, 'text', { dir: r.dir, id: r.id }).then(function (n) {
@@ -1050,13 +1050,13 @@
     function drawBin() {
       crumbs.appendChild(el('button', { on: { click: function () { open(S.dir); } } }, [icon('back', 15), el('span', { text: T('bin_back') })]));
       crumbs.appendChild(el('b', { text: T('bin') }));
-      if (S.write && S.items.length) {
+      if (S.write && S.items.length && !S.unread) { // with one of the two unread it is refused
         tools.appendChild(el('button', { class: 'rf-btn', on: { click: function () {
           var w = here();
           sure(T('bin_empty'), [el('p', { text: N('bin_empty_text', S.items.length) })], T('bin_empty')).then(function (y) { if (y) binDo(w, 'empty'); });
         } } }, [icon('trash', 15), T('bin_empty')]));
       }
-      if (S.unread) main.appendChild(el('p', { class: 'rf-err', role: 'alert', text: T('bin_unread') + ' ' + say(S.unread, null, here()) }));
+      if (S.unread) main.appendChild(el('p', { class: 'rf-err', role: 'alert', text: (S.unread === 'account_trash' ? '' : T('bin_unread') + ' ') + say(S.unread, null, here()) }));
       main.appendChild(S.items.length ? el('ul', { class: 'rf-list' }, S.items.map(binRow)) : el('div', { class: 'rf-empty' }, [icon('trash', 26), el('p', { text: T('bin_none') })]));
       foot.appendChild(el('span', { text: T('bin_days') }));
     }
@@ -1365,8 +1365,8 @@
         });
       }).then(function () { if (j.state === 'run') { j.state = 'done'; j.sent = j.size; } }, function (e) { if (j.state !== 'stopped') { j.state = 'failed'; j.why = e.code; } });
     }
-    var said = { root: 0, special: 0 }; // of the uploads since the last time all were done
-    function count(r) { said.root += r.root || 0; said.special += r.special || 0; }
+    var said = { root: 0, special: 0, group: 0 }; // of the uploads since the last time all were done
+    function count(r) { said.root += r.root || 0; said.special += r.special || 0; said.group += r.group || 0; }
     function work() {
       if (working) return;
       var j = jobs.filter(function (x) { return x.state === 'wait'; })[0];
@@ -1377,7 +1377,7 @@
         if (jobs.length) live.textContent = N('up_ready', good) + (bad ? ' ' + N('up_bad', bad) : '');
         if (good && !S.bin && !S.over && !S.fault) reload();
         var n = notes(said);
-        said = { root: 0, special: 0 };
+        said = { root: 0, special: 0, group: 0 };
         if (n.length) tell(T('upload'), n.join('\n'));
         // all went well: the list of uploads goes by itself
         clearTimeout(tidy);
