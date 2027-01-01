@@ -135,8 +135,8 @@ everything else it **always** asks. The page spells out beforehand what changes.
   within that time.
 - **Removing:** only works with zigbee2mqtt.
 - **Changing the channel:** only works with deCONZ, and always at 03:00 at night. Until then you
-  can cancel it. If the home alarm is armed then, for example, the change does not run and you
-  get a notice. You may have to pair one or two devices again afterwards.
+  can cancel it. If the home alarm is armed then, or the access for Claude is switched off, the
+  change does not run and you get a notice. You may have to pair one or two devices again afterwards.
 
 **Devices and people:** Claude does not see which devices are at home. So it cannot change
 profiles of people yet, give a device a fixed address, rename one, or mark a Wi-Fi alarm as

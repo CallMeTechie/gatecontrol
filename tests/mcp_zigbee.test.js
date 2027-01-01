@@ -194,6 +194,19 @@ describe('the channel', () => {
     assert.equal(await run(), 'sent');
     assert.deepEqual(sent.filter(([p]) => p === CHANGE), [[CHANGE, { channel: 25 }]]);
   });
+  it('an access that was switched off or taken away takes its plan with it', async () => {
+    answers[CHANGE] = { status: 202, body: { job: { id: 'j', state: 'running', from: 11, to: 25 } } };
+    const row = w.store.access(access.id);
+    const put = (enabled, gone) => w.db.prepare('UPDATE mcp_accesses SET enabled = ?, revoked_at = ? WHERE id = ?').run(enabled, gone, access.id);
+    for (const [enabled, gone] of [[0, null], [0, Date.now()]]) {
+      await yes(await change('home.plan_channel', { channel: 25 }));
+      put(enabled, gone);
+      const before = sent.filter(([p]) => p === CHANGE).length;
+      try { assert.equal(await zd.runPlanned(features.needGateway(gw), zd.plannedChange(gw).at + 1000), 'skipped'); } finally { put(row.enabled, row.revoked_at); }
+      assert.equal(sent.filter(([p]) => p === CHANGE).length, before);
+      assert.match(w.db.prepare("SELECT details FROM activity_log WHERE event_type = 'zigbee_channel_skipped' ORDER BY id DESC LIMIT 1").get().details, /claude_off/);
+    }
+  });
 });
 
 describe('names of devices at home', () => {

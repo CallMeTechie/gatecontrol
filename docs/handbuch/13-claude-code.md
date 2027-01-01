@@ -136,8 +136,8 @@ stellst. Bei allem anderen fragt es **immer**. Die Seite schreibt vorher aus, wa
   neuen Gerät.
 - **Entfernen:** geht nur mit zigbee2mqtt.
 - **Kanal wechseln:** geht nur mit deCONZ und immer erst nachts um 03:00 Uhr. Bis dahin kannst
-  du den Wechsel abbrechen. Ist dann zum Beispiel der Hausalarm scharf, entfällt er, und du
-  bekommst eine Mitteilung. Danach musst du vielleicht ein oder zwei Geräte neu koppeln.
+  du den Wechsel abbrechen. Ist dann zum Beispiel der Hausalarm scharf oder der Zugang für
+  Claude ausgeschaltet, entfällt er, und du bekommst eine Mitteilung. Danach musst du vielleicht ein oder zwei Geräte neu koppeln.
 
 **Geräte und Personen:** Welche Geräte zu Hause sind, sieht Claude nicht. Deshalb kann es
 noch keine Profile für Personen ändern, keinem Gerät eine feste Adresse geben, keines

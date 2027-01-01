@@ -8285,6 +8285,7 @@
   "push.zigbee.reason.late": "GateControl was not running at 03:00",
   "push.zigbee.reason.same": "the channel is set already",
   "push.zigbee.reason.channel_changed": "the channel was changed meanwhile",
+  "push.zigbee.reason.claude_off": "The access for Claude is switched off",
   "push.zigbee.reason.claude_stopped": "Claude was stopped",
   "push.zigbee.reason.unsure": "the gateway did not answer, look at its page",
   "push.zigbee.reason.assistant_stopped": "emergency stop of the AI assistant",
