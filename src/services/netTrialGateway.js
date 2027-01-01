@@ -50,6 +50,12 @@ function write(values) {
   }
   for (const r of rows.values()) KINDS[r.kind].put(r.id, r.fields);
 }
+/** The same values by gateway: '<kind>:<peer id>' → { field: value } */
+function fieldsOf(values) {
+  const out = {};
+  for (const [key, v] of Object.entries(values)) { const k = parse(key); if (k && v !== null) (out[`${k.kind}:${k.id}`] ||= {})[k.field] = JSON.parse(v); }
+  return out;
+}
 /** The gateways fetch their settings; one that is away does it when it is back. Nothing here is worth a second try. */
 function tell(keys) { for (const id of gatewaysOf(keys)) { try { require('./gatewayFeatures').notifyGateway(id); } catch (e) { logger.debug({ err: e.message, id }, 'net trial: gateway not told'); } } }
 /** Somebody has written settings of a gateway: what of it a trial may be about, and has changed. (netTrial.js wrote) */
@@ -57,4 +63,4 @@ function changed(kind, id, before, after) {
   return KINDS[kind].fields.filter((f) => JSON.stringify(before[f]) !== JSON.stringify(after[f])).map((f) => [`gateway:${kind}:${Number(id)}:${f}`, JSON.stringify(after[f] ?? null)]);
 }
 
-module.exports = { KINDS, is, keysOf, gatewaysOf, onBackupLine, read, write, tell, changed };
+module.exports = { KINDS, fieldsOf, is, keysOf, gatewaysOf, onBackupLine, read, write, tell, changed };

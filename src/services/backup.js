@@ -564,6 +564,8 @@ function exportTables(db, miss) {
       gateway_pools: gatewayPools,
       domains: require('./backupZones').domains(db, ...byNumber),
       egress_routes: require('./backupZones').ways(db, ...byNumber),
+      // what is set up at home on the gateways (backupHome.js); a restore does not use it yet
+      home: part('home', () => require('./backupHome').exportHome(db)),
       settings,
       webhooks,
       route_auth: routeAuth,
@@ -1009,6 +1011,8 @@ function getBackupSummary(backup) {
     // what stays as it is today, and what does not come back (backupKeep.js)
     ...require('./backupKeep').look(d),
     targets: targetsLook(d),
+    // gateways whose settings at home are in this file (backupHome.js); the rest of `home` says what becomes of those of today
+    home_saved: require('./backupHome').savedFor(d),
     // devices and entries whose time rules may find nobody in this file, and a file that has none (backupRules.js)
     ...rulesLook(d),
   };
