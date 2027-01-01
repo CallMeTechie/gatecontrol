@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.394.2] — 2027-01-01
+
+### Fixes
+- Löschen und Deaktivieren sagen vorher, was weiterläuft und was fehlt (#770)
+
+---
+
 ## [1.394.1] — 2027-01-01
 
 ### Fixes
