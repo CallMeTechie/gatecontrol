@@ -122,7 +122,7 @@ ACME-Challenges laufen out-of-band vor den User-Server-Routen.
 **Vorgehen (Staging):** Wegwerf-Route interne-only mit `not_found`-Fallback auf echter
 Public-Subdomain anlegen, ACME aktiv, Zert-Ausstellung prüfen:
 ```bash
-docker exec gatecontrol sh -c 'curl -s http://127.0.0.1:2019/config/apps/tls/certificates'
+docker exec gatecontrol sh -c 'curl -s --unix-socket /run/gatecontrol/caddy.sock http://localhost/config/apps/tls/certificates'
 echo | openssl s_client -connect <host>:443 -servername <domain> 2>/dev/null | openssl x509 -noout -dates
 ```
 **Falls das Zert NICHT kommt:** ACME-Challenge-Pfad (`/.well-known/acme-challenge/*`) explizit

@@ -123,13 +123,13 @@ function recordApp(req, via) {
 async function streamHandlerAsync(req, res) {
   if (!guard(req, res)) return;
   const cfg = config.get();
-  const via = viaOf(req.ip);
+  const via = viaOf(require('../../../utils/doors').place(req));
   const peerId = req.tokenPeerId == null ? null : req.tokenPeerId;
   // Push only through the VPN: a split tunnel reaches us from the device's
   // public address — fine while that is where its tunnel is connected from.
   let vpnPeerId = null;
   if (!cfg.allow_direct && via === 'direct') {
-    if (!(await vpnPresence.connectedFrom(peerId, req.ip))) return res.status(403).json({ ok: false, error: 'direct_not_allowed' });
+    if (!(await vpnPresence.connectedFrom(peerId, require('../../../utils/doors').place(req)))) return res.status(403).json({ ok: false, error: 'direct_not_allowed' });
     if (res.headersSent || res.destroyed || (req.socket && req.socket.destroyed)) return;
     vpnPeerId = peerId;
   }
@@ -180,7 +180,7 @@ function openStream(req, res, { cfg, via, vpnPeerId, peerId, configHash, configS
   const userId = req.tokenUserId == null ? null : req.tokenUserId;
   const off = require('../../../services/deviceAccess').resting({ peer_id: peerId });
   const state = control.stateFor(tokenId, peerId, off ? null : configHash);
-  const conn = stream.add({ tokenId, userId, peerId, via, net: netOf(req.ip, via), vpnPeerId, res, connectedAt: store.iso() });
+  const conn = stream.add({ tokenId, userId, peerId, via, net: netOf(require('../../../utils/doors').place(req), via), vpnPeerId, res, connectedAt: store.iso() });
 
   stream.writeEvent(conn, 'hello', {
     server_time: new Date().toISOString(),
@@ -339,7 +339,7 @@ router.put('/push/prefs', (req, res) => {
     }
     mails = m;
   }
-  recordApp(req, viaOf(req.ip));
+  recordApp(req, viaOf(require('../../../utils/doors').place(req)));
   store.setDevicePrefs(req.tokenId, next);
   for (const t of mails) personMail.setEmail(req.tokenUserId, t.id, t.enabled);
   const conn = stream.get(req.tokenId);
@@ -356,7 +356,7 @@ router.put('/push/prefs', (req, res) => {
 router.post('/push/test', pushTestLimiter, (req, res) => {
   if (!guard(req, res)) return;
   try {
-    if (!store.devicePrefs(req.tokenId)) recordApp(req, viaOf(req.ip));
+    if (!store.devicePrefs(req.tokenId)) recordApp(req, viaOf(require('../../../utils/doors').place(req)));
     const r = hub.sendTest({ tokenIds: [req.tokenId], userId: req.tokenUserId, lang: text.userLang(req.tokenUserId) });
     const row = store.deliveriesOf(r.id).find((d) => d.token_id === req.tokenId);
     res.json({ ok: true, seq: row ? row.seq : null });

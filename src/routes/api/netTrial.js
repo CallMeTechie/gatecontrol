@@ -21,7 +21,7 @@ router.use(requireAdminSession, requirePerson); // never the access for Claude C
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 const STATUS = { not_yours: 403, same_computer: 403, not_in_vpn: 403, no_app: 403, not_affected: 403, not_fetched: 403, gateway_waits: 403, gateway_offline: 403, not_found: 404 }; // everything else 409
-const who = (req) => ({ userId: personId(req), ip: req.ip });
+const who = (req) => ({ userId: personId(req), ip: require('../../utils/doors').sender(req) });
 const idOf = (req) => (/^\d{1,12}$/.test(String(req.params.id)) ? Number(req.params.id) : -1);
 const answer = (fn) => async (req, res) => {
   try { res.json({ ok: true, trial: await fn(req) }); } catch (e) {

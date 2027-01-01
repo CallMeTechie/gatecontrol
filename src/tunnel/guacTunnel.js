@@ -154,7 +154,7 @@ function attachGuacTunnel(httpServer) {
       handedOver = true;
       // Bridge the verified meta to the 'open' event (verified: cc.webSocket is
       // this same ws). clientIp is captured for session auditing.
-      ws._guacMeta = { ...result.connection, clientIp: req.socket.remoteAddress };
+      ws._guacMeta = { ...result.connection, clientIp: require('../utils/doors').claimed(req) };
       // Hand off to guacamole-lite's newConnection → guacd.
       guac.webSocketServer.emit('connection', ws, req);
     });

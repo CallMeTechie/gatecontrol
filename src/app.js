@@ -34,6 +34,7 @@ function createApp() {
 
   // ─── IP block (services/ipBlock.js): a blocked address reaches nothing ──
   app.use(require('./services/ipBlock').middleware);
+  app.use(require('./middleware/rateLimit').portFailuresLimiter);
 
   // ─── Security headers ────────────────────────────
   app.use(helmet({

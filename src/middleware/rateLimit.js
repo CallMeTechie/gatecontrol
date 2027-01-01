@@ -1170,3 +1170,22 @@ const mcpTokenLimiter = rateLimit({
   },
 });
 module.exports.mcpTokenLimiter = mcpTokenLimiter;
+
+// Over the port of this server (utils/doors.js) a request says itself which address it has: whoever guesses there has as many budgets of the
+// limiters above as they like. So wrong passwords, codes and PINs on that way count together as well, however many addresses are named.
+// Behind a tunnel that ends at the port it is the sum of all people. Nothing else counts or is held up, and neither does what the limiter of
+// an address has refused already: one address adds no more than its own budget, it cannot shut the others out.
+const GUESSED = /^\/(?:login(?:\/2fa)?|auth\/app\/2fa|invite\/[^/]+|route-auth\/(?:login|verify-code)|portal\/(?:who|kiosk)|s\/[^/]+\/unlock|api\/v1\/(?:gateway\/pair|client\/(?:enroll|signin\/(?:password|handoff)|household\/signin\/pin)))\/?$/i;
+const portFailuresLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => Math.max(1, config.auth.rateLimitLogin) * 60,
+  standardHeaders: false,
+  legacyHeaders: false,
+  skip: (req) => !require('../utils/doors').atPort(req) || req.method !== 'POST' || !GUESSED.test(req.path),
+  keyGenerator: () => 'port',
+  skipSuccessfulRequests: true,
+  // the forms answer a wrong password with the way back to them
+  requestWasSuccessful: (req, res) => res.statusCode === 429 || (res.statusCode < 400 && !(res.statusCode >= 300 && /^(?:\/route-auth)?\/login(?:\/2fa)?(?:\?|$)/.test(String(res.getHeader('location') || '')))),
+  handler: (req, res) => { res.status(429).json({ ok: false, error: 'Too many failed attempts. Please wait a few minutes.' }); },
+});
+module.exports.portFailuresLimiter = portFailuresLimiter;
