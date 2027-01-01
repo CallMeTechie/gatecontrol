@@ -643,7 +643,8 @@ Immer mit den Regeln aus „Fallen anderer Konten“ (`move()`, `give`, Papierko
 5. **Kein Kanal möglich:** Das Gerät sagt ausdrücklich nein, oder beide Kanäle gehören schon anderen Konten (Zeile 5). Ein verlorener Kanal oder eine unklare Antwort gehört
    nicht dazu, dann wird abgelehnt.
 6. **Im Ordner eines Kontos (Zeile 6) nur für Dinge, die nicht ihm gehören:**
-   - einen Ordner von root oder einem Dritten löschen, umbenennen, verschieben oder seine Rechte ändern,
+   - einen Ordner von root oder einem Dritten löschen, umbenennen oder verschieben (bei einzelnen Dateien tut das das Konto),
+   - die Rechte einer Datei oder eines Ordners von root oder einem Dritten ändern,
    - eine Datei ersetzen, die root oder einem Dritten gehört,
    - Neues anlegen, das root oder einem Dritten gehören soll,
    - einen Text speichern, der beim Öffnen nicht (oder nicht sicher) dem Konto gehörte,
