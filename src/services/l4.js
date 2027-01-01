@@ -73,6 +73,7 @@ function toRange(value) {
   try {
     if (s.includes('/')) {
       const [addr, prefix] = ipaddr.parseCIDR(s);
+      if (addr.kind() === 'ipv6' && addr.isIPv4MappedAddress() && prefix >= 96) return addr.toIPv4Address().toString() + '/' + (prefix - 96);
       return addr.toString() + '/' + prefix;
     }
     if (!ipaddr.isValid(s)) return null;

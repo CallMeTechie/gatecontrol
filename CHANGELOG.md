@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.387.0] — 2026-12-31
+
+### Features
+- Dateien „Als Administrator“: Hinweis, wo auch andere etwas ändern dürfen, und Grundlage für Änderungen mit den Rechten des Kontos (#757)
+
+---
+
 ## [1.386.0] — 2026-12-31
 
 ### Features

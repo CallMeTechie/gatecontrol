@@ -166,7 +166,7 @@ function convert(tokenId, { reason = 'start', actorId = null, ip = null, pin = f
     db().prepare(`UPDATE api_tokens SET device_role = ?, set_up_by = COALESCE(?, set_up_by), user_id = ?, scopes = ?, device_role_pinned = ?,
         device_usage = 'single' WHERE id = ?`)
       .run(KIND, formerOwner === hh ? null : formerOwner, hh, JSON.stringify(scopes), pin ? 1 : 0, t.id);
-    if (t.peer_id != null) db().prepare("UPDATE peers SET user_id = ?, updated_at = datetime('now') WHERE id = ?").run(hh, t.peer_id);
+    if (t.peer_id != null) require('./deviceGrants').assign([t.peer_id], hh);
     db().prepare('DELETE FROM device_users WHERE token_id = ?').run(t.id);
   })();
   require('./remote/revoke').token(t.id, 'token_changed'); // what the one before had open remotely
@@ -209,12 +209,14 @@ function makePersonal(tokenId, { userId = null, actorId = null, ip = null } = {}
   if (owner.enabled !== 1) throw Object.assign(new Error('owner_disabled'), { code: 'owner_disabled' });
   const scopes = users.filterScopesForRole(require('./clientEnrollment').DEFAULT_SCOPES, owner.role);
   const before = deviceHooks().entriesFor({ tokenIds: [t.id] }, 'owner_changed');
+  let lost = [];
   db().transaction(() => {
     db().prepare("UPDATE api_tokens SET device_role = 'personal', user_id = ?, scopes = ?, device_role_pinned = 1 WHERE id = ?")
       .run(owner.id, JSON.stringify(scopes), t.id);
-    if (t.peer_id != null) db().prepare("UPDATE peers SET user_id = ?, updated_at = datetime('now') WHERE id = ?").run(owner.id, t.peer_id);
+    if (t.peer_id != null) lost = require('./deviceGrants').assign([t.peer_id], owner.id);
   })();
   require('./remote/revoke').token(t.id, 'token_changed'); // what the one before had open remotely
+  require('./deviceGrants').settle(lost, { by: actorId }).catch((err) => logger.warn({ err: err.message }, 'household: grants of a device not settled'));
   forgetDeliveries(t.id);
   try { deviceHooks().announce({ removed: before, added: deviceHooks().entriesFor({ tokenIds: [t.id] }, 'owner_changed') }); } catch { /* best-effort */ }
   activity.log('token_updated', `Household device "${t.name}" is now a personal device of "${owner.display_name || owner.username}"`, {

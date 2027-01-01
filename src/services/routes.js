@@ -1252,7 +1252,7 @@ async function update(id, data, opts = {}) {
   // devices and groups included (rowsUndo.js).
   undo.written();
   await withCaddySync(syncToCaddy, () => undo.back(), 'route update');
-  if (newAclEnabled) require('./emptyLists').report();
+  require('./emptyLists').report();
 
   activity.log('route_updated', `Route "${route.domain}" updated`, {
     source: 'admin',

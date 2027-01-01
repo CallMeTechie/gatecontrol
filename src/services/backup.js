@@ -1184,6 +1184,9 @@ async function restoreBackup(backup) {
       })()
     );
 
+    // from before peers.last_user_id: only the present person is known, as in migration 193
+    if (peers.length && !peers.some((p) => 'last_user_id' in p)) db.prepare('UPDATE peers SET last_user_id = COALESCE((SELECT id FROM users WHERE id = peers.user_id AND system_account IS NULL), 0)').run();
+
     // Person groups (docs/groups.md) — replaced only when the backup has them
     // (older backups: the groups stay; memberships of replaced accounts went
     // with them).

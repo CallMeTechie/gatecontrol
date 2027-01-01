@@ -116,6 +116,7 @@ router.post('/', async (req, res) => {
       qr,
       scopes: result.scopes,
       ...(result.deviceOff ? { device_off: true } : {}),
+      ...(result.drops && result.drops.length ? { drops: result.drops } : {}),
     });
   } catch (err) {
     const status = ERROR_STATUS[err.code];

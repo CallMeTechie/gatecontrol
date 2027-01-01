@@ -185,7 +185,7 @@ function createCode({ peerId = null, userId, scopes, machineBinding = false,
       { source: logSource, severity: 'info', details: { peerId: peer ? peer.id : null, userId: ownerId, scopes: resolvedScopes, expiresAt: codeExpiresAt, ...(ticket ? { plugin: ticket.pluginId } : {}), ...(actorId ? { issuedBy: actorId } : {}) } });
   } catch (err) { logger.warn({ err: err.message }, 'activity log write failed (client_enrollment_created)'); }
 
-  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, peerId: peer ? peer.id : null, userId: ownerId, deviceOff: _staysOff(peer) };
+  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, peerId: peer ? peer.id : null, userId: ownerId, deviceOff: _staysOff(peer), drops: _drops(peer, ownerId) };
 }
 
 /**
@@ -231,7 +231,7 @@ function createTokenCode({ name, scopes, userId = null, peerId = null, expiresAt
       { source: 'admin', severity: 'info', details: { userId: ownerId, peerId, scopes: resolvedScopes, expiresAt: codeExpiresAt } });
   } catch (err) { logger.warn({ err: err.message }, 'activity log write failed (client_enrollment_created)'); }
 
-  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, deviceOff: _staysOff(peerId != null ? peers.getById(Number(peerId)) : null) };
+  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, deviceOff: _staysOff(peerId != null ? peers.getById(Number(peerId)) : null), drops: _drops(peerId != null ? peers.getById(Number(peerId)) : null, ownerId) };
 }
 
 /** Wizard scopes: any valid scope (full-access included), capped by the owner's role. */
@@ -308,6 +308,8 @@ function _hashConfig(config) {
 }
 
 /** Switched off by hand (or it ran out): setting the app up does not switch it on. Said where the code is shown. */
+/** A device of nobody goes to the person of the code: the web addresses it no longer reaches then (deviceGrants.js). */
+const _drops = (peer, userId) => (peer && peer.user_id == null && userId != null ? require('./deviceGrants').losing([Number(peer.id)], Number(userId)).flatMap((x) => x.addresses) : []);
 const _staysOff = (peer) => !!peer && peer.enabled !== 1 && peer.off_reason !== 'access';
 
 /**
@@ -344,6 +346,15 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
     } catch (err) { logger.warn({ err: err.message }, 'enrollment: releasing setup code failed'); }
   };
 
+  // since the code was made it may have been given to somebody else
+  const ownerFits = (p) => { if (row.user_id != null && p.user_id != null && Number(p.user_id) !== Number(row.user_id)) throw _error('peer_owner_mismatch'); };
+  // a device of nobody is that person's now: what it could reach because of somebody else goes, before the app gets in
+  const toPerson = async (p) => {
+    if (row.user_id == null || p.user_id != null || (p.peer_type && p.peer_type !== 'regular')) return;
+    const grants = require('./deviceGrants');
+    await grants.settle(grants.assign([p.id], Number(row.user_id)));
+  };
+
   let createdPeerId = null;
   let createdTokenId = null;
   try {
@@ -366,6 +377,7 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
       // created here — without a peer the client registers afterwards.
       const boundPeer = row.peer_id != null ? peers.getById(row.peer_id) : null;
       if (row.peer_id != null && !boundPeer) throw _error('peer_not_found');
+      if (boundPeer) ownerFits(boundPeer);
       const created = tokens.create({
         name: row.token_name,
         scopes,
@@ -381,6 +393,7 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
         .run(created.token.id, boundPeer ? boundPeer.id : null, _platformOf(platform), codeHash);
       if (!kept.changes) throw _error('invalid_or_expired');
       if (bindingWanted) tokens.bindMachineFingerprint(created.token.id, fp);
+      if (boundPeer) await toPerson(boundPeer);
       if (boundPeer) await require('./deviceAccess').back(boundPeer.id);
       if (!tokens.getById(created.token.id)) throw _error('invalid_or_expired'); // locked again meanwhile
       const tokenConfig = boundPeer ? await peers.getClientConfig(boundPeer.id) : null;
@@ -408,6 +421,7 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
     if (row.peer_id != null) {
       peer = peers.getById(row.peer_id);
       if (!peer) throw _error('peer_not_found');
+      ownerFits(peer);
     } else {
       const count = db.prepare('SELECT COUNT(*) AS c FROM peers').get().c;
       if (!license.isWithinLimit('vpn_peers', count)) throw _error('limit_reached');
@@ -449,6 +463,7 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
     if (!kept.changes) throw _error('invalid_or_expired');
 
     if (bindingWanted) tokens.bindMachineFingerprint(created.token.id, fp);
+    await toPerson(peer);
     // locked before, set up again now
     await require('./deviceAccess').back(peer.id);
     if (!tokens.getById(created.token.id)) throw _error('invalid_or_expired'); // locked again meanwhile
