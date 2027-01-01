@@ -250,7 +250,7 @@ describe('backup line and Wi-Fi guard', () => {
     assert.ok(!(await warnings(await change('home.backup_line', { on: false }))).includes('uplink_off_house'));
     features.writeHouse(gw, { ...features.get(gw).house, stage: 'on', vip: '198.51.100.220', members: [gw] }, {});
     drop();
-    assert.ok((await warnings(await change('home.backup_line', { on: false }))).includes('uplink_off_house'));
+    for (const stage of ['on', 'drain']) { drop(); features.writeHouse(gw, { ...features.get(gw).house, stage }, {}); assert.ok((await warnings(await change('home.backup_line', { on: false }))).includes('uplink_off_house'), stage); }
   });
 
   it('the guard: on and off; a second one of the home goes off and is named, then there is no way back', async () => {
@@ -287,6 +287,20 @@ describe('backup line and Wi-Fi guard', () => {
     const got = [];
     for (const address of ['198.51.100.50', '198.51.100.49']) { drop(); const r = await change('home.house_settings', { address }); got.push(r); if (address.endsWith('.50')) assert.ok((await warnings(r)).includes('house_address_used')); }
     assert.deepEqual(got.map((x) => x.state), ['waiting', 'waiting']);
+    // with something else that is surely wrong, both ways round: always that one, whoever has the other address
+    const both = async (params) => { drop(); return change('home.house_settings', params); };
+    for (const wrong of ['203.0.113.7', 'x', '198.51.100.255']) for (const [a, b] of [['address', 'second_address'], ['second_address', 'address']]) {
+      const said = [];
+      for (const ip of ['198.51.100.50', '198.51.100.49']) said.push(JSON.stringify(await both({ [a]: ip, [b]: wrong })));
+      assert.equal(said[0], said[1], `${a} ${wrong}`);
+      assert.match(said[0], /"error":"params"/);
+    }
+    features.writeHouse(gw, { ...features.get(gw).house, stage: 'on', vip: '198.51.100.220', members: [gw] }, {});
+    const last = [];
+    for (const ip of ['198.51.100.50', '198.51.100.49']) last.push(JSON.stringify(await both({ second_address: ip, remove_gateway: gw })));
+    assert.equal(last[0], last[1]);
+    assert.match(last[0], /members_required/);
+    features.writeHouse(gw, { ...features.get(gw).house, stage: 'off', vip: '', members: [] }, {});
     const guest = device('Handy Besuch', '198.51.100.60', { guest: 1 });
     house.save(gw, { allowGuests: true, devices: [w.db.prepare('SELECT mac FROM netwatch_devices WHERE id = ?').get(guest).mac] });
     drop();

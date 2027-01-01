@@ -23,8 +23,8 @@ function after(p, was) {
     throw no({ router_required: 'router', address_taken: 'address', not_capable: 'gateway' }[e.code] || 'address', { router_required: 'missing', address_taken: 'taken', not_capable: 'gateway_too_old' }[e.code] || 'invalid');
   }
 }
-/** Do chosen devices at home go through this gateway when the line fails (house failover)? */
-const wayOut = (id) => { const h = require('../../../homeFailover').houseOf(id); return !!h && h.settings.stage === 'on' && h.settings.members.includes(id); };
+/** Do chosen devices at home go through this gateway when the line fails (house failover)? Also while it is being switched off: some still do. */
+const wayOut = (id) => { const h = require('../../../homeFailover').houseOf(id); return !!h && h.settings.stage !== 'off' && h.settings.members.includes(id); };
 const pick = (s) => Object.fromEntries(FIELDS.map((k) => [k, s[k]]));
 const at = (s) => (s.router ? `${s.router}/${s.prefix}` : '–');
 

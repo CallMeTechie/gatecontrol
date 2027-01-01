@@ -250,7 +250,9 @@ schaltet aus) → `homeDhcp.finalize` → `buildHa`:
 
 Feste Adressen anderer Gateways und die Adresse des eingeschalteten Haus-Failovers
 werden nicht ein zweites Mal vergeben: `409 gateway_in_range`, `house_in_range`
-(Ausnahmen zählen), `reservation_gateway`, `reservation_house`. Ein Gateway, das
+(Ausnahmen zählen), `reservation_gateway`, `reservation_house`. Verglichen wird,
+was vorher und nachher wirklich vergeben wird (`pools()`): Nur was neu hineinkommt,
+wird abgelehnt, auch wenn bisher ein eigener DNS-Server den Platz freihielt. Ein Gateway, das
 seine Adresse selbst per DHCP bekommt, darf im Bereich liegen und für sich
 reserviert sein.
 

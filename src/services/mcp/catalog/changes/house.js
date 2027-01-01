@@ -52,8 +52,10 @@ module.exports = {
       const was = now.is;
       const turned = Object.keys(patch).filter((k) => JSON.stringify(patch[k]) !== JSON.stringify(was[k]));
       if (!turned.length) throw new McpError('no_change');
-      let hidden = [];
-      try { service().planned(p.gateway, patch); } catch (e) { if (!e.code) throw e; hidden = allowed(FIELD[turned[0]], ctx, [e.code]); }
+      // everything that is wrong, not only the first: else it would show whether something before it was wrong as well
+      const found = [];
+      checked(FIELD[turned[0]], () => service().planned(p.gateway, patch, Date.now(), found));
+      const hidden = allowed(FIELD[turned[0]], ctx, found);
       const t = (k) => turned.includes(k);
       const more = ['limitMb', 'dayLimitMb', 'rateKbit'].some((k) => t(k) && most(patch[k]) > most(was[k]));
       return {
