@@ -28,8 +28,11 @@ const MAX_ALL = 50000; // of all together; then the address seen first goes
 const TOP = 5;
 const HOSTS_MS = 30e3;
 
-// Paths only a scanner asks for: at the top, and some in any folder.
-const PROBE_RE = /^\/(?:\.env|\.DS_Store|wp-admin|wp-content|wp-includes|phpmyadmin|pma\/|myadmin|admin\.php|cgi-bin\/|boaform|HNAP1|actuator\/|server-status|backup\.(?:zip|sql|tar)|\.well-known\/security\.txt\.php|owa\/|ecp\/|solr\/|console\/login|manager\/html|setup\.cgi|shell(?:\.|$))|\/(?:\.env(?:[./]|$)|\.(?:git|aws|ssh)\/|wp-login\.php|xmlrpc\.php|eval-stdin\.php|vendor\/phpunit)/i;
+// Paths only a scanner asks for.
+const PROBE_RE = /^\/(?:\.env|\.(?:git|aws|ssh)\/|\.DS_Store|wp-admin|wp-login\.php|wp-content|wp-includes|xmlrpc\.php|phpmyadmin|pma\/|myadmin|admin\.php|cgi-bin\/|boaform|HNAP1|vendor\/phpunit|actuator\/|server-status|backup\.(?:zip|sql|tar)|\.well-known\/security\.txt\.php|owa\/|ecp\/|solr\/|console\/login|manager\/html|setup\.cgi|shell(?:\.|$)|eval-stdin\.php)/i;
+// Some of them in any folder — only where nothing of the person answers: who uploads a folder with .git or .env to an own service (WebDAV)
+// has each file asked for before, and gets a 404 for each.
+const DEEP_RE = /\/(?:\.env(?:[./]|$)|\.(?:git|aws|ssh)\/|wp-login\.php|xmlrpc\.php|eval-stdin\.php|vendor\/phpunit)/i;
 // What browsers, phones and mail programs ask every name for by themselves.
 const USUAL_RE = /^\/(?:favicon[^/]*\.(?:ico|png|svg)|apple-touch-icon[^/]*\.png|robots\.txt|ads\.txt|sitemap[^/]*\.xml|browserconfig\.xml|(?:manifest|site)\.(?:json|webmanifest)|(?:sw|service-worker)\.js|\.well-known\/(?:caldav|carddav|autoconfig\/mail\/config-v1\.1\.xml|change-password|openid-configuration|oauth-authorization-server|oauth-protected-resource|assetlinks\.json|apple-app-site-association|security\.txt|webfinger|nodeinfo|host-meta(?:\.json)?|matrix\/(?:client|server|support)|mta-sts\.txt|dnt-policy\.txt|gpc\.json|traffic-advice|passkey-endpoints|acme-challenge\/[^/.]*)|autodiscover\/autodiscover\.(?:xml|json|svc)(?:\/v1\.0\/[^/]*)?|mail\/config-v1\.1\.xml)$/i;
 // Pictures, styles, media: by their ending, or in such a folder without any ending.
@@ -116,12 +119,12 @@ function note(ip, path, text, { probe = false, now, windowMs }) {
   const known = r.paths.get(key);
   if (known) { known.n += 1; return { points: 0, where }; }
   if (r.paths.size < MAX_PATHS) {
-    while (all >= MAX_ALL) {
-      const first = seen.keys().next().value;
-      if (first === ip) break;
-      forget(first);
+    for (const first of seen.keys()) {
+      if (all < MAX_ALL) break;
+      if (first !== ip) forget(first);
     }
-    if (all < MAX_ALL) { r.paths.set(key, { where, n: 1, at: now }); all += 1; }
+    r.paths.set(key, { where, n: 1, at: now });
+    all += 1;
   }
   return { points: probe || tenth(r, now) ? 1 : 0, where };
 }
@@ -133,8 +136,10 @@ function foreign404(ip, host, uri, o) {
   const kind = services(o.now).get(h);
   if (kind === 'login' || USUAL_RE.test(p)) return null;
   const where = h + shown(p);
-  if (PROBE_RE.test(p)) return note(ip, `${h} ${p.toLowerCase()}`, where, { ...o, probe: true });
-  if (kind === 'open' || ASSET_RE.test(p)) return null;
+  const probe = PROBE_RE.exec(p);
+  // at an own service each kind of them once: everything below /.git/ may be a folder on its way to a share
+  if (probe || (!kind && DEEP_RE.test(p))) return note(ip, `${h} ${(kind ? probe[0] : p).toLowerCase()}`, where, { ...o, probe: true });
+  if (kind || ASSET_RE.test(p)) return null;
   return note(ip, `${h} ${alike(p)}`, where, o);
 }
 
@@ -144,7 +149,7 @@ function own404(ip, host, uri, o) {
   const p = pathOf(uri);
   if (USUAL_RE.test(p)) return null;
   const where = h + shown(p);
-  if (PROBE_RE.test(p)) return note(ip, `${h} ${p.toLowerCase()}`, where, { ...o, probe: true });
+  if (PROBE_RE.test(p) || DEEP_RE.test(p)) return note(ip, `${h} ${p.toLowerCase()}`, where, { ...o, probe: true });
   if (ASSET_RE.test(p)) return null; // a page that stayed open over an update
   return note(ip, `${h} ${p}`, where, o); // the path as it is: guessing links is trying many
 }

@@ -93,8 +93,14 @@ test('no way around: words in well-known folders, scripts among pictures, long p
     assert.ok(ipBlock.check(ip), k);
   }
   ipBlock.setConfig({ threshold: 3 });
-  ipBlock.noteAccessLines(['/app/.env', '/x/.git/config', '/blog/wp-login.php'].map((p) => line('medien.example.com', p)));
+  ipBlock.noteAccessLines(['/app/.env', '/x/.git/config', '/blog/wp-login.php'].map((p) => line('intern.example.com', p)));
   assert.ok(ipBlock.check(IP));
+  // an own service: a folder with .git and .env on its way there by WebDAV, every file asked for before
+  const ip = '185.220.100.46';
+  ipBlock.noteAccessLines(many(200, (i) => line('medien.example.com', `/remote.php/dav/files/ich/projekt/${i % 2 ? '.git/objects/' + w(i) : 'p' + i + '/.env'}`, { ip })));
+  assert.equal(points(ip), 0);
+  ipBlock.noteAccessLines(many(200, (i) => line('medien.example.com', `/.git/objects/${w(i)}`, { ip })));
+  assert.equal(points(ip), 1, 'at the top of a share: one kind, one point');
 });
 
 test('memory: many addresses with many long paths stay within one limit', () => {
@@ -102,6 +108,14 @@ test('memory: many addresses with many long paths stay within one limit', () => 
   for (let a = 0; a < 800; a++) {
     for (let i = 0; i < 99; i++) scan.own404(`2a01:4f8::${a.toString(16)}`, 'example.com', `/${a}-${i}${'x/'.repeat(400)}`, { now: at, windowMs: 600e3 });
   }
+  // full, and the one asking is the oldest: its path is still known the second time
+  const oldest = '2a01:4f8::ffff:1';
+  scan.reset();
+  scan.own404(oldest, 'example.com', '/erster', { now: at, windowMs: 600e3 });
+  for (let a = 0; a < 520; a++) for (let i = 0; i < 99; i++) scan.own404(`2a01:4f8::${a.toString(16)}`, 'example.com', `/${a}-${i}`, { now: at, windowMs: 600e3 });
+  let got = 0;
+  for (let i = 0; i < 100; i++) got += scan.own404(oldest, 'example.com', '/immer-dasselbe', { now: at, windowMs: 600e3 }).points;
+  assert.equal(got, 0);
   const s = scan.size();
   assert.ok(s.paths <= scan.MAX_ALL && s.paths > scan.MAX_ALL / 2, String(s.paths));
   scan.sweep(at + 601e3, 600e3);
