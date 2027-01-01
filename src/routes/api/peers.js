@@ -74,7 +74,7 @@ const VALIDATION_ERROR_MAP = {
 router.post('/delete-impact', (req, res) => {
   const ids = req.body && req.body.ids;
   if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every((n) => Number.isInteger(n) && n > 0)) return res.status(400).json({ ok: false, error: req.t('error.peers.bulk_invalid_ids') });
-  return res.json({ ok: true, ...require('../../services/emptyLists').without(ids) });
+  return res.json({ ok: true, ...require('../../services/emptyLists').without(ids), dhcp: require('../../services/homeDhcp').endsWith(ids) });
 });
 
 /**
@@ -482,6 +482,8 @@ router.get('/:id/delete-impact', (req, res) => {
       },
       httpRoutes,
       rdpRoutes,
+      // it hands out the addresses at home: what is missing afterwards
+      dhcp: require('../../services/homeDhcp').endsWith([id])[0] || null,
       ...require('../../services/emptyLists').without([id]),
     });
   } catch (err) {

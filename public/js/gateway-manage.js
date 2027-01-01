@@ -505,6 +505,13 @@
       d.box.classList.add('gwm-delete');
       d.body.appendChild(el('div', { class: 'gwm-warn' }, [el('strong', { text: T('gateway_delete_warning_title') }), el('div', { text: T('gateway_delete_warning_body') })]));
       d.body.appendChild(el('div', { class: 'form-group' }, [el('span', { class: 'form-label', text: T('gateway_delete_peer_label') }), el('div', { class: 'gwm-summary', text: peer.name + '  (' + peer.ip + ')' })]));
+      var dhcp = impact.dhcp;
+      if (dhcp) {
+        d.body.appendChild(el('div', { class: 'gwm-warn', id: 'gwm-dhcp' }, [el('strong', { text: T('gwm.del_dhcp_title') }), el('div', { text: T('gwm.del_dhcp') }),
+          dhcp.partners.length ? el('div', { text: T('gwm.del_dhcp_partners', { names: dhcp.partners.join(', ') }) }) : null,
+          dhcp.reservations ? el('div', { text: T(dhcp.reservations === 1 ? 'gwm.del_dhcp_res_one' : 'gwm.del_dhcp_res', { count: dhcp.reservations }) }) : null,
+          dhcp.house ? el('div', { text: T('gwm.del_dhcp_house') }) : null].filter(Boolean)));
+      }
       var routes = (impact.httpRoutes || []).map(function (r) { return r.domain || ('#' + r.id); })
         .concat((impact.rdpRoutes || []).map(function (r) { return 'RDP: ' + (r.name || r.host); }));
       if (routes.length) {
@@ -513,7 +520,7 @@
           el('ul', { class: 'gwm-routes' }, routes.map(function (x) { return el('li', { text: x }); })),
           el('small', { class: 'form-hint', text: T('gateway_delete_routes_hint', { count: routes.length }) }),
         ]));
-      } else {
+      } else if (!dhcp) {
         d.body.appendChild(el('p', { class: 'form-hint', text: T('gateway_delete_no_routes') }));
       }
       var input = el('input', { type: 'text', class: 'form-input gwm-ip', id: 'gwm-delete-ip', autocomplete: 'off', spellcheck: 'false', placeholder: peer.ip });

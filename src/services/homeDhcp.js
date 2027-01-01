@@ -812,6 +812,46 @@ function activateBackup(primaryId, meta = {}, now = Date.now()) {
   return { primary: B.id, standby: id, backup: S.id };
 }
 
+// ─── A gateway that hands out the addresses is deleted ─────────────────
+
+const NOBODY_KEY = 'dhcp_nobody';
+const NOBODY_MS = 7 * 24 * 3600 * 1000;
+const SETTLE_MS = 10 * 60 * 1000; // a partner goes on until it has fetched its new config
+/**
+ * What ends with these gateways (looked up, nothing changed) → [{ id, name, reservations, partners: [name], house, rest: [id] }]:
+ * the ones that hand out addresses. Its partners stop as well, for they work by its settings.
+ */
+function endsWith(ids) {
+  const gone = ids.map(Number);
+  return gone.map((id) => {
+    const d = settingsOf(id);
+    if (d.stage !== 'on' || !gatewayName(id)) return null;
+    const house = (() => { try { const h = require('./homeFailover').houseOf(id); return !!h && h.settings.stage !== 'off'; } catch { return false; } })();
+    return { id, name: gatewayName(id), reservations: d.reservations.length, partners: d.ha ? [d.ha.standby, d.ha.backup].filter((m) => m && !gone.includes(m.id)).map((m) => gatewayName(m.id)).filter(Boolean) : [], house, rest: homeIds(id).filter((x) => !gone.includes(x)) };
+  }).filter(Boolean);
+}
+const noted = () => { const v = json(require('./settings').get(NOBODY_KEY, ''), []); return Array.isArray(v) ? v.filter((x) => x && typeof x.name === 'string' && Number.isFinite(x.at) && Array.isArray(x.rest)) : []; };
+/** They were deleted: nobody hands out the addresses there now (endsWith() from before). Best effort. */
+function noteEnded(list, now = Date.now()) {
+  if (!list.length) return;
+  try {
+    require('./settings').set(NOBODY_KEY, JSON.stringify([...noted().filter((x) => !list.some((y) => x.rest.includes(y.id))), ...list.map(({ name, rest }) => ({ name, rest, at: now }))].slice(-10)));
+    for (const id of new Set(list.flatMap((x) => x.rest))) { try { require('./gatewayFeatures').notifyGateway(id); } catch { /* next poll */ } }
+  } catch (e) { logger.warn({ err: e.message }, 'dhcp: not noted that nobody hands out the addresses'); }
+}
+/**
+ * Homes where nobody hands out addresses since their gateway was deleted → [{ name, since, gateway: id | null }]. Over when a
+ * gateway there has the role, or the self-test of one found a server since; else after a week, for the home router tells nobody.
+ */
+function nobody(now = Date.now()) {
+  return noted().filter((x) => now - x.at < NOBODY_MS && !x.rest.some((id) => {
+    if (settingsOf(id).stage === 'on') return true;
+    const t = telemetryOf(id);
+    const run = t.platformCheckRun && Number(t.platformCheckRun.at);
+    return run > x.at + SETTLE_MS && !!t.platformCheck && !!t.platformCheck.dhcpServers && Number(t.platformCheck.dhcpServers.count) > 0;
+  })).map((x) => ({ name: x.name, since: iso(x.at), gateway: x.rest.find((id) => gatewayName(id)) || null }));
+}
+
 // ─── Suggestions (assistant step 2 and 3) ──────────────────────────────
 
 /** A range for new devices: the upper half of a /24 (…100 – …199), in bigger nets the middle quarter. */
@@ -1323,6 +1363,7 @@ module.exports = {
   suggestRange, suggestReservations, suggest, ingest, parseEvent, parseLeases, tick, prune, events, view, badge, leasesOf,
   pushFor, splitPools, settingsOf, roleHolder, _down: down, online: alive,
   // step 4: failover
+  endsWith, noteEnded, nobody,
   groupOf, roleOf, haCandidate, haView, haBlock, haStatusOf, haLive, certOf, parseCert, afterSet, notifyGroup, backupState, activateBackup, normHa,
   _channel: channel, _lastHaState: lastHaState,
   DhcpError, HTTP_STATUS, DEFAULTS, MIN_GATEWAY, MIN_GATEWAY_HA, CAPABILITY, HA_CAPABILITY, HA_PORT, BACKUP_AFTER_MS, CHANNEL_TROUBLE_MS, RETENTION_DAYS, MAX_EVENTS, UNREACHABLE_MS, STATES,
