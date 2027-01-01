@@ -342,7 +342,7 @@ async function carry(r, s, now, access) {
       end(id, 'needs_attention', 'late');
       return false;
     }
-    const untouched = await stillBefore(s, access);
+    const untouched = await stillBefore(s, access, e);
     // stored as wanted, only the web server does not have it yet: it can be taken back all the same
     if (e instanceof McpError && ['not_served', 'other_web_server'].includes(e.code) && !untouched && now.undo && !now.secret && await wanted(s, now, access)) await keepUndo(id, s.n, now, access);
     store.moveStep(id, s.n, 'running', untouched ? 'failed' : 'attention', e instanceof McpError ? e.code : 'failed');
@@ -448,9 +448,19 @@ async function replace(id, who) {
   return next;
 }
 
-/** Is the place of a step exactly as it was before it? What cannot be read is not. */
-async function stillBefore(s, access) {
-  try { return store.canonical((await prepared(access, { function: s.function, params: store.paramsOf(s) }, s.request_id, !!(store.request(s.request_id) || {}).undo_of)).before) === s.before; } catch { return false; }
+/**
+ * Is the place of a step exactly as it was before it? What cannot be read is not. Only the place counts, not whether the step
+ * could be laid out again right now (a pause may run). error: why it did not work, null when nobody knows
+ */
+async function stillBefore(s, access, error = null) {
+  try {
+    const fn = functions.get(s.function);
+    if (fn.unseen && fn.unseen(error)) return false;
+    const params = store.paramsOf(s);
+    const undo = !!(store.request(s.request_id) || {}).undo_of;
+    const is = fn.state ? await fn.state(params, { access, userId: access.owner_user_id, requestId: s.request_id, undo }) : (await prepared(access, { function: s.function, params }, s.request_id, undo)).before;
+    return store.canonical(is) === s.before;
+  } catch { return false; }
 }
 
 // ─── Time, stop, restart ───

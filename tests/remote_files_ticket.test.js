@@ -270,6 +270,26 @@ describe('files behind a ticket', { skip: real.skip }, () => {
     fs.unlinkSync(path.join(home, 'pflicht.txt'));
   });
 
+  it('the page is closed: loaded again it goes on, after two minutes its ticket is gone; beside a terminal it stays', async () => {
+    const p = await person('reload');
+    const a = await area(p);
+    await a.act({ op: 'start' });
+    await a.act({ op: 'bye' });
+    await p.web.get('/remote/session/' + a.ref).expect(200);
+    await a.act({ op: 'start' });
+    assert.equal(sessions._ticketForTest(a.ref).leftAt, null);
+    const t = (await call('session', { user: p.id, protocol: 'ssh', engine: 'term', files: { mode: 'control' }, target: { id: 'srv', host: '10.8.0.250', port: 22 }, credential: cred })).result;
+    const cfg = cfgOf((await p.web.get('/remote/session/' + t.ref).expect(200)).text);
+    const beside = (op) => p.web.post(cfg.base + '/do').set('X-CSRF-Token', cfg.csrf).send({ op }).expect(200);
+    await beside('start');
+    await beside('bye');
+    await a.act({ op: 'bye' });
+    for (const ref of [a.ref, t.ref]) { const x = sessions._ticketForTest(ref); if (x.leftAt) x.leftAt -= 121000; }
+    await area(p); // a new one: what is over goes
+    assert.equal(sessions._ticketForTest(a.ref), null);
+    await beside('start');
+  });
+
   it('only the files end, a terminal ticket beside them stays', async () => {
     const p = await person('partly');
     const t = (await call('session', { user: p.id, protocol: 'ssh', engine: 'term', files: { mode: 'control' }, target: { id: 'srv', host: '10.8.0.250', port: 22 }, credential: cred })).result;
@@ -454,7 +474,7 @@ describe('files behind a ticket', { skip: real.skip }, () => {
       for (let i = 0; i < 100 && areas._areas.get(a.ref).w.transfers < 2; i++) await wait(5);
       const { w } = areas._areas.get(a.ref);
       assert.equal(w.transfers, 2);
-      areas.bye(a.ref);
+      areas.bye(sessions._ticketForTest(a.ref));
       assert.ok(areas._areas.has(a.ref), 'still under way');
       for (let i = 0; i < 300 && w.transfers; i++) await wait(10);
       assert.equal(w.transfers, 0);

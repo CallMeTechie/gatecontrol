@@ -380,5 +380,5 @@ function everConnected(peerId) {
 
 module.exports = {
   SMARTHOME_PLUGIN, SMARTHOME_TARGET, HARDWARE_MIN_VERSION, WizardError,
-  setupStatus, connectSmarthome, linkSmarthome, findDeconzRoute, suggestDeconzDomain, everConnected, gatewayRow, smarthomeOffer,
+  setupStatus, connectSmarthome, linkSmarthome, findDeconzRoute, suggestDeconzDomain, everConnected, gatewayRow, smarthomeOffer, smarthomePlugin,
 };

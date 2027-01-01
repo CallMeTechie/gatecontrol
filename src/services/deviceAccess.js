@@ -13,6 +13,7 @@
 //   whenDeleted / offWithPerson   a person deleted: the same, for good — whoever gets such a device sets its app up anew
 //   ofDisabledAccounts / offOfDisabled   devices still on while their account is disabled
 //   withoutDevice()           accesses of apps whose device is gone, from before this
+//   accessEnded()             devices an app used that has no access any more, from before this
 //   deviceAt(ip)              the device a request comes from, in the VPN
 //
 // Gateways have an access of their own (gateway_meta), CON10ER has one without a device (installation_id).
@@ -25,6 +26,8 @@ const settings = require('./settings');
 const OFF_BY_ACCESS = 'access'; // peers.off_reason: switched off because its last access ended
 const OFF_BY_ACCOUNT = 'account'; // … because the account of its person is disabled; null: by hand, or it ran out
 const KNOWN = 'tokens.without_device_known';
+const ENDED_KNOWN = 'peers.access_ended_known'; // „Ist in Ordnung“, or its old keys are void: done for good, whatever the log still knows
+const ENDED_TOLD = 'peers.access_ended_told';
 const RETRY_S = 300;
 // How an app learns that the device is off, and that it is on again. 401 on /ping makes the Android app forget its setup.
 const ALLOWED = [['GET', /^\/client\/ping$/], ['GET', /^\/client\/peer-info$/], ['POST', /^\/client\/heartbeat$/], ['GET', /^\/client\/policy$/], ['GET', /^\/client\/home-network$/], ['POST', /^\/client\/mcp\/token$/], ['GET', /^\/client\/push$/], ['GET', /^\/client\/update(\/|$)/]];
@@ -236,6 +239,56 @@ function keep(tokenId) {
   const known = list(settings.get(KNOWN, '[]')).filter((id) => getDb().prepare('SELECT 1 FROM api_tokens WHERE id = ?').get(id));
   settings.set(KNOWN, JSON.stringify([...new Set([...known, Number(tokenId)])]));
 }
+/**
+ * Devices an app used, whose access was locked or revoked before that ended the VPN as well: still in it, or off with keys that
+ * would let them in again. Known by the log, or by the version the app had reported. Never by itself: one may be used on
+ * purpose with a file for WireGuard since then. → { devices: [{ id, name, user, on, ended_at }], plain }
+ * plain: how many never had an app as far as GateControl knows — nothing special about them
+ */
+function accessEnded() {
+  const known = new Set(list(settings.get(ENDED_KNOWN, '[]')));
+  const last = (types) => new Map(getDb().prepare(`SELECT json_extract(details, '$.peerId') AS id, MAX(created_at) AS at FROM activity_log WHERE event_type IN (${marks(types)}) AND json_valid(details) AND json_extract(details, '$.peerId') IS NOT NULL GROUP BY 1`).all(...types).map((x) => [x.id, x.at]));
+  const [ended, used] = [last(['token_deleted']), last(['client_enrollment_redeemed', 'client_registered'])];
+  const rows = getDb().prepare(`SELECT p.id, p.name, p.enabled, p.expires_at, p.client_version, p.keys_rotated_at, COALESCE(NULLIF(u.display_name, ''), u.username) AS user FROM peers p LEFT JOIN users u ON u.id = p.user_id
+    WHERE p.peer_type <> 'gateway' AND p.new_keys = 0 AND COALESCE(p.off_reason, '') NOT IN ('${OFF_BY_ACCOUNT}', 'directory')
+    AND NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.peer_id = p.id) ORDER BY p.enabled DESC, p.name COLLATE NOCASE`).all();
+  const app = (p) => ended.has(p.id) || used.has(p.id) || !!p.client_version;
+  // new keys since: whoever had the old ones is out
+  const renewed = (p) => ended.has(p.id) && p.keys_rotated_at && p.keys_rotated_at > ended.get(p.id);
+  return {
+    devices: rows.filter((p) => app(p) && !renewed(p) && !known.has(p.id)).map((p) => ({ id: p.id, name: p.name, user: p.user, on: p.enabled === 1 && !over(p.expires_at), ended_at: ended.get(p.id) || null })),
+    plain: rows.filter((p) => !app(p) && p.enabled === 1).length,
+  };
+}
+const isEnded = (peerId) => accessEnded().devices.some((d) => d.id === peerId);
+/** One of them out, for good with its present keys. → false: it is none of them */
+async function offOfEnded(peerId, { by = null } = {}) {
+  if (!isEnded(peerId)) return false;
+  await shut(peerId, { by });
+  return true;
+}
+function keepEnded(peerId) {
+  if (!isEnded(peerId)) return false;
+  endedDone([peerId]);
+  return true;
+}
+/** Not one of them any more. Also said by peers.js freshKeys and by a backup (names there, for the numbers are new). */
+function endedDone(ids) {
+  const known = list(settings.get(ENDED_KNOWN, '[]')).filter((id) => getDb().prepare('SELECT 1 FROM peers WHERE id = ?').get(id));
+  settings.set(ENDED_KNOWN, JSON.stringify([...new Set([...known, ...ids])]));
+}
+const isEndedDone = (peerId) => list(settings.get(ENDED_KNOWN, '[]')).includes(peerId);
+/** At the start and after a backup was put in: each of them is told once. Never throws. */
+function reportEnded() {
+  try {
+    const now = accessEnded().devices.map((d) => d.id);
+    const told = list(settings.get(ENDED_TOLD, '[]'));
+    const fresh = now.filter((id) => !told.includes(id)).length;
+    if (fresh) activity.log('devices_access_ended', `${fresh} device(s) whose app access has ended may still get into the VPN: see Users`, { source: 'system', severity: 'warning', details: { count: fresh } });
+    if (JSON.stringify(now) !== JSON.stringify(told)) settings.set(ENDED_TOLD, JSON.stringify(now));
+  } catch (err) { logger.warn({ err: err.message }, 'devices whose access ended not looked at'); }
+}
+
 /** At the start: said once in the log. Nothing is ended by this. Never throws. */
 function report() {
   try {
@@ -253,4 +306,4 @@ function deviceAt(ip) {
   return row ? row.id : null;
 }
 
-module.exports = { resting, mayWhileResting, refuse, isApp, endWith, offIfAlone, shut, gone, revoke, lock, back, devicesOf, whenDeleted, offWithPerson, personOff, personOn, endOthers, ofDisabledAccounts, offOfDisabled, waitingForPerson, withoutDevice, keep, report, deviceAt, KNOWN };
+module.exports = { resting, mayWhileResting, refuse, isApp, endWith, offIfAlone, shut, gone, revoke, lock, back, devicesOf, whenDeleted, offWithPerson, personOff, personOn, endOthers, ofDisabledAccounts, offOfDisabled, waitingForPerson, withoutDevice, keep, report, accessEnded, offOfEnded, keepEnded, endedDone, isEndedDone, reportEnded, deviceAt, KNOWN };

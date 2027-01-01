@@ -56,7 +56,7 @@ const words = (s) => String(s).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((x)
 function find(access, given) {
   const areas = accesses.areasOf(access);
   // of a change this is the mildest it can be: the case decides (gc_describe)
-  const line = (e) => ({ function: e.id, title: e.en, titel: e.de, stage: stage.stageOf(e, areas), ...(changes.get(e.id) ? { changes_something: true } : {}) });
+  const line = (e) => ({ function: e.id, title: e.en, titel: e.de, stage: stageFor(e, areas), ...(changes.get(e.id) ? { changes_something: true } : {}) });
   const every = [...catalog.all().values(), ...changes.all().values()];
   const w = words(given || '');
   if (!w.length) {
@@ -88,9 +88,11 @@ async function status(access, who) {
   return out;
 }
 
+/** With what else it needs: without that it is listed, but not callable yet. */
+const stageFor = (e, areas) => (e.right && areas[e.right] === 'off' ? 'not_available_yet' : (e.aloneWith && areas[e.aloneWith] === 'off' && stage.stageOf(e, areas) === 'alone' ? 'ask' : stage.stageOf(e, areas)));
 function describe(access, id) {
   const c = changes.get(id);
-  if (c) return { function: c.id, title: c.en, titel: c.de, changes_something: true, stage: stage.stageOf(c, accesses.areasOf(access)), stage_may_be_stricter: true, parameters: changes.schemaOf(c) };
+  if (c) return { function: c.id, title: c.en, titel: c.de, changes_something: true, stage: stageFor(c, accesses.areasOf(access)), stage_may_be_stricter: true, parameters: changes.schemaOf(c) };
   const e = catalog.get(id);
   if (!e) throw new McpError('unknown_function', { function: String(id).slice(0, 100) });
   return { function: e.id, title: e.en, titel: e.de, changes_something: false, stage: stage.stageOf(e, accesses.areasOf(access)), parameters: catalog.schemaOf(e) };
@@ -99,6 +101,7 @@ function describe(access, id) {
 const SENTENCE = {
   unknown_function: 'There is no such function. Look for it with gc_find.',
   refused: 'This access must not call this function. The person can change that in GateControl.',
+  not_available_yet: 'GateControl cannot do this for Claude Code yet: it would tell who is at home. There is nothing to switch on. Tell the person they can do it in GateControl themselves.',
   ask: 'This access has to ask the person first, and asking is not available yet.',
   params: 'The parameters do not fit. See gc_describe.',
   not_found: 'GateControl has nothing under these parameters.',

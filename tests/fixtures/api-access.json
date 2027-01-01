@@ -865,6 +865,8 @@
   "PUT /users/:id/location-sharing": "+abcfcccccccccccccce",
   "PUT /users/:id/self-enroll": "+abcfcccccccccccccce",
   "PUT /users/:id/toggle": "+abcfcccccccccccccce",
+  "PUT /users/devices-ended/:peerId/keep": "+abcfcccccccccccccce",
+  "PUT /users/devices-ended/:peerId/off": "+abcfcccccccccccccce",
   "PUT /users/devices-of-disabled/:peerId/off": "+abcfcccccccccccccce",
   "PUT /users/settings/profile": "+abcfcccccccccccccce",
   "PUT /users/tokens-without-device/:tokenId/keep": "+abcfcccccccccccccce",

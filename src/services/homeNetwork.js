@@ -571,7 +571,7 @@ function homeMap() {
 
 module.exports = {
   check, viaOf, lanEntries, defaultGateways, parseLocal, publicAddr, samePublic, siteSubnet, siteSubnet6, toUla,
-  gatewayHomes, homeOf, homeMap,
+  gatewayHomes, homeOf, homeMap, gatewaySubnets, overlaps,
   EXCLUDED_IFACE_PREFIXES, MAX_LAN, MAX_LOCAL, SITE_HANDSHAKE_MAX_AGE_S,
   _setInterfacesForTest, _setRouteTableForTest,
 };
