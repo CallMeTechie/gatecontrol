@@ -40,7 +40,7 @@ const switchOf = (g) => { const { s, ...rest } = at(g); return { ...rest, vip: s
 module.exports = {
   'home.house_settings': later({
     route: 'PUT /gateways/:id/house', partial: true, area: 'home', effect: 'change',
-    de: 'Haus-Ausfallschutz einstellen', en: 'Set up the failover of the house',
+    de: 'Haus-Failover einstellen', en: 'Set up the house failover',
     params: { gateway: GW, address: { type: 'text', max: 15, optional: true, say: 'The address at home that the chosen devices use as their router; free and outside what is handed out' }, second_address: { type: 'text', max: 15, optional: true, say: 'A second one, for sharing the load; empty: none' },
       add_gateway: { type: 'id', optional: true, say: 'Number of a gateway that may hold the address' }, remove_gateway: { type: 'id', optional: true, say: 'Number of a gateway that no longer does' }, guests: { type: 'boolean', optional: true, say: 'true: devices of guests may be chosen as well' },
       month_mb: MB('Megabytes a month over the backup router'), day_mb: MB('Megabytes a day for each device'), speed_kbit: MB('Most speed for each device in kbit/s') },
@@ -70,7 +70,7 @@ module.exports = {
   }),
   'home.house_devices': later({
     route: 'PUT /gateways/:id/house', partial: true, area: 'home', effect: 'change', right: 'personal',
-    de: 'Haus-Ausfallschutz: Gerät aufnehmen oder herausnehmen', en: 'Failover of the house: put a device in or take it out',
+    de: 'Haus-Failover: Gerät aufnehmen oder herausnehmen', en: 'House failover: put a device in or take it out',
     params: { gateway: GW, device: { type: 'id', say: 'Number of the device from home.devices' }, on: { type: 'boolean', say: 'true: it goes through the gateways' } }, clean: mayKnow,
     state({ gateway: g, device }) {
       const { s, ...rest } = at(g);
@@ -93,7 +93,7 @@ module.exports = {
   }),
   'home.house_on': later({
     route: 'POST /gateways/:id/house/enable', area: 'home', effect: 'hard',
-    de: 'Haus-Ausfallschutz einschalten', en: 'Switch on the failover of the house', params: { gateway: GW }, state: ({ gateway: g }) => switchOf(g),
+    de: 'Haus-Failover einschalten', en: 'Switch on the house failover', params: { gateway: GW }, state: ({ gateway: g }) => switchOf(g),
     plan(p, now, ctx) {
       is({ on: now.up });
       if (now.on) throw new McpError('no_change');
@@ -105,7 +105,7 @@ module.exports = {
   }),
   'home.house_off': later({
     route: 'POST /gateways/:id/house/disable', area: 'home', effect: 'hard',
-    de: 'Haus-Ausfallschutz ausschalten', en: 'Switch off the failover of the house', params: { gateway: GW, at_once: { type: 'boolean', optional: true, say: 'true: without waiting until every device has its old way back' } }, state: ({ gateway: g }) => switchOf(g),
+    de: 'Haus-Failover ausschalten', en: 'Switch off the house failover', params: { gateway: GW, at_once: { type: 'boolean', optional: true, say: 'true: without waiting until every device has its old way back' } }, state: ({ gateway: g }) => switchOf(g),
     plan(p, now) {
       const stage = owned(p.gateway).s.stage;
       if (stage === 'off' || (stage === 'drain' && !p.at_once)) throw new McpError('no_change');
@@ -117,7 +117,7 @@ module.exports = {
   }),
   'home.house_share_on': later({
     route: 'POST /gateways/:id/house/lb/enable', area: 'home', effect: 'change',
-    de: 'Haus-Ausfallschutz: Last auf zwei Gateways verteilen', en: 'Failover of the house: share the load between two gateways', params: { gateway: GW }, state: ({ gateway: g }) => switchOf(g),
+    de: 'Haus-Failover: Last auf zwei Gateways verteilen', en: 'House failover: share the load between two gateways', params: { gateway: GW }, state: ({ gateway: g }) => switchOf(g),
     plan(p, now, ctx) {
       is({ on: now.up });
       if (now.lb) throw new McpError('no_change');
@@ -131,7 +131,7 @@ module.exports = {
   }),
   'home.house_share_off': later({
     route: 'POST /gateways/:id/house/lb/disable', area: 'home', effect: 'change',
-    de: 'Haus-Ausfallschutz: Last nicht mehr verteilen', en: 'Failover of the house: no longer share the load', params: { gateway: GW, at_once: { type: 'boolean', optional: true, say: 'true: without waiting for the devices' } }, state: ({ gateway: g }) => switchOf(g),
+    de: 'Haus-Failover: Last nicht mehr verteilen', en: 'House failover: no longer share the load', params: { gateway: GW, at_once: { type: 'boolean', optional: true, say: 'true: without waiting for the devices' } }, state: ({ gateway: g }) => switchOf(g),
     plan(p, now) {
       const { s } = owned(p.gateway);
       if (s.lb === 'off' || (s.lb === 'drain' && !p.at_once)) throw new McpError('no_change');

@@ -1,6 +1,6 @@
 'use strict';
 
-// Address assignment, failover of the house, backup line and Wi-Fi guard for Claude Code (docs/feature-mcp.md „Adressen, Ausfallschutz
+// Address assignment, house failover, backup line and Wi-Fi guard for Claude Code (docs/feature-mcp.md „Adressen, Ausfallschutz
 // und WLAN-Wächter (F5b)“): everything is checked before somebody is asked, and what leaves devices alone is said.
 
 const { describe, it, before, after, beforeEach } = require('node:test');
@@ -180,7 +180,7 @@ describe('address assignment', () => {
   });
 });
 
-describe('failover of the house', () => {
+describe('house failover', () => {
   const s = () => house.houseOf(gw).settings;
   const ready = () => {
     dhcpOn();
