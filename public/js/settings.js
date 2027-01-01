@@ -2992,7 +2992,7 @@
     const files = r.files || [];
     if (!files.length) { box.appendChild(empty(t('premig.empty'))); return; }
     files.forEach((f) => box.appendChild(el('li', { class: 'st-li', 'data-name': f.name }, [
-      el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: t('premig.versions', { from: f.from_version || '?', to: f.to_version || '?' }) }), el('div', { class: 'st-li-sub st-mono', text: f.name })]),
+      el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: f.kind === 'restore' ? t('premig.restore') : t('premig.versions', { from: f.from_version || '?', to: f.to_version || '?' }) }), el('div', { class: 'st-li-sub st-mono', text: f.name })]),
       el('span', { class: 'st-li-sub', text: O.fmtBytes(f.size) + ' · ' + O.fmtDateTime(f.created_at, lang) }),
       downloadButton(BK + '/pre-migration/' + encodeURIComponent(f.name), f.name),
     ])));
@@ -3078,6 +3078,8 @@
   }
   function restoreError(r) {
     if (r && (r.code === 'PASSPHRASE_REQUIRED' || r.code === 'DECRYPT_FAILED')) { $('st-rs-passrow').hidden = false; $('st-rs-pass').focus(); }
+    // the reasons of a restore come as whole sentences
+    if (r && r.error && /^[a-z_]+$/.test(r.code || '')) return r.error + (Array.isArray(r.errors) && r.errors.length ? ` (${r.errors.slice(0, 3).join('; ')})` : '');
     return r && r.code ? O.errorText(r, ['offsite.err.generic', r.error || '']) : (r && r.error) || t('st.err.generic');
   }
   /** What becomes of the home network: its settings are in no backup (services/backupKeep.js) → sentences, `warn` when something is lost */
@@ -3153,6 +3155,7 @@
       if (x.targets && x.targets.ways.length) bare.push(t('st.bk.targets_ways', { names: x.targets.ways.join(', ') }));
       if (x.targets && x.targets.standing_in.length) bare.push(t('st.bk.targets_standing_in', { names: x.targets.standing_in.join(', ') }));
       if (x.rules_lost && x.rules_lost.length) bare.push(t('st.bk.rules_done', { names: x.rules_lost.join(', ') }));
+      if (x.copy) bare.push(t('st.bk.copy', { name: x.copy }));
       await D.alert({ title: t('settings.restore_done_title'), message: [t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }), ...bare] });
       window.location.reload();
     } else { $('st-rs-preview').textContent = restoreError(r); $('st-rs-preview').dataset.state = 'crit'; }

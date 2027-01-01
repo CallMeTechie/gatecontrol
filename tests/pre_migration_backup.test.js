@@ -239,7 +239,7 @@ describe('GET /api/v1/settings/backup/pre-migration', () => {
     assert.equal(res.body.ok, true);
     assert.ok(Array.isArray(res.body.files) && res.body.files.length >= 1);
     for (const f of res.body.files) {
-      assert.deepEqual(Object.keys(f).sort(), ['created_at', 'from_version', 'name', 'size', 'to_version']);
+      assert.deepEqual(Object.keys(f).sort(), ['created_at', 'from_version', 'kind', 'name', 'size', 'to_version']);
     }
   });
 

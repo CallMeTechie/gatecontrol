@@ -464,12 +464,13 @@ einem Gerät aus der Liste.
 
 ### Was ist im Backup?
 
-GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ →
+GateControl kennt vier Sicherungen. Du findest alle unter „Einstellungen“ →
 „Backups“:
 
 | Datei | Wann sie entsteht | Was drin ist |
 |---|---|---|
-| `gatecontrol-v…-v…-….db` („Sicherungen vor Datenbank-Updates“) | vor jedem Update, das die Datenbank ändert | eine Kopie der Datenbank von GateControl, so wie sie vor dem Update war. Plugin-Daten sind nicht drin. Nur für den Notfall, Zurückspielen geht nur von Hand. |
+| `gatecontrol-v…-v…-….db` („Kopien vor Updates und vor dem Einspielen“) | vor jedem Update, das die Datenbank ändert | eine Kopie der Datenbank von GateControl, so wie sie vor dem Update war. Plugin-Daten sind nicht drin. Nur für den Notfall, Zurückspielen geht nur von Hand. |
+| `gatecontrol-restore-v…-….db` (an derselben Stelle) | jedes Mal, bevor eine Sicherung eingespielt wird | eine Kopie der Datenbank von GateControl, so wie sie vorher war. Plugin-Daten und Zugänge für Claude Code sind nicht drin. Klappt die Kopie nicht, spielt GateControl nichts ein. |
 | `gatecontrol-….json` („Lokale Backup-Dateien“) | automatisch nach Zeitplan oder mit „Backup jetzt erstellen“ | alles, was du zum Wiederherstellen brauchst: Geräte, Weiterleitungen, Benutzer, Einstellungen und die Plugins mit ihren Datenbanken und Dateien (bis 512 MB). Passwörter und Schlüssel bleiben verschlüsselt. |
 | `gatecontrol-….gcbk` („Außer Haus“) | nach jedem automatischen Backup, auf deiner NAS oder in der Cloud | dieselbe `.json`, gepackt und mit deiner Passphrase verschlüsselt – deshalb deutlich kleiner. Auf Wunsch mit dem Schlüssel von GateControl, damit ein neuer Server sie lesen kann. |
 
