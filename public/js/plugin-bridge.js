@@ -771,7 +771,7 @@
       }
       else if (m.type === 'gc-claude-code') {
         // GateControl's own page of one computer (docs/feature-mcp.md); of the message only the number of the device
-        if (remoteOn && !base.includes('/portal/') && Number.isSafeInteger(m.peer) && m.peer > 0) { setModal(false); window.location.assign('/peers/' + m.peer + '/claude'); }
+        if (remoteOn && !base.includes('/portal/') && Number.isSafeInteger(m.peer) && m.peer > 0) { setModal(false); window.location.assign('/settings/mcp/computers/' + m.peer); }
       }
     });
     frame.addEventListener('load', () => { setModal(false); sendTheme(); sendViewport(true); });

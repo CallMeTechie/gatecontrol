@@ -37,7 +37,7 @@ function attachScreenTunnel(httpServer) {
     const adm = sessions.admitScreen(entry);
     if (!adm.ok) return refuse(socket, adm.reason === 'plugin_unavailable' ? 503 : (adm.reason === 'ticket_gone' ? 401 : 429));
     wss.handleUpgrade(req, socket, head, (ws) => {
-      screen.run(ws, adm.ticket, entry, { clientIp: req.socket.remoteAddress || null }).catch((e) => {
+      screen.run(ws, adm.ticket, entry, { clientIp: require('../utils/doors').claimed(req) }).catch((e) => {
         logger.warn({ err: e && e.message }, 'remote screen session failed');
       });
     });

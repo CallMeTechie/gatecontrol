@@ -21,7 +21,7 @@ Möglichkeit, Befehle in ein Terminal zu kopieren.
 10. [Haus-Failover](10-haus-failover.md) – ausgewählte Geräte (Kamera, Türgong, Smart Home) gehen bei einem Festnetz-Ausfall über LTE: schwebende Router-Adresse, Voraussetzungen, geeignete Geräte, Einrichtung, Ablauf bei Ausfall, Datenverbrauch, IPv6, Rückfall, Fehlersuche, FAQ – und die optionale Lastverteilung mit zwei Gateways (zwei Router-Adressen).
 11. [Fernwartung per SSH](11-fernwartung-ssh.md) – ein GateControl-SSH-Schlüssel je Server: Terminal im Portal, Sicherheitsmodell, Einrichtung je Plattform, Schlüssel erneuern und widerrufen, Backup-Hinweis, Fehlersuche, FAQ.
 12. [KI-Assistent](12-ki-assistent.md) – Fragen zum Handbuch und zum Zustand von GateControl: einschalten, Schlüssel, Anbieter und Modell, Datenschutz, Kosten, Grenzen, Fehlersuche.
-13. [Claude Code](13-claude-code.md) – Claude Code auf einem Linux-Rechner darf in GateControl nachsehen: verbinden, Protokoll, stoppen, „Das war ich nicht“, Fehlersuche.
+13. [MCP-Zugang für Claude Code](13-claude-code.md) – Claude Code auf einem Linux-Rechner darf in GateControl nachsehen: verbinden, Protokoll, stoppen, „Das war ich nicht“, Fehlersuche.
 
 Die Kapitel 3 bis 11 (alles rund um die Gateways) findest du auch direkt in
 GateControl: im Gateway unter „Mehr“ → **„Handbuch“**, mit

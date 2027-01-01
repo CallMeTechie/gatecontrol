@@ -395,7 +395,7 @@ JSON-Antwort aus einem Localhost-Call lesen (`curl -s http://127.0.0.1:3000/heal
 
 - `db: false` — SQLite-Datei-Permissions falsch oder Platte voll. `ls -la /opt/gatecontrol/data/gatecontrol.db` muss Owner `101:_ssh` zeigen (das ist der Container-User `gatecontrol` aus Host-Sicht).
 - `wireguard: false` — `/sys/class/net/wg0` fehlt. `docker compose logs` nach wg-quick-Fehlern durchsuchen.
-- `caddy: false` — Caddy-Admin-API auf `127.0.0.1:2019` antwortet nicht. `docker compose logs` nach Caddy-Crashes durchsuchen.
+- `caddy: false` — Caddy antwortet nicht auf seinem Socket im Container, oder eine Anfrage darüber kommt nicht bis zur App. `docker compose logs` nach Caddy-Crashes durchsuchen.
 
 ### VPN-Peers verbinden sich, haben aber kein Internet
 

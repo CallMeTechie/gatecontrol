@@ -3,7 +3,20 @@
 const config = require('../../config/default');
 const logger = require('../utils/logger');
 
-const CADDY_ADMIN = config.caddy.adminUrl;
+const { ADMIN_SOCKET } = require('../utils/doors');
+
+/**
+ * Where the administration of Caddy is: { socketPath } in the container, whatever GC_CADDY_ADMIN_URL says — its web server listens nowhere
+ * else, and many .env files have http://127.0.0.1:2019 from the template. Without the folder of the sockets (development): { host, port }.
+ */
+function adminAt(url = config.caddy.adminUrl, socket = ADMIN_SOCKET) {
+  if (socket) return { socketPath: socket };
+  const u = new URL(url);
+  return { host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port) || (u.protocol === 'https:' ? 443 : 80), protocol: u.protocol };
+}
+if (ADMIN_SOCKET && !/^http:\/\/(?:127\.0\.0\.1|localhost):2019\/?$/.test(config.caddy.adminUrl)) logger.warn('GC_CADDY_ADMIN_URL is not used any more: Caddy is administrated over a socket inside the container');
+/** What Caddy is told about it in its config. */
+const adminListen = (at = adminAt()) => (at.socketPath ? `unix/${at.socketPath}|0600` : '127.0.0.1:2019');
 
 const RUNTIME_JSON_PATH = (config.caddy && config.caddy.dataDir
   ? config.caddy.dataDir
@@ -44,7 +57,8 @@ async function _caddyAdminWithRetry(attemptFn, label, opts = {}) {
 
       // ECONNREFUSED → Caddy not running, bail immediately and let
       // caller treat it as "skip". Retrying just delays the obvious.
-      if (code === 'ECONNREFUSED' || err.code === 'ECONNREFUSED') {
+      // (ENOENT: its socket is not there yet)
+      if (['ECONNREFUSED', 'ENOENT'].includes(code || err.code)) {
         logger.warn({ label }, 'Caddy admin API not reachable');
         return null;
       }
@@ -68,23 +82,40 @@ async function _caddyAdminWithRetry(attemptFn, label, opts = {}) {
   }
 }
 
-// Single-attempt fetch against the Caddy admin API. Returns parsed JSON
-// or {} on empty body. Throws Error with err.retryable=true for 5xx.
-async function _caddyApiAttempt(url, options, timeoutMs) {
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout(timeoutMs),
-    ...options,
-    headers: { 'Content-Type': 'application/json', 'Origin': 'http://127.0.0.1:2019', ...options.headers },
+/**
+ * One request to the admin API, over its socket or an address. → { status, text }. The timeout covers all of it (a Caddy that hangs must
+ * not leave a promise open for ever).
+ */
+function _request(path, { method = 'GET', headers = {}, body = null } = {}, timeoutMs) {
+  const at = adminAt();
+  return new Promise((resolve, reject) => {
+    const req = require(at.protocol === 'https:' ? 'node:https' : 'node:http').request({
+      ...(at.socketPath ? { socketPath: at.socketPath } : { host: at.host, port: at.port }),
+      path, method, signal: AbortSignal.timeout(timeoutMs),
+      // at a socket Caddy knows no origin and refuses every one that is named
+      headers: { ...(at.socketPath ? { Host: 'localhost' } : { Origin: 'http://127.0.0.1:2019' }), 'Content-Type': 'application/json', ...(body == null ? {} : { 'Content-Length': Buffer.byteLength(body) }), ...headers },
+    }, (res) => {
+      const parts = [];
+      res.on('data', (c) => parts.push(c));
+      res.on('error', reject);
+      res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(parts).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end(body == null ? undefined : body);
   });
-  if (!res.ok) {
-    const text = await res.text();
-    const err = new Error(`Caddy API ${res.status}: ${text}`);
+}
+
+// Single attempt. Returns parsed JSON or {} on empty body. Throws Error
+// with err.retryable=true for 5xx.
+async function _caddyApiAttempt(path, options, timeoutMs) {
+  const res = await _request(path, options, timeoutMs);
+  if (res.status < 200 || res.status > 299) {
+    const err = new Error(`Caddy API ${res.status}: ${res.text}`);
     err.status = res.status;
     err.retryable = RETRYABLE_STATUS.has(res.status);
     throw err;
   }
-  const text = await res.text();
-  return text ? JSON.parse(text) : {};
+  return res.text ? JSON.parse(res.text) : {};
 }
 
 // Caddy Admin API fetch wrapper.
@@ -96,52 +127,10 @@ async function _caddyApiAttempt(url, options, timeoutMs) {
 async function caddyApi(path, options = {}) {
   if (process.env.NODE_ENV === 'test') return null;
 
-  const url = `${CADDY_ADMIN}${path}`;
   return _caddyAdminWithRetry(
-    () => _caddyApiAttempt(url, options, config.timeouts.caddyApi),
+    () => _caddyApiAttempt(path, options, config.timeouts.caddyApi),
     `${(options.method || 'GET').toUpperCase()} ${path}`,
   );
-}
-
-// Single-attempt PATCH via node:http. Adds an explicit socket-timeout
-// (the inline pre-fix version had none, so a hung Caddy admin would
-// leave the patch promise hanging forever). The settled-guard makes
-// 'timeout' and 'error' coexist safely.
-function _patchAttempt(urlString, body, timeoutMs) {
-  const http = require('node:http');
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const settle = (fn, val) => { if (!settled) { settled = true; fn(val); } };
-
-    const url = new URL(urlString);
-    const payload = body === null || body === undefined
-      ? ''
-      : (typeof body === 'string' ? body : JSON.stringify(body));
-    const req = http.request({
-      host: url.hostname,
-      port: url.port,
-      path: url.pathname,
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(payload),
-        'Origin': 'http://127.0.0.1:2019',
-      },
-      timeout: timeoutMs,
-    }, (res) => {
-      res.resume();
-      res.on('end', () => settle(resolve));
-    });
-    req.on('error', (err) => settle(reject, err));
-    req.on('timeout', () => {
-      const err = new Error('Caddy admin patch timeout');
-      err.name = 'TimeoutError';
-      req.destroy();
-      settle(reject, err);
-    });
-    if (payload) req.write(payload);
-    req.end();
-  });
 }
 
 // ─── Partial patching of Caddy Admin API ──────
@@ -153,9 +142,9 @@ const _caddyApi = {
     // Same production-safety guard as caddyApi().
     if (process.env.NODE_ENV === 'test') return;
 
-    const url = (process.env.GC_CADDY_ADMIN_URL || config.caddy.adminUrl || 'http://127.0.0.1:2019') + patchPath;
+    const payload = body === null || body === undefined ? null : (typeof body === 'string' ? body : JSON.stringify(body));
     return _caddyAdminWithRetry(
-      () => _patchAttempt(url, body, config.timeouts.caddyApi),
+      () => _request(patchPath, { method: 'PATCH', body: payload }, config.timeouts.caddyApi).then(() => undefined),
       `PATCH ${patchPath}`,
     );
   },
@@ -255,6 +244,8 @@ function _managementHost(caddyConfig) {
 }
 
 module.exports = {
+  adminAt,
+  adminListen,
   caddyApi,
   _caddyApi,
   _caddyAdminWithRetry,
