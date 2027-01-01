@@ -111,15 +111,15 @@ function urlOf(f) {
 /** The same filter on two gateways of the file, however the address was sealed */
 const plain = (f) => JSON.stringify({ ...f, on: null, upstream: { ...(f.upstream || {}), url_enc: urlOf(f) || null } });
 /**
- * A filter of the file as settings of today. user(name), device(mac) → number | null. home: of today — on or off is as there (on, when it
- * is on one of them only), and so is the provider when its address cannot be read
+ * A filter of the file as settings of today. user(name), device(mac) → number | null. home: of today — on or off is as
+ * there, and so is the provider when its address cannot be read
  */
 function settingsFrom(f, { user, device, home }) {
   const now = dns().get(home[0]);
   const url = urlOf(f);
   const up = f.upstream && typeof f.upstream === 'object' ? f.upstream : {};
   const ids = (l, of) => [...new Set(list(l).map(of).filter((x) => x != null))];
-  return dns().normalize({ enabled: home.some((id) => dns().get(id).enabled), logQueries: f.logQueries, vpnNames: f.vpnNames, allowAll: f.allowAll,
+  return dns().normalize({ enabled: now.enabled, logQueries: f.logQueries, vpnNames: f.vpnNames, allowAll: f.allowAll,
     upstream: url === undefined ? now.upstream : { provider: up.provider, url, fallbackRouter: up.fallbackRouter },
     profiles: list(f.profiles).filter((p) => p && typeof p === 'object').map(({ people, macs, ...p }) => ({ ...p, users: ids(people, user), devices: ids(macs, (m) => device(lower(m))) })) });
 }
@@ -136,6 +136,14 @@ function homesOf(data, staying) {
     const now = home.map((id) => dns().gatewayName(id) || '–');
     return { home: home.slice(), names: now, key: now.slice().sort().join('\n'), filter: unclear ? null : filters[0] || null, own, unclear, devices: devicesIn(entries) };
   }).filter((h) => h.filter || h.unclear || h.devices.length);
+}
+/**
+ * Which gateways get which filter of the file → [[gateways], filter | null]. One for the whole home; each its own when they were set up
+ * differently then; and one by one while it is on for some of them only, because on or off stays as it is.
+ */
+function ways(h) {
+  if (h.unclear) return [...h.own].filter(([id]) => h.home.includes(id)).map(([id, f]) => [[id], f]);
+  return h.filter && new Set(h.home.map((id) => dns().get(id).enabled)).size > 1 ? h.home.map((id) => [[id], h.filter]) : [[h.home, h.filter]];
 }
 const rowOf = (home, mac) => db().prepare(`SELECT * FROM netwatch_devices WHERE mac = ? AND peer_id IN (${home.map(() => '?').join(',')}) ORDER BY decided_at IS NULL, decided_at DESC, id LIMIT 1`).get(mac, ...home) || null;
 const idOf = (home) => (mac) => (rowOf(home, mac) || {}).id || null;
@@ -167,9 +175,7 @@ function look(data) {
     const now = sides.map((ids) => dns().get(ids[0]));
     const devices = h.devices.filter(owns);
     const from = (f, ids) => settingsFrom(f, { user: (n) => { const id = user(n); return id > 0 ? id : null; }, device: idOf(h.home), home: ids });
-    const settings = h.filter && from(h.filter, h.home);
-    // one filter for the whole home, or each gateway its own
-    const each = h.unclear ? [...h.own].map(([id, f]) => [[id], from(f, [id])]) : [[h.home, settings]];
+    const each = ways(h).map(([ids, f]) => [ids, f && from(f, ids)]);
     const decided = devices.map((d) => ({ mac: d.mac, name: d.name, guest: d.guest ? 1 : 0, owner_user_id: user(d.person) }));
     const changes = [...new Map(each.flatMap(([ids, to]) => require('./homeChoice').compare(ids, { settings: to, devices: decided }, more)).map((x) => [JSON.stringify(x), x])).values()];
     const rows = devices.map((d) => [d, rowOf(h.home, d.mac)]);
@@ -241,12 +247,10 @@ function apply(data, { staying, homes }, at) {
     if (!h.home.length) continue;
     db().transaction(() => {
       require('./homeChoice').keepNow(h.home, h.devices.map((d) => d.mac), { filter: h.own.size > 0, by: T.t(lang, 'st.bk.hm.by', { date: day }), was: T.t(lang, 'st.bk.hm.was') });
-      const settings = put(h.home, h.filter, h.devices);
-      if (settings) dns().writeHome(h.home, settings);
-      if (h.unclear) {
-        for (const [id, f] of h.own) if (h.home.includes(id)) { const s = put(h.home, f, [], [id]); dns().writeHome([id], s); }
-        require('./homeChoice').undecided(h.home);
-      }
+      const list = ways(h);
+      for (const [n, [ids, f]] of list.entries()) { const to = put(h.home, f, n ? [] : h.devices, ids); if (to) dns().writeHome(ids, to); }
+      // not one filter for all of them: it is asked which of them holds
+      if (h.unclear || list.length > 1) require('./homeChoice').undecided(h.home);
     })();
     out.homes.push(...h.names);
   }
