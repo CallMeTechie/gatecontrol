@@ -39,8 +39,8 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
 server='@@SERVER@@'
-version='1.5.0'
-sums='3d7fd4bf307f1b5d2e99d8a66aaa8a0147794e1cdcd8a57be467be826ad831cc'
+version='1.6.0'
+sums='79f14f5b03756e0c20da00cfc1baad311aff1cd9b466af823524dcec46e7ac56'
 release="https://github.com/CallMeTechie/gatecontrol-linux-agent/releases/download/v$version"
 agent_json=/etc/gatecontrol-agent/agent.json
 sshd_dropin=/etc/ssh/sshd_config.d/01-gatecontrol.conf
