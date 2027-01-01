@@ -557,4 +557,4 @@ function known(data) {
 /** Columns of a row that stays which the restore makes itself: a file that does not have them says it another way */
 const MADE = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, v.made || []]));
 
-module.exports = { look, sameId, keep, known, TABLES, PEOPLE, MADE };
+module.exports = { TODAY, look, sameId, keep, known, TABLES, PEOPLE, MADE };
