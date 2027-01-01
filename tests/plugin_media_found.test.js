@@ -259,6 +259,25 @@ describe('an area waits', () => {
     assert.deepEqual(all.filter((x) => x.startsWith('halb/')), ['halb/bekannt.txt']);
   });
 
+  it('the folder may not be renamed, or the connection ends on the way: nothing has changed, the area still waits', async () => {
+    await later('fest');
+    write('fest/a/1.txt', 'eins');
+    const id = await file('fest', 'neu.txt');
+    await found.run();
+    const was = there();
+    const f = (await view('fest')).found;
+    const no = await withDriver(() => ({ moveFolder: async () => { throw new targets.StorageError('denied', 'read only'); } }), async () => (await decide('fest', { what: 'aside', token: f.token }).expect(200)).body.area);
+    assert.deepEqual([no.found.error, no.found.count, no.aside], ['denied', 1, []]);
+    // ended: it is tried again, until then it waits as well
+    const gone = await withDriver(() => ({ moveFolder: async () => { throw new targets.StorageError('unreachable', 'reset'); } }), async () => (await decide('fest', { what: 'aside', token: no.found.token }).expect(200)).body.area);
+    assert.deepEqual([gone.deciding, gone.aside], [true, []]);
+    await areas.tick();
+    assert.deepEqual([there(), paths('fest'), row(id).target_id], [was, ['neu.txt'], null]);
+    await settle('fest');
+    assert.equal(fs.readFileSync(at(`fest (${day})`, 'a', '1.txt'), 'utf8'), 'eins');
+    assert.deepEqual([row(id).target_id, paths('fest')], [tid, ['neu.txt']]);
+  });
+
   it('a disk that shows up only after the change: the first scan asks instead of taking everything in', async () => {
     const a = await fresh('platte');
     await put(a, { targetId: tid }).expect(200);

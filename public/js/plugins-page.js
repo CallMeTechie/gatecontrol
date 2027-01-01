@@ -1760,13 +1760,15 @@
 
   // ── Speicherorte (plugin.json media.areas): where each area of the plugin keeps its files ──
   const GB = 1024 * 1024 * 1024;
+  /** plugins.areas.<key>, or its words for a single file (count, files). */
+  const tn = (key, v) => t('plugins.areas.' + key + ((v.files === undefined ? v.count : v.files) === 1 ? '_one' : ''), v);
   function areaState(a) {
     if (a.found) return pill(t('plugins.areas.st_found'), 'warn', true);
     if (a.deciding) return pill(t('plugins.areas.st_deciding'), 'blue', true);
     if (a.retired) return pill(t('plugins.areas.st_retired'), 'warn', true);
     if (a.state === 'unreachable') return pill(t('plugins.areas.st_unreachable'), 'crit', true);
     if (a.state === 'moving') return pill(t('plugins.areas.st_moving', { done: a.moving.done, total: a.moving.total }), 'blue', true);
-    if (a.state === 'pending') return pill(t('plugins.areas.st_pending', { count: a.pending.count }), 'warn', true);
+    if (a.state === 'pending') return pill(tn('st_pending', { count: a.pending.count }), 'warn', true);
     return pill(t(a.target.id == null ? 'plugins.areas.st_server' : 'plugins.areas.st_ok'), 'good', true);
   }
 
@@ -1774,7 +1776,7 @@
   function scanLine(p, a, rerender) {
     const sc = a.scan;
     const st = sc.stats;
-    const txt = sc.at ? t('plugins.areas.scan_at', { at: fmtDateTime(sc.at), files: st ? st.files : 0, added: st ? st.added : 0, changed: st ? st.changed : 0, removed: st ? st.removed : 0 })
+    const txt = sc.at ? tn('scan_at', { at: fmtDateTime(sc.at), files: st ? st.files : 0, added: st ? st.added : 0, changed: st ? st.changed : 0, removed: st ? st.removed : 0 })
       : t('plugins.areas.scan_never');
     const base = API + '/' + enc(p.id) + '/media/areas/' + enc(a.area);
     const run = async (e, url, okKey) => {
@@ -1874,7 +1876,7 @@
       sel.value = cur == null ? '' : String(cur);
       sel.addEventListener('change', async () => {
         const targetId = sel.value === '' ? null : Number(sel.value);
-        if (a.count && !(await D.confirm({ title: t('plugins.areas.move_title', { name: a.label }), message: t('plugins.areas.move_text', { count: a.count, size: P.fmtBytes(a.bytes) }), okLabel: t('plugins.areas.move_ok') }))) {
+        if (a.count && !(await D.confirm({ title: t('plugins.areas.move_title', { name: a.label }), message: tn('move_text', { count: a.count, size: P.fmtBytes(a.bytes) }), okLabel: t('plugins.areas.move_ok') }))) {
           sel.value = cur == null ? '' : String(cur);
           return;
         }
@@ -1882,7 +1884,7 @@
       });
       const quota = el('input', { type: 'number', class: 'st-input st-input-num', min: 0.001, max: 1048576, step: 'any', 'aria-label': t('plugins.areas.quota_l', { name: a.label }),
         value: a.quota == null ? '' : String(Math.round((a.quota / GB) * 1000) / 1000), placeholder: t('plugins.areas.quota_none') });
-      const used = t('plugins.areas.usage', { size: P.fmtBytes(a.bytes), count: a.count }) + (a.quota != null ? ' · ' + t('plugins.areas.of_quota', { quota: P.fmtBytes(a.quota) }) : '')
+      const used = tn('usage', { size: P.fmtBytes(a.bytes), count: a.count }) + (a.quota != null ? ' · ' + t('plugins.areas.of_quota', { quota: P.fmtBytes(a.quota) }) : '')
         + (a.free != null ? ' · ' + t('plugins.areas.free', { free: P.fmtBytes(a.free) }) : '');
       // the form (since 1.204.1): readable files or sealed blocks — only on a folder / NAS
       const curTarget = r.targets.find((tg) => tg.id === cur);
@@ -2710,7 +2712,7 @@
     if (!r.ok) { list.appendChild(el('p', { class: 'pgx-stg-err', text: r.error })); if (gone) d.foot.appendChild(cancel); return; }
     const stay = (a) => ({ count: a.waiting.count + a.here.count, bytes: a.waiting.bytes + a.here.bytes });
     const num = (key, x, tone) => el('span', { class: 'pgx-stg-n', 'data-part': key, 'data-tone': x.count ? tone : null }, [
-      el('small', { text: t('plugins.stg.usage_' + key) }), el('b', { text: t('plugins.areas.usage', { size: P.fmtBytes(x.bytes), count: x.count }) })]);
+      el('small', { text: t('plugins.stg.usage_' + key) }), el('b', { text: tn('usage', { size: P.fmtBytes(x.bytes), count: x.count }) })]);
     r.areas.forEach((a) => list.appendChild(el('div', { class: 'pgx-stg-use', 'data-area': a.area }, [
       el('span', { class: 'pgx-t' }, [el('b', { text: a.label || t('plugins.stg.usage_no_area') }), el('small', { class: 'pgx-muted', text: a.pluginName })]),
       num('here', stay(a), 'good'), num('only', a.only, gone ? 'crit' : null),
