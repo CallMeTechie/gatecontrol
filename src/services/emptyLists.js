@@ -9,16 +9,18 @@ const logger = require('../utils/logger');
 const settings = require('./settings');
 
 const TOLD = 'route_list_told'; // what the administrators were told of
-const OFF = 'route_list_off'; // ids: switched off by the update, not looked at yet
+const OFF = 'route_list_off'; // [id | { id, ok }]: switched off by the update; ok: meant like that, as long as the address is as it was then
 const access = () => require('./groupAccess');
 const parse = (key) => { try { const v = JSON.parse(settings.get(key, '[]')); return Array.isArray(v) ? v : []; } catch { return []; } };
+const offs = () => parse(OFF).map((x) => (Number.isSafeInteger(x) ? { id: x } : x)).filter((x) => x && Number.isSafeInteger(x.id));
 const nameOf = (r) => r.domain || r.label || `#${r.id}`;
 const lists = () => getDb().prepare("SELECT * FROM routes WHERE enabled = 1 AND acl_enabled = 1 AND route_type <> 'l4' ORDER BY domain").all();
 
 /** → [{ route, domain, kind }] — 'shut'; 'own': GateControl itself, its empty list does not count (groupAccess.isManagement); 'off' */
 function list() {
   const out = lists().filter((r) => !access().aclRanges(r).ranges.length).map((r) => ({ route: r.id, domain: nameOf(r), kind: access().isManagement(r) ? 'own' : 'shut' }));
-  for (const id of parse(OFF)) {
+  for (const { id, ok } of offs()) {
+    if (ok && ok === require('./routeGuard').stateOf(id)) continue;
     const r = getDb().prepare('SELECT id, domain, label FROM routes WHERE id = ? AND enabled = 1 AND acl_enabled = 0').get(id);
     if (r) out.push({ route: r.id, domain: nameOf(r), kind: 'off' });
   }
@@ -29,12 +31,16 @@ function without(peerIds) {
   const gone = new Set(peerIds.map(Number));
   const rows = lists().filter((r) => { const now = access().aclPeers(r); return now.length > 0 && now.every((p) => gone.has(p.peerId)); });
   const own = rows.filter((r) => access().isManagement(r));
-  return { closes: rows.filter((r) => !own.includes(r)).map(nameOf), opens: own.map(nameOf) };
+  // … and of an IP filter that let in nothing else (deviceGrants.js)
+  const closes = [...new Set([...rows.filter((r) => !own.includes(r)).map(nameOf), ...require('./deviceGrants').shutBy(peerIds.map(Number))])].sort();
+  return { closes, opens: own.map(nameOf) };
 }
-/** „Ist so gewollt“ → false: it is none of them */
-function meant(routeId) {
-  if (!parse(OFF).includes(routeId)) return false;
-  settings.set(OFF, JSON.stringify(parse(OFF).filter((id) => id !== routeId)));
+/** „Ist so gewollt“, until who reaches it, its sign-in or its target change. → false: it is none of them */
+function meant(routeId, userId = null) {
+  const x = list().find((y) => y.kind === 'off' && y.route === routeId);
+  if (!x) return false;
+  settings.set(OFF, JSON.stringify(offs().map((y) => (y.id === routeId ? { id: y.id, ok: require('./routeGuard').stateOf(routeId) } : y))));
+  require('./activity').log('route_list_off_ok', `Web address "${x.domain}": without a list of devices as intended`, { source: 'admin', severity: 'info', details: { routeId, domain: x.domain, userId } });
   return true;
 }
 /** A backup from before the rule: its lists mean what they meant then. ids: those that held no device in the file. */
@@ -49,6 +55,9 @@ const SAY = { shut: ['route_list_empty', 'Nobody gets in, the access list holds 
 /** At the start, after a backup was put in, and when a list may have become empty: what nobody was told of yet, one notice for each kind. Never throws. */
 function report() {
   try {
+    // switched on again, or gone: not one of the update any more, whatever becomes of it later
+    const left = offs().filter((x) => getDb().prepare('SELECT 1 FROM routes WHERE id = ? AND acl_enabled = 0').get(x.id));
+    if (left.length !== parse(OFF).length) settings.set(OFF, JSON.stringify(left));
     const now = list();
     const told = parse(TOLD);
     const key = (x) => `${x.kind}:${x.route}:${x.domain}`;

@@ -187,7 +187,11 @@ function validateIpFilter(data, { routeType } = {}) {
     if (!isAddressValue(rule.type, rule.value)) {
       throw codedError('IP_FILTER_RULE_INVALID', `"${String(rule.value).slice(0, 64)}" is not a valid ${rule.type === 'cidr' ? 'CIDR range' : 'IP address'}`);
     }
+    // one spelling: the web side compares the text of an address (ipFilter.js)
+    const range = require('./l4').toRange(rule.value);
+    if (range) rule.value = rule.type === 'ip' ? range.replace(/\/(?:32|128)$/, '') : range;
   }
+  data.ip_filter_rules = typeof data.ip_filter_rules === 'string' ? JSON.stringify(rules) : rules;
 }
 
 /**

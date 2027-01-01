@@ -855,6 +855,14 @@ var DT = function (k, p) { return D.t(k, p); };
 
   // ─── Enable / disable (asks first when the device is connected) ─
   /** The running VPN did not take it over yet: said, not hidden behind „done“ */
+  function webHint(r) { if (r && r.web_pending) D.alert({ message: L('pl.web_pending'), danger: true }); }
+  // to another person: what the devices may reach now does not go along → null: stop, or what goes into the request
+  async function ownerAsk(ids, user) {
+    var r = null;
+    try { r = await api.post('/api/v1/peers/owner-impact', { peer_ids: ids, user_id: user }); } catch (err) { r = null; }
+    var u = allUsers[user];
+    return window.GCDeviceOwner.ask(r && r.ok ? r : null, u ? u.display_name || u.username : '');
+  }
   function pendingHint(r) { if (r && r.vpn_pending) D.alert({ message: L('pl.vpn_pending'), danger: true }); }
   /** „You are connected by this very device“ */
   function ownHint(list) { return list.some(function (p) { return p.this_device; }) ? ' ' + L('pl.confirm_own') : ''; }
@@ -951,7 +959,12 @@ var DT = function (k, p) { return D.t(k, p); };
         var ow = await chooseDialog(L('pl.bulk_owner_title', { n: n }), L('pl.f_owner'),
           [['', L('pl.owner_none')]].concat(users.map(function (u) { return [String(u.id), u.display_name ? u.display_name + ' (' + u.username + ')' : u.username]; })));
         if (!ow) return;
-        var r = await api.post('/api/v1/peers/batch-owner', { peer_ids: ids(), user_id: ow.value === '' ? null : Number(ow.value) });
+        var newOwner = ow.value === '' ? null : Number(ow.value);
+        var said = await ownerAsk(ids(), newOwner);
+        if (!said) return;
+        var r = await api.post('/api/v1/peers/batch-owner', { peer_ids: ids(), user_id: newOwner, ...said });
+        webHint(r);
+        pendingHint(r);
         return bulkDone(r);
       }
       if (act === 'rekey') return rekeyBulk();
@@ -1668,6 +1681,12 @@ var DT = function (k, p) { return D.t(k, p); };
         var policyNow = JSON.stringify(peerPolicyForm.getValue());
         if (policyNow !== peerPolicyLoaded) payload.client_policy = peerPolicyForm.getValue();
       }
+      var was = allPeers.find(function (p) { return String(p.id) === String(id); });
+      if (!was || (was.user_id == null ? null : Number(was.user_id)) !== payload.user_id) {
+        var said = await ownerAsk([Number(id)], payload.user_id);
+        if (!said) return;
+        Object.assign(payload, said);
+      }
       var data = await api.put('/api/peers/' + id, payload);
       if (!data.ok) {
         if (data.fields) {
@@ -1689,6 +1708,8 @@ var DT = function (k, p) { return D.t(k, p); };
         }
       }
 
+      webHint(data.peer);
+      pendingHint(data);
       clearFieldErrors();
       closeModal('modal-edit-peer');
       loadPeers();

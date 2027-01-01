@@ -266,10 +266,10 @@ kept nobody out.
 - **One case stays as it was:** people or groups entered, their devices not let through (`acl_people = 0`), no device ticked, so that
   people only decide who sees and opens the address. Migration 192 switches the list off there (`acl_enabled = 0`). A backup from
   before (without `empty_lists`) is treated the same way, for routes whose `acl_peer_names` were empty in the file.
-- **GateControl itself:** an empty list does not count at a web address that really leads to it, under the name and port of
-  `GC_BASE_URL` (`groupAccess.isManagement`): everybody gets to its sign-in page.
+- **GateControl itself:** an empty list does not count at a web address that really leads to it, under the name of
+  `GC_BASE_URL` and with GateControl itself as its only target, at an address it listens on (`GC_HOST`, `groupAccess.isManagement`): everybody gets to its sign-in page.
 - **Said** by `services/emptyLists.js`: under „Probleme“ (`list_empty`, reason `shut`, `own` or `off`; `off` until the list is on again or
-  somebody says „Ist so gewollt“, `POST /system/notices/route-list-off/dismiss`), once per address as a notice to the administrators
+  somebody says „Ist so gewollt“, `POST /system/notices/route-list-off/dismiss`, which holds while access, sign-in and target stay the same), once per address as a notice to the administrators
   (`route_list_empty`, `route_list_own`, `route_list_off`), and before devices are deleted (`POST /peers/delete-impact` → `closes`, `opens`).
 - **The address of a deleted device** is not given to a new one until the web server has taken over the lists
   (`caddySync.release`, `utils/ip.js`), also after a restart.
