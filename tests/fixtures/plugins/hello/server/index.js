@@ -84,6 +84,7 @@ module.exports = {
             const done = () => resolve({ got, closed });
             ws.on('message', (m) => { got.push(Buffer.isBuffer(m) ? { b64: m.toString('base64') } : m); if (got.length >= want && !req.body.waitClose) done(); });
             ws.on('close', (code, reason) => { closed = { code, reason }; done(); });
+            ws.on('error', () => {}); // 'close' follows; an 'error' nobody listens to ends the process
             setTimeout(done, 2000);
             for (const s of req.body.send || []) ws.send(typeof s === 'string' ? s : Buffer.from(String(s.b64), 'base64')).catch((e) => got.push({ sendError: e.code || e.message }));
           });

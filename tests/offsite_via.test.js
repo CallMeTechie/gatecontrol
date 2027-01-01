@@ -50,6 +50,7 @@ const http = require('node:http');
 const https = require('node:https');
 const { execFileSync } = require('node:child_process');
 const { setup, teardown, getAgent, getCsrf } = require('./helpers/setup');
+const { refusedPort } = require('./helpers/refusedPort');
 const { archiveFile, downloadBuffer } = require('./helpers/offsiteFiles');
 
 const NAS = 'nas.example.net'; // never resolves: the connection has to go through the peer / route
@@ -126,14 +127,6 @@ async function davServer(tlsOpts) {
   const srv = tlsOpts ? https.createServer(tlsOpts, handler) : http.createServer(handler);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   return { port: srv.address().port, seen, files, cols, close: () => new Promise((r) => { if (srv.closeAllConnections) srv.closeAllConnections(); srv.close(r); }) };
-}
-
-async function closedPort() {
-  const s = http.createServer();
-  await new Promise((r) => s.listen(0, '127.0.0.1', r));
-  const port = s.address().port;
-  await new Promise((r) => s.close(r));
-  return port;
 }
 
 function records() { return fs.readdirSync(rec).sort().map((f) => JSON.parse(fs.readFileSync(path.join(rec, f), 'utf8'))); }
@@ -293,16 +286,24 @@ describe('"the address points to this server" hint', () => {
   const net = () => require('../src/services/storageTargets/net');
   const via = () => require('../src/services/storageTargets/via');
   const domains = () => require('../src/services/domains');
-  let port;
+  let port, refused;
   before(async () => {
-    port = await closedPort();
+    refused = await refusedPort();
+    port = refused.port;
     // the NAS name resolves to this server's own public address (a GateControl route), nothing listens on the port
     const lookup = async (h) => (h === NAS ? [{ address: '127.0.0.1', family: 4 }] : []);
     net()._setLookupForTest(lookup);
     via()._setLookupForTest(lookup);
     domains()._setServerIpsForTest({ v4: '127.0.0.1' });
   });
-  after(() => { net()._setLookupForTest(null); via()._setLookupForTest(null); domains()._setServerIpsForTest(null); });
+  after(async () => { net()._setLookupForTest(null); via()._setLookupForTest(null); domains()._setServerIpsForTest(null); await refused.close(); });
+
+  it('the port: refused, and nobody else can listen there', async () => {
+    const code = await new Promise((ok) => { require('node:net').connect(port, '127.0.0.1').once('error', (e) => ok(e.code)); });
+    assert.equal(code, 'ECONNREFUSED');
+    const other = http.createServer();
+    assert.equal(await new Promise((ok) => { other.once('error', (e) => ok(e.code)); other.listen(port, '127.0.0.1', () => { other.close(); ok('listens'); }); }), 'EADDRINUSE');
+  });
 
   it('WebDAV: refused at this server\'s own address → hint self_address (API, last_error_hint)', async () => {
     const cfg = { url: `https://${NAS}:${port}/GateControl/`, username: 'gc', password: 'pw' };
