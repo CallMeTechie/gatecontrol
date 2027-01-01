@@ -28,7 +28,7 @@ function tel(ip, extra = {}, dhcpExtra = {}) {
       address: { ok: true, reason: null, hints: [], mode: 'static', evidence: ['permanent'] },
       dhcpHa: { ok: true, reason: null, hints: [], hook: true, port: 'free', partner: 'none', clock: 'ok', clockSkewS: 0.3 },
     },
-    dhcp: { service: 'ready', mode: 'off', gen: 0, applied: 0, problem: null, state: 'idle', address: { ok: true, mode: 'static', evidence: ['permanent'], at: Date.now() }, ...dhcpExtra },
+    dhcp: { service: 'ready', mode: 'off', gen: 0, applied: 0, serviceGen: 0, kea: { version: '2.6.5', running: false }, problem: null, state: 'idle', address: { ok: true, mode: 'static', evidence: ['permanent'], at: Date.now() }, ...dhcpExtra },
     ...extra,
   };
 }
@@ -431,6 +431,11 @@ describe('two gateways of one home hand out addresses', () => {
     assert.deepEqual(dhcp.tick(), [], 'it has not taken that over yet');
     setTelemetry(B, tel(IP.B, {}, { mode: 'off' }), 0, settings(B).stageAt - 1);
     assert.deepEqual(dhcp.tick(), [], 'what it said before counts for nothing');
+    // what it was told, and no word of the service about what Kea does
+    for (const x of [{ service: 'stale', state: null, kea: null, serviceGen: null }, { service: 'missing', kea: null }, { kea: { version: '2.6.5', running: true }, state: 'stopping' }, { state: 'stopping', serviceGen: 3 }]) {
+      setTelemetry(B, tel(IP.B, {}, x), 1, settings(B).stageAt + 1);
+      assert.deepEqual(dhcp.tick(), [], JSON.stringify(x));
+    }
     setTelemetry(B, tel(IP.B), 1, settings(B).stageAt + 1);
     assert.deepEqual(dhcp.tick(), [{ peerId: A.peer.id, type: 'dhcp_ok' }]);
     assert.deepEqual([dhcp.tick(), told().length, await twice(A)], [[], 2, []]);
@@ -458,6 +463,21 @@ describe('two gateways of one home hand out addresses', () => {
     await new Promise((r) => { setTimeout(r, 100); });
     const notes = db.prepare("SELECT event_type, collapse_key FROM notifications WHERE collapse_key LIKE 'dhcp-twice:%' ORDER BY id").all();
     assert.ok(notes.length && notes.at(-1).collapse_key === `dhcp-twice:${first}`, JSON.stringify(notes));
+    together();
+  });
+
+  it('all of them deleted: it ends, and says that nobody can tell', async () => {
+    clear();
+    const make = (name) => require('../src/services/gateways').createGateway({ name });
+    const two = [await make('Weg eins'), await make('Weg zwei')];
+    const home = two.map((g) => g.peer.id);
+    homeNetwork.homeOf = (id) => (home.includes(Number(id)) ? home.slice() : [Number(id)]);
+    two.forEach((g) => stage(g, 'on'));
+    assert.deepEqual(kinds(), ['dhcp_twice']);
+    for (const id of home) db.prepare('DELETE FROM peers WHERE id = ?').run(id);
+    assert.deepEqual([kinds(), kinds()], [['dhcp_ok'], []]);
+    const d = JSON.parse(db.prepare("SELECT details FROM activity_log WHERE event_type = 'dhcp_ok' ORDER BY id DESC").get().details);
+    assert.deepEqual([d.twice, d.kind], [home[0], 'twice_gone']);
     together();
   });
 

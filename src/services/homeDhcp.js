@@ -344,6 +344,18 @@ function roleHolder(peerId) {
 }
 
 /**
+ * Has it reported since then that Kea is stopped? mode and the role in the lease sync are only what the gateway was told. What Kea does
+ * says its service alone, and only while it reports (`ready`) and has the settings of now. No word counts as no.
+ */
+function stoppedSince(peerId, since) {
+  const st = statusOf(telemetryOf(peerId));
+  if (!st || st.service !== 'ready' || !st.kea || st.kea.running || alive(peerId).lastSeen <= since) return false;
+  if (st.mode === 'off') return st.state === 'idle' && !st.serviceGen;
+  const h = haStatusOf(telemetryOf(peerId));
+  return !!h && !!h.role && h.role !== 'primary' && ['prepared', 'guard_unavailable', 'no_lan', 'invalid'].includes(st.state) && st.serviceGen === st.gen;
+}
+
+/**
  * The other gateways of the home that hand out addresses as well, when this one does → [{ id, name, online, enabled, trouble }].
  * They began before they were in one home. trouble: it says that it cannot do it right now. Partners of the failover are not meant: their own stage is off. Nothing is switched off by itself.
  */
@@ -1035,6 +1047,7 @@ function pushFor(kind, peerId, ev) {
     const more = ev.names.length > 1 ? '_more' : '';
     return { title: T.t(lang, 'push.dhcp.title.twice' + more, { n: ev.names.length + 1 }), body: T.t(lang, 'push.dhcp.body.twice' + more, { ...p, others: ev.names.join(', ') }), facts: [] };
   }
+  if (kind === 'twice_gone') return { title: T.t(lang, 'push.dhcp.title.twice_gone'), body: T.t(lang, 'push.dhcp.body.twice_gone'), facts: [] };
   if (kind === 'twice_ok') return { title: T.t(lang, 'push.dhcp.title.ok'), body: T.t(lang, 'push.dhcp.body.twice_ok', p), facts: [] };
   if (kind === 'down') {
     return { title: T.t(lang, 'push.dhcp.title.down'), body: T.t(lang, ev.reason === 'unreachable' ? 'push.dhcp.body.unreachable' : 'push.dhcp.body.failed', p), facts: [] };
@@ -1067,6 +1080,7 @@ const ACTIVITY = {
   down: { type: 'dhcp_down', severity: 'warning', key: 'down', msg: (gw) => `DHCP of gateway "${gw}" not running` },
   twice: { type: 'dhcp_twice', severity: 'warning', key: 'twice', msg: (gw) => `Gateway "${gw}" and another one of the same home network both hand out addresses` },
   twice_ok: { type: 'dhcp_ok', severity: 'success', key: 'twice', msg: (gw) => `Only one gateway hands out addresses again in the home network of gateway "${gw}"` },
+  twice_gone: { type: 'dhcp_ok', severity: 'info', key: 'twice', msg: () => 'The gateways that both handed out addresses in one home network are deleted' },
   up: { type: 'dhcp_ok', severity: 'success', key: 'down', msg: (gw) => `DHCP of gateway "${gw}" runs again` },
   no_static: { type: 'dhcp_no_static', severity: 'warning', key: 'warn', msg: (gw) => `Gateway "${gw}" hands out addresses but has no fixed address` },
   invalid: { type: 'dhcp_invalid', severity: 'warning', key: 'warn', msg: (gw) => `DHCP settings of gateway "${gw}" refused by Kea` },
@@ -1208,11 +1222,6 @@ function tick(now = Date.now()) {
 }
 
 const TWICE_KEY = 'dhcp_twice';
-/** It said itself, after it was told, that it hands out nothing. */
-function saidOff(id, since) {
-  const st = statusOf(telemetryOf(id));
-  return !!st && alive(id).lastSeen > since && st.mode === 'off' && !(st.kea && st.kea.running);
-}
 /** It hands out addresses and has looked since: nobody else does. */
 function saysAlone(id, since) {
   const st = statusOf(telemetryOf(id));
@@ -1254,11 +1263,17 @@ function twiceCheck(now, out) {
     out.push({ peerId: peer, type: 'dhcp_twice' });
   }
   const open = next.filter((x) => {
-    const going = x.off.filter((o) => !gatewayName(o.id) || !saidOff(o.id, o.at));
+    const gone = !x.on.length && !x.off.some((o) => gatewayName(o.id));
+    const going = gone ? [] : x.off.filter((o) => !gatewayName(o.id) || !stoppedSince(o.id, o.at));
     const since = Math.max(0, ...x.off.map((o) => o.at));
     if (x.on.length + going.length > 1 && !(x.on.length === 1 && saysAlone(x.on[0], since))) return true;
     const peer = [...x.on, ...x.off.map((o) => o.id)].find((id) => gatewayName(id));
-    if (!peer) return false;
+    if (!peer) {
+      // all of them are deleted: nobody is left who could tell
+      emit('twice_gone', x.key, { at: now, key: x.key });
+      out.push({ peerId: x.key, type: 'dhcp_ok' });
+      return false;
+    }
     emit('twice_ok', peer, { at: now, key: x.key });
     out.push({ peerId: peer, type: 'dhcp_ok' });
     return false;
