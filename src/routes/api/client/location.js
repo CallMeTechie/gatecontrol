@@ -73,7 +73,7 @@ router.post('/location', clientLocationLimiter, (req, res) => {
   const checked = locations.validate(req.body);
   if (!checked.ok) return res.status(400).json({ ok: false, error: checked.error });
   try {
-    const via = locations.viaOf(req.ip);
+    const via = locations.viaOf(require('../../../utils/doors').place(req));
     const stored = locations.record({ peerId: peer.id, tokenId: req.tokenId, userId, value: checked.value, via });
     // No coordinates in the activity log: the map on the device page is the
     // one place that shows them (and deleting there removes them for good).

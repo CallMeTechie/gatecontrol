@@ -10,6 +10,7 @@ const { stringsWithPrefix } = require('../middleware/i18n');
 
 const express = require('express');
 const router = Router();
+const doors = require('../utils/doors');
 
 // ─── Branding assets (public, no auth) ─────────────
 // Only serves whitelisted image extensions to prevent stored-XSS if a file slips past upload validation.
@@ -179,17 +180,13 @@ router.get('/metrics', async (req, res) => {
   }
 });
 
-// TCP-probe Caddy's admin API on 127.0.0.1:2019 — if it answers, Caddy
-// is alive. Fast, no HTTP round-trip. NODE_ENV=test returns true by
-// design (see PR #38): the container uses network_mode:host, so a real
-// TCP probe from a host-side test process would hit the LIVE production
-// Caddy. Returning true keeps the check inert in tests without
-// weakening the real-world behaviour.
-function checkCaddyLiveness(timeoutMs = 500) {
-  if (process.env.NODE_ENV === 'test') return Promise.resolve(true);
+// Is the web server there, and does it reach the app? Its administration answers, and a request of our own through it comes back (the way
+// every page goes; services/caddyAppUpstream.js probeServer). update.sh waits for /health and goes back to the version before when it
+// does not get well: a version nobody can open must not count as well. NODE_ENV=test returns true by design (see PR #38): with
+// network_mode host a test would otherwise ask the live Caddy of this computer.
+function connects(at, timeoutMs) {
   return new Promise((resolve) => {
-    const net = require('node:net');
-    const sock = net.connect({ host: '127.0.0.1', port: 2019 });
+    const sock = require('node:net').connect(at);
     let settled = false;
     const done = (ok) => { if (!settled) { settled = true; sock.destroy(); resolve(ok); } };
     sock.setTimeout(timeoutMs);
@@ -198,6 +195,21 @@ function checkCaddyLiveness(timeoutMs = 500) {
     sock.once('timeout', () => done(false));
   });
 }
+function throughCaddy(timeoutMs) {
+  return new Promise((resolve) => {
+    const req = require('node:http').get({ socketPath: doors.PROBE_SOCKET, path: '/', headers: { Host: 'localhost' }, signal: AbortSignal.timeout(timeoutMs) }, (res) => { res.resume(); resolve(res.statusCode === 204); });
+    req.on('error', () => resolve(false));
+  });
+}
+async function checkCaddyLiveness(timeoutMs = 500) {
+  if (process.env.NODE_ENV === 'test') return true;
+  const at = require('../services/caddyAdminClient').adminAt();
+  if (!(await connects(at.socketPath ? { path: at.socketPath } : { host: at.host, port: at.port }, timeoutMs))) return false;
+  return !at.socketPath || throughCaddy(2000);
+}
+
+// what the probe above gets
+router.get('/health/app', (req, res) => res.status(204).end());
 
 // ─── Health check (public, no auth) ────────────────
 router.get('/health', async (req, res) => {
@@ -228,7 +240,7 @@ router.get('/health', async (req, res) => {
   // version/uptime/health view without SSH). Anonymous external
   // callers still get only { ok } so automated HTTP monitors can
   // check up/down without exposing internal state publicly.
-  const isLocalhost = req.ip === '127.0.0.1' || req.ip === '::1' || req.ip === '::ffff:127.0.0.1';
+  const isLocalhost = doors.fromHere(req);
   const isAdmin = !!(req.session && req.session.userId);
   if (isLocalhost || isAdmin) {
     res.status(status).json({

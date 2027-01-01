@@ -12,6 +12,7 @@
  */
 
 const { Router } = require('express');
+const { place } = require('../../utils/doors');
 const { requireAdminSession, requirePerson } = require('../../middleware/auth');
 const { confirmIdentity } = require('../../middleware/confirmIdentity');
 const { personId } = require('../../utils/principal');
@@ -25,22 +26,22 @@ router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }
 const str = (v) => (typeof v === 'string' ? v : '');
 
 router.post('/look', (req, res) => {
-  try { return res.json({ ok: true, request: pairing.look(personId(req), { code: str((req.body || {}).code) }, req.ip) }); } catch (err) { return failed(res, err); }
+  try { return res.json({ ok: true, request: pairing.look(personId(req), { code: str((req.body || {}).code) }, place(req)) }); } catch (err) { return failed(res, err); }
 });
 
 router.post('/:id/approve', async (req, res) => {
   const b = req.body || {};
   const which = { id: str(req.params.id), code: str(b.code) };
   try {
-    const name = pairing.check(personId(req), which, req.ip); // nobody is asked for a passkey for nothing
+    const name = pairing.check(personId(req), which, place(req)); // nobody is asked for a passkey for nothing
     if (!(await confirmIdentity(req, res, { level: 'strong', text: req.t('lp.confirm', { name }) }))) return undefined;
-    return res.json({ ok: true, ...pairing.approve(personId(req), { ...which, open: b.open === true }, req.ip) });
+    return res.json({ ok: true, ...pairing.approve(personId(req), { ...which, open: b.open === true }, place(req)) });
   } catch (err) { return failed(res, err); }
 });
 
 router.post('/:id/decline', (req, res) => {
   const b = req.body || {};
-  try { pairing.decline(personId(req), { id: str(req.params.id), code: str(b.code) }, req.ip); return res.json({ ok: true }); } catch (err) { return failed(res, err); }
+  try { pairing.decline(personId(req), { id: str(req.params.id), code: str(b.code) }, place(req)); return res.json({ ok: true }); } catch (err) { return failed(res, err); }
 });
 
 module.exports = router;

@@ -395,7 +395,7 @@ Read the JSON from a localhost call (`curl -s http://127.0.0.1:3000/health`). Wh
 
 - `db: false` — SQLite file permissions wrong or disk full. `ls -la /opt/gatecontrol/data/gatecontrol.db` should show owner `101:_ssh` (that's the container's `gatecontrol` user on the host).
 - `wireguard: false` — `/sys/class/net/wg0` missing. `docker compose logs` for wg-quick errors.
-- `caddy: false` — Caddy admin API on `127.0.0.1:2019` does not answer. `docker compose logs` for Caddy crashes.
+- `caddy: false` — Caddy does not answer on its socket inside the container, or a request through it does not reach the app. `docker compose logs` for Caddy crashes.
 
 ### VPN peers connect but have no internet
 
