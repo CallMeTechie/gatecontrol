@@ -5391,6 +5391,23 @@ const migrations = [
   },
   {
     version: 195,
+    name: 'client_service_keys',
+    // The narrow key of the VPN service on a Windows PC (services/serviceKeys.js), beside the access of its app: one in use,
+    // and at most one new that was not used yet. Only the hash, times in milliseconds. In no backup.
+    sql: `
+      CREATE TABLE IF NOT EXISTS client_service_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        token_id INTEGER NOT NULL REFERENCES api_tokens(id) ON DELETE CASCADE,
+        key_hash TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL,
+        first_used_at INTEGER,
+        last_used_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_client_service_keys_token ON client_service_keys(token_id);`,
+    detect: (db) => tableExists(db, 'client_service_keys'),
+  },
+  {
+    version: 196,
     name: 'mcp_grants',
     // What Claude Code may for a while (docs/feature-mcp.md „Persönliches“, „Zugriff auf Zeit“): one kind of what is personal
     // ('activity', …) or 'full'. Over from ends_at on, and earlier. backup: the file made before, kept a week longer.

@@ -128,7 +128,8 @@ const apiLimiter = rateLimit({
   // Intentionally NOT applied to the login / route-auth limiters, where failed
   // attempts MUST count (brute-force protection).
   skipFailedRequests: true,
-  keyGenerator: (req) => req.tokenAuth ? `token:${req.tokenId}` : ipKeyGenerator(req.ip),
+  // the VPN service of a PC has a count of its own: it and the app must not shut each other out
+  keyGenerator: (req) => req.tokenAuth ? `${req.tokenService ? 'service' : 'token'}:${req.tokenId}` : ipKeyGenerator(req.ip),
   handler: (req, res) => {
     res.status(429).json({ ok: false, error: req.t('error.rate_limit.api') });
   },
@@ -573,6 +574,20 @@ const pluginPageLimiter = rateLimit({
   },
 });
 
+// The pages of the administration (/dashboard, /peers, /settings/…): a budget of their own per account, so that the polling of
+// open tabs never takes the pages away. Without a session there is only the way to the login, which is not counted.
+const adminPageLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => config.auth.rateLimitApi * 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => !(req.session && req.session.userId),
+  keyGenerator: (req) => `admin-page:${req.session.userId}`,
+  handler: (req, res) => {
+    res.status(429).type('text/plain').send(req.t ? req.t('error.rate_limit.api') : 'rate_limited');
+  },
+});
+
 // Every request of a signed-in session reads the user, the sidebar counts and
 // badges from the database (middleware/locals.js injectLocals). One budget
 // per user over all of them, far above what pages, dashboards and plugin
@@ -590,7 +605,7 @@ const sessionLocalsLimiter = rateLimit({
   },
 });
 
-module.exports = { agentScriptLimiter, sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
+module.exports = { agentScriptLimiter, adminPageLimiter, sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
   eventStreamLimiter, portalApiLimiter, portalPageLimiter, remoteFilesLimiter, remoteFilesAppLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
   pushStreamLimiter, pushTestLimiter, notifySendLimiter, integrationAuthLimiter, integrationLimiter };
 
@@ -607,6 +622,20 @@ const clientActionLimiter = rateLimit({
   },
 });
 module.exports.clientActionLimiter = clientActionLimiter;
+
+// POST /api/v1/client/service-key — a key for the VPN service of a PC: 5 a day and device.
+const serviceKeyLimiter = rateLimit({
+  windowMs: 24 * 3600 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipFailedRequests: true,
+  keyGenerator: (req) => (req.tokenAuth ? `service-key:${req.tokenId}` : `service-key:${ipKeyGenerator(req.ip)}`),
+  handler: (req, res) => {
+    res.status(429).json({ ok: false, error: 'rate_limited' });
+  },
+});
+module.exports.serviceKeyLimiter = serviceKeyLimiter;
 
 // POST/DELETE /api/v1/client/location — location sharing on tap: 10 per
 // minute and device (a person tapping, not a tracker).

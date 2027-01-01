@@ -24,16 +24,19 @@ const router = Router();
 // Household devices (a GateControl TV that belongs to nobody, services/household.js): only the
 // paths a household device may use at all — profile, portal link, remote access, RDP, location,
 // services answer 403 household_not_allowed, whatever the app or a direct call asks.
-router.use(require('../../services/household').adoptOnRequest, require('../../services/household').guardClient);
+// What a request tells about the app and its device (platform, version, who is signed in) is the app's to tell: the VPN
+// service of a PC (services/serviceKeys.js) leaves no trace of that kind.
+const ofApp = (mw) => (req, res, next) => (req.tokenService ? next() : mw(req, res, next));
+router.use(ofApp(require('../../services/household').adoptOnRequest), require('../../services/household').guardClient);
 // A person signed in on the household device (services/householdSignin.js): X-GC-Session → req.householdSession
 // (an invalid one: 401 session_expired, the TV goes back to the household view).
-router.use(require('../../services/householdSignin').sessionOnRequest);
+router.use(ofApp(require('../../services/householdSignin').sessionOnRequest));
 
 // Remember the client version / product / platform per peer (peers list,
 // version overview). Throttled inside recordClientVersion: a write only when
 // something changed or the last one is older than 5 minutes.
 router.use((req, res, next) => {
-  if (req.tokenAuth && req.tokenPeerId) {
+  if (req.tokenAuth && req.tokenPeerId && !req.tokenService) {
     clientUpdates.recordClientVersion(req.tokenPeerId, {
       version: req.headers['x-client-version'],
       product: req.headers['x-client-type'],
@@ -49,7 +52,7 @@ router.use((req, res, next) => {
 // avoid DB churn.
 const _descriptionUpdated = new Map(); // peerId → timestamp
 router.use((req, res, next) => {
-  if (req.tokenAuth && req.tokenPeerId) {
+  if (req.tokenAuth && req.tokenPeerId && !req.tokenService) {
     const now = Date.now();
     const lastUpdate = _descriptionUpdated.get(req.tokenPeerId) || 0;
     if (now - lastUpdate > 5 * 60 * 1000) {
@@ -86,6 +89,7 @@ router.use(require('./client/supportBundle'));
 router.use(require('./client/portalLink'));
 // certificate and key of the VPN zone's wildcard, for devices the admin allowed it (off by default)
 router.use(require('./client/vpnCert'));
+router.use(require('./client/serviceKey'));
 router.use(require('./client/mcp'));
 // Trusted-network detection of the apps: is the device in the server's LAN?
 router.use(require('./client/homeNetwork'));

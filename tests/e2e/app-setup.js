@@ -189,6 +189,10 @@ async function control(b) {
     require('../../src/services/settings').set('household.tv', '0');
     require('../../src/services/homeInternet').pause(Number(kid), new Date(Date.now() + 3600000).toISOString());
     require('../../src/services/gatewayFeatures').set(house, { inetq: { enabled: false } });
+    // it hands out the addresses at home, and two devices go through the gateways
+    const row = db().prepare('SELECT settings FROM gateway_features WHERE peer_id = ?').get(house);
+    db().prepare('UPDATE gateway_features SET settings = ? WHERE peer_id = ?').run(JSON.stringify({ ...JSON.parse(row.settings), dhcp: { stage: 'on', rangeStart: '192.168.1.100', rangeEnd: '192.168.1.199', gen: 1, net: { subnet: '192.168.1.0/24', router: '192.168.1.1', self: '192.168.1.23' } },
+      house: { stage: 'off', vip: '192.168.1.10', members: [house], devices: [{ mac: '02:00:00:00:00:52', ip: '192.168.1.52', name: 'Spielkonsole', via: 'A' }] }, wlanguard: { enabled: true } }), house);
     db().prepare('UPDATE gateway_meta SET alive = 0 WHERE peer_id = ?').run(house);
     ids = { console: Number(game), tv: Number(tv) };
   }
