@@ -232,11 +232,12 @@ describe('the sign-in', () => {
 
   it('the web server did not take it over: never „done“', async (t) => {
     const caddy = require('../src/services/caddyConfig');
-    let answer = async () => { throw new Error('away'); };
+    let answer = async () => true;
     t.mock.method(caddy, 'syncToCaddy', (...a) => answer(...a));
     const id = await route('zd.example.com', open);
     const gate_ = await route('ze.example.com', open);
     share.ensureShareGate(gate_);
+    answer = async () => { throw new Error('away'); };
     const said = async (f, p) => { const x = await yes(await change(f, p)); back[f] = x.can_be_taken_back; return [x.state, x.steps[0].code]; };
     const back = {};
     const no = ['needs_attention', 'not_served'];

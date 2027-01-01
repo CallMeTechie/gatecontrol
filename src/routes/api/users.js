@@ -236,11 +236,26 @@ router.get('/unassigned-tokens', (req, res) => {
  * GET /api/v1/users/tokens-without-device — accesses of apps whose device is gone (services/deviceAccess.js)
  *   and the devices that are on while their account is disabled
  * PUT /api/v1/users/tokens-without-device/:tokenId/keep — this one is all right
+ *   and those whose app has no access any more (`ended`; `plain`: how many never had an app)
  * PUT /api/v1/users/devices-of-disabled/:peerId/off — this one leaves the VPN
+ * PUT /api/v1/users/devices-ended/:peerId/off | /keep — this one leaves the VPN with its present keys | is all right
  */
 router.get('/tokens-without-device', (req, res) => {
   const names = new Map(users.list().map((u) => [u.id, u.display_name || u.username]));
-  res.json({ ok: true, tokens: require('../../services/deviceAccess').withoutDevice().map((t) => ({ ...t, user: t.user_id == null ? null : names.get(t.user_id) || null })), devices: require('../../services/deviceAccess').ofDisabledAccounts() });
+  res.json({ ok: true, tokens: require('../../services/deviceAccess').withoutDevice().map((t) => ({ ...t, user: t.user_id == null ? null : names.get(t.user_id) || null })), devices: require('../../services/deviceAccess').ofDisabledAccounts(), ...(({ devices: ended, plain }) => ({ ended, plain }))(require('../../services/deviceAccess').accessEnded()) });
+});
+router.put('/devices-ended/:peerId/off', async (req, res) => {
+  try {
+    if (!(await require('../../services/deviceAccess').offOfEnded(Number(req.params.peerId), { by: req.session.userId }))) return res.status(404).json({ ok: false, error: req.t('error.peers.not_found') });
+    return res.json({ ok: true, vpn_pending: require('../../services/peers').vpnPending() });
+  } catch (err) {
+    logger.error({ error: err.message }, 'Failed to switch off a device whose access ended');
+    return res.status(500).json({ ok: false, error: req.t('error.peers.toggle') });
+  }
+});
+router.put('/devices-ended/:peerId/keep', (req, res) => {
+  if (!require('../../services/deviceAccess').keepEnded(Number(req.params.peerId))) return res.status(404).json({ ok: false, error: req.t('error.peers.not_found') });
+  return res.json({ ok: true });
 });
 router.put('/devices-of-disabled/:peerId/off', async (req, res) => {
   try {

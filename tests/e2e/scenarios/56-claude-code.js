@@ -108,7 +108,7 @@ module.exports = (ctx) => {
         await page.click('.clc-dialog .gcd-foot .btn');
         step('claude: connected', await has('Claude ist verbunden') && await has('Konto demo auf debian-werkstatt'));
         const shown = await page.$$eval('.clc-seg button', (l) => l.map((n) => n.textContent + n.getAttribute('aria-pressed')).join());
-        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Fragenfalse,Austrue' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
+        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Fragenfalse,Austrue' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
         await pics('5-verbunden');
 
         // ── What it may do ──
@@ -318,6 +318,14 @@ module.exports = (ctx) => {
         await look('routes.accept_risk', { id: ids.open }, 'Die Seite ist absichtlich öffentlich.', ['Warnung des Routenschutzes bestätigen', 'Keine Anmeldung davor', 'warnt dich vor dieser Adresse nicht mehr'], '47-ist-absicht');
         await world({ claude: { entrance: 'wanted' } });
         await look('routes.warn_again', { id: ids.open }, 'Die Seite ist nicht mehr für alle gedacht.', ['Wieder vor einer Webadresse warnen', 'Keine Anmeldung davor'], '53-wieder-warnen');
+        // ── The home network ──
+        await look('home.open_for_alexa', { gateway: ids.gateway }, 'Alexa soll die Lampen schalten.', ['Alexa koppeln', '60 Sekunden lang jede neue App im Heimnetz und im VPN', 'lässt sich nicht zurücknehmen'], '39-alexa');
+        await look('home.switch', { gateway: ids.gateway, feature: 'internet_quality', on: false }, 'Die Messung stört gerade.', ['Internetqualität ausschalten', 'pi-keller', 'nicht mehr aufgezeichnet'], '41-heimnetz-schalter');
+        const { ids: more } = await world({ claude: { home: true } });
+        await look('home.rename_device', { gateway: ids.gateway, device: ids.inhouse, name: 'Tablet Küche' }, 'So findest du es leichter.', ['Gerät im Heimnetz umbenennen', 'android-7f3a', '02:00:00:00:00:41', 'noch nicht bestätigt'], '40-heimnetz-name');
+        await look('home.rename_device', { gateway: ids.gateway, device: more.console, name: 'laptop-alt' }, 'So steht es auf dem Aufkleber.', ['Spielkonsole', 'So heißt auch ein Gerät im VPN'], '42-heimnetz-gleicher-name');
+        await look('home.forget_device', { gateway: ids.gateway, device: more.console }, 'Die Konsole ist verkauft.', ['Gerät im Heimnetz vergessen', 'das Profil „Kinder“ nicht mehr', 'gerade pausiert'], '43-heimnetz-vergessen');
+        await look('home.switch', { gateway: ids.gateway, feature: 'internet_quality', on: true }, 'Wieder messen.', ['Internetqualität einschalten', 'viermal täglich', 'höchstens 12 GB am Tag', 'gerade offline'], '44-heimnetz-einschalten');
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));

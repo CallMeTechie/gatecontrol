@@ -401,6 +401,11 @@ machst, gilt immer für beides: die App **und** das VPN.
 - **Neue Schlüssel:** Nach dem Sperren, Widerrufen oder Löschen einer Person bekommt
   ein Gerät neue Schlüssel, bevor es wieder angeht. Die alte Einrichtung gilt dann
   nicht mehr, auch keine gespeicherte WireGuard-Datei.
+- **Bekommt eine andere Person das Gerät,** verliert es, was es über Zugriffslisten von
+  Webadressen erreichen durfte. Der Dialog nennt die Adressen vorher. Bei derselben
+  Person bleibt alles, auch nach einer Sperre. Gateways behalten ihre Freigaben immer.
+  Frühere Wechsel kennt GateControl nicht. Sieh deshalb einmal nach: Öffne unter
+  „Domains / Routen“ eine Adresse, unter „Wer darf zugreifen?“ stehen ihre Geräte.
 - **Von Hand geschaltet** heißt: Es bleibt so, auch wenn das Konto wieder aktiviert
   wird oder die Person ins Verzeichnis zurückkommt.
 - **Mehrere Personen an einem Gerät:** Es ist an, solange eine von ihnen aktiv ist.
@@ -420,6 +425,11 @@ machst, gilt immer für beides: die App **und** das VPN.
   Versionen noch solche, steht oben auf der Seite „Benutzer“ ein Hinweis mit einer
   Liste. Sieh sie durch und widerrufe oder schalte ab, was du nicht mehr brauchst.
   GateControl beendet nichts davon von selbst.
+- **App-Zugang früher beendet, Gerät noch im VPN:** In älteren Versionen endete beim
+  Sperren nur der Zugang der App. Solche Geräte stehen in derselben Liste. „Abschalten“
+  nimmt sie aus dem VPN, und sie bekommen neue Schlüssel, bevor sie wieder angehen.
+  Benutzt du das Gerät mit Absicht weiter, zum Beispiel mit einer WireGuard-Datei,
+  drücke „Ist in Ordnung“.
 - **Anmeldungen im Browser** des Geräts enden damit nicht, denn GateControl weiß
   dort nicht, welches Gerät es ist. Ist ein Gerät verloren, beende sie zusätzlich:
   - Verwaltung und „Mein Bereich“: Passwort ändern, oder „Benutzer“ → Person →

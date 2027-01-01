@@ -2793,6 +2793,7 @@ body.rdp-session-body {
 .zn-dialog .modal-close svg { width: 16px; height: 16px; }
 .zn-dialog-body .form-group:last-child { margin-bottom: 0; }
 .zn-dialog-msg { font-size: 14px; line-height: 1.6; color: var(--text-1); }
+.zn-dialog-msg + .zn-dialog-msg { margin-top: 10px; }
 .zn-dialog-detail { margin-top: 8px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
 .zn-dialog-body > .zn-dialog-detail:first-child { margin: 0 0 12px; }
 .zn-dialog-body > .form-hint { margin: -8px 0 12px; }
@@ -6661,6 +6662,8 @@ a.sc-item:hover { border-color: var(--teal); color: var(--teal); }
 .us-orph-list{list-style:none; margin:12px 0 0; padding:0; display:flex; flex-direction:column; gap:10px}
 .us-orph{display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:var(--chip)}
 .us-orph-info{flex:1 1 220px; min-width:0}
+.us-orph-head{margin-top:8px}
+.us-orph-head:first-child{margin-top:0}
 .us-orph-ctl{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
 .us-orph-ctl select{min-height:40px; width:auto; min-width:180px}
 /* roles matrix */
@@ -11731,3 +11734,8 @@ html.as-sizing iframe{pointer-events:none}
   .clc-log .clc-act{order:4; min-width:0; margin-left:auto}
   .clc-code{flex-direction:column; align-items:stretch}
 }
+
+/* A tick in a question (device-owner.js) */
+.gcd-tick-row{display:flex; align-items:flex-start; gap:10px; margin-top:12px; cursor:pointer}
+.gcd-tick-row input{margin-top:3px; flex:0 0 auto}
+.gcd-msg + .gcd-msg{margin-top:8px}

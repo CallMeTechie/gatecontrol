@@ -273,4 +273,4 @@ async function scan(plugin, target, ports) {
 function _setConnectForTest(fn) { if (process.env.NODE_ENV === 'test') connectFn = fn; }
 function _resetForTest() { if (process.env.NODE_ENV === 'test') { connectFn = null; inFlight.clear(); } }
 
-module.exports = { candidates, scan, classify, REMOTE_PORTS, _setConnectForTest, _resetForTest };
+module.exports = { candidates, scan, classify, nameKey, REMOTE_PORTS, _setConnectForTest, _resetForTest };

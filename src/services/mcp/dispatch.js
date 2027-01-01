@@ -52,9 +52,9 @@ function handler() {
 /**
  * who: { accessId, userId, requestId?, ip?, lang? } → { status, type, body } — body is the parsed JSON, null for
  * anything else (files, streams and pages have their own way or none). finished(): the endpoint is through with it, also
- * when nobody waited any more.
+ * when nobody waited any more. patience: how long to wait, longer than what the endpoint itself waits for
  */
-function call(route, { params, query, body } = {}, who, finished = () => {}) {
+function call(route, { params, query, body } = {}, who, finished = () => {}, patience = TIMEOUT_MS) {
   const method = route.split(' ')[0];
   const url = urlOf(route, params, query);
   return new Promise((resolve, reject) => {
@@ -92,7 +92,7 @@ function call(route, { params, query, body } = {}, who, finished = () => {}) {
       return res;
     };
     // a stream that never ends (server-sent events) or a handler that forgot to answer
-    timer = setTimeout(() => { req.emit('close'); end(reject, new McpError('timeout')); }, TIMEOUT_MS);
+    timer = setTimeout(() => { req.emit('close'); end(reject, new McpError('timeout')); }, patience);
     timer.unref();
     handler()(req, res, (err) => { finished(); end(resolve, { status: err ? err.status || 500 : 404, type: '', body: null }); });
   });

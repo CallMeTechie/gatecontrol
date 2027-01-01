@@ -126,6 +126,20 @@ describe('nobody in the list: nobody gets in', () => {
       await as('post', '/system/notices/route-list-off/dismiss', { id: ids.group }).expect(200);
       await as('post', '/system/notices/route-list-off/dismiss', { id: ids.nobody }).expect(404);
       assert.deepEqual(await rows(), [ids.people]);
+      const ok = db.prepare("SELECT details FROM activity_log WHERE event_type = 'route_list_off_ok' ORDER BY id DESC LIMIT 1").get();
+      assert.deepEqual([JSON.parse(ok.details).domain, Number.isInteger(JSON.parse(ok.details).userId)], [get(ids.group).domain, true]);
+      // meant for the address as it was: asked again when it is reached by others, leads elsewhere, or loses its sign-in
+      const auth = () => db.prepare("INSERT INTO route_auth (route_id, auth_type) VALUES (?, 'password')").run(ids.group);
+      for (const [now, back] of [[{ external_enabled: 0 }, { external_enabled: 1 }], [{ target_port: 81 }, { target_port: 80 }]]) {
+        const set = (x) => { for (const [k, v] of Object.entries(x)) db.prepare(`UPDATE routes SET ${k} = ? WHERE id = ?`).run(v, ids.group); };
+        set(now);
+        assert.deepEqual(await rows(), [ids.people, ids.group], JSON.stringify(now));
+        set(back);
+        assert.deepEqual(await rows(), [ids.people]);
+      }
+      auth();
+      assert.deepEqual(await rows(), [ids.people, ids.group], 'a sign-in');
+      db.prepare('DELETE FROM route_auth WHERE route_id = ?').run(ids.group);
     };
     const ids = make();
     const before = seen(ids.people);
@@ -136,6 +150,9 @@ describe('nobody in the list: nobody gets in', () => {
     // switched on again and saved: the new rule
     await as('put', `/routes/${ids.people}`, { acl_enabled: true, acl_people: false, acl_peers: [] }).expect(200);
     assert.deepEqual(told(ids.people), NOBODY);
+
+    await as('put', `/routes/${ids.people}`, { acl_enabled: false }).expect(200);
+    assert.ok(!empty.list().some((x) => x.kind === 'off'), 'switched off on purpose: not one of the update any more');
 
     db.prepare('DELETE FROM routes').run();
     const again = make();
@@ -155,6 +172,38 @@ describe('nobody in the list: nobody gets in', () => {
     assert.deepEqual([told(r.people), told(r.group), told(r.nobody), told(r.on), told(r.ticked).length, told(db.prepare("SELECT id FROM routes WHERE domain = 'fehlt.example.com'").get().id)], [null, null, NOBODY, NOBODY, 1, NOBODY]);
   });
 
+  it('an address counts as GateControl itself only where it really answers: tried with a listener for each setting', async () => {
+    const config = require('../config/default');
+    const was = { ...config.app };
+    const lan = Object.values(require('node:os').networkInterfaces()).flat().filter((x) => x.family === 'IPv4' && !x.internal).map((x) => x.address);
+    const answers = (host, port) => new Promise((ok) => { const c = net.connect({ host, port }); const end = (x) => { c.destroy(); ok(x); }; c.once('connect', () => end(true)); c.once('error', () => end(false)); setTimeout(() => end(false), 1500).unref(); });
+    config.app.baseUrl = 'https://verwaltung.example.com';
+    try {
+      for (const host of ['127.0.0.1', '0.0.0.0', '::', ...lan.slice(0, 1)]) {
+        const server = net.createServer((c) => c.end());
+        const up = await new Promise((ok) => { server.once('error', () => ok(false)); server.listen(0, host, () => ok(true)); });
+        if (!up) continue; // no IPv6 here
+        Object.assign(config.app, { host, port: server.address().port });
+        try {
+          for (const target of ['127.0.0.1', '127.0.1.1', config.wireguard.gatewayIp, ...lan]) {
+            const id = route({ domain: 'verwaltung.example.com', target_ip: target, target_port: config.app.port });
+            const own = access.isManagement(get(id));
+            if (own) assert.equal(await answers(target, config.app.port), true, `${target}: taken for GateControl, which listens on ${host}`);
+            else if (lan.includes(target) || target.startsWith('127.')) assert.equal(await answers(target, config.app.port), false, `${target}: GateControl on ${host}, not known as such`);
+            db.prepare('DELETE FROM routes').run();
+          }
+        } finally { await new Promise((ok) => { server.close(ok); }); }
+      }
+      // whichever of the two it is: both are this server
+      Object.assign(config.app, { host: 'localhost', port: 3000 });
+      for (const [target, is] of [['127.0.0.1', true], ['::1', true], ['localhost', true], [config.wireguard.gatewayIp, false]]) {
+        const id = route({ domain: 'verwaltung.example.com', target_ip: target, target_port: 3000 });
+        assert.equal(access.isManagement(get(id)), is, target);
+        db.prepare('DELETE FROM routes').run();
+      }
+    } finally { Object.assign(config.app, was); }
+  });
+
   it('everywhere else it is judged the same', async () => {
     const id = route();
     assert.equal(require('../src/services/routeGuard').accessOf(get(id)), 'peers');
@@ -171,10 +220,15 @@ describe('nobody in the list: nobody gets in', () => {
     const own = { domain: 'verwaltung.example.com', https_enabled: 1, target_ip: '127.0.0.1', target_port: config.app.port };
     const a = await phone();
     try {
-      for (const [base, x, is] of [['https://verwaltung.example.com', {}, true], ['https://Verwaltung.Example.com.', {}, true], ['https://verwaltung.example.com', { target_ip: config.wireguard.gatewayIp }, true],
-        ['https://verwaltung.example.com:8443', {}, false], ['http://verwaltung.example.com', {}, false], ['http://verwaltung.example.com', { https_enabled: 0 }, true],
-        ['https://verwaltung.example.com', { target_ip: '10.8.0.9' }, false], ['https://verwaltung.example.com', { target_port: 81 }, false], ['https://verwaltung.example.com', { target_kind: 'gateway' }, false],
-        ['https://verwaltung.example.com', { peer_id: a }, false], ['https://andere.example.com', {}, false], ['kaputt', {}, false]]) {
+      const base1 = 'https://verwaltung.example.com';
+      for (const [base, x, is] of [[base1, {}, true], ['https://Verwaltung.Example.com.', {}, true], [base1, { target_ip: 'localhost' }, true],
+        // it listens on 127.0.0.1 only: something else may have the port on every other address
+        [base1, { target_ip: config.wireguard.gatewayIp }, false], [base1, { target_ip: '127.0.1.1' }, false], [base1, { target_ip: config.wireguard.host }, false],
+        // whatever stands in front: the port and the scheme of GC_BASE_URL say nothing
+        [`${base1}:8443`, {}, true], ['http://verwaltung.example.com', {}, true], [base1, { https_enabled: 0 }, true], [base1, { backends: '[]' }, true],
+        [base1, { target_ip: '10.8.0.9' }, false], [base1, { target_port: 81 }, false], [base1, { target_kind: 'gateway' }, false],
+        [base1, { backends: JSON.stringify([{ ip: '192.0.2.5', port: 8080 }]) }, false], [base1, { backends: '{' }, false], [base1, { backends: '{}' }, false],
+        [base1, { peer_id: a }, false], ['https://andere.example.com', {}, false], ['kaputt', {}, false]]) {
         config.app.baseUrl = base;
         const id = route({ ...own, ...x });
         const name = `${base} ${JSON.stringify(x)}`;

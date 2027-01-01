@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.389.1] — 2027-01-01
+
+### Fixes
+- Je Person gibt es eine Obergrenze für Fernsitzungen (#759)
+
+---
+
+## [1.389.0] — 2027-01-01
+
+### Features
+- Geräte zeigen, deren App-Zugang früher beendet wurde (#762)
+
+---
+
+## [1.388.1] — 2027-01-01
+
+### Fixes
+- „Gerät vergessen“ nennt, was wegfällt, und stößt das Gateway an (#760)
+
+---
+
+## [1.388.0] — 2027-01-01
+
+### Features
+- Freigaben eines Geräts gehen nicht mit zu einer anderen Person (#758)
+
+---
+
+## [1.387.0] — 2026-12-31
+
+### Features
+- Dateien „Als Administrator“: Hinweis, wo auch andere etwas ändern dürfen, und Grundlage für Änderungen mit den Rechten des Kontos (#757)
+
+---
+
 ## [1.386.0] — 2026-12-31
 
 ### Features

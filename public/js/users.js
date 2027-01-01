@@ -502,7 +502,10 @@
         if (!sel.value) { sel.focus(); return; }
         window.btnLoading(assign);
         try {
-          const res = await call('PATCH', '/api/v1/tokens/' + t.id, { user_id: Number(sel.value) });
+          const said = await deviceToo(t, Number(sel.value));
+          if (!said) { window.btnReset(assign); return; }
+          const res = await call('PATCH', '/api/v1/tokens/' + t.id, { user_id: Number(sel.value), ...said });
+          webHint(res);
           toast(res.dropped && res.dropped.length ? T('us.assign.done_capped', { rights: res.dropped.map(rightLabel).join(', ') }) : T('us.assign.done'));
           await Promise.all([loadOrphans(), loadUsers()]);
         } catch (err) { window.btnReset(assign); D.alert({ message: errMsg(err), danger: true }); }
@@ -523,17 +526,24 @@
     try { r = await call('GET', '/api/v1/users/tokens-without-device'); } catch (_) { /* not shown then */ }
     state.noDevice = r.tokens || [];
     state.stillOn = r.devices || [];
+    state.ended = r.ended || [];
+    state.plain = r.plain || 0;
+    const e = state.ended.length;
     const n = state.noDevice.length;
     const m = state.stillOn.length;
-    show($('us-nodev'), n + m > 0);
-    if (n + m) {
-      $('us-nodev-title').textContent = [m ? P('us.nodev.on', m) : '', n ? P('us.nodev.title', n) : ''].filter(Boolean).join(' · ');
+    show($('us-nodev'), n + m + e > 0);
+    if (n + m + e) {
+      $('us-nodev-title').textContent = [m ? P('us.nodev.on', m) : '', e ? P('us.nodev.ended', e) : '', n ? P('us.nodev.title', n) : ''].filter(Boolean).join(' · ');
       $('us-nodev-text').textContent = T('us.nodev.text');
     }
     if ($('us-dlg-nodev').style.display === 'flex') renderNoDevice();
   }
   function renderNoDevice() {
     const list = clear($('us-nodev-list'));
+    // a heading only where there are several kinds
+    const kinds = [state.stillOn, state.ended, state.noDevice].filter((x) => x.length).length;
+    const head = (key, items) => { if (items.length && (kinds > 1 || key === 'us.nodev.h_ended')) list.appendChild(el('li', { class: 'us-orph-head' }, [el('b', null, T(key)), key === 'us.nodev.h_ended' ? el('div', { class: 'us-hint' }, T('us.nodev.ended_hint')) : null].filter(Boolean))); };
+    head('us.nodev.h_on', state.stillOn);
     state.stillOn.forEach((d) => {
       const off = el('button', { type: 'button', class: 'btn btn-sm us-btn-danger' }, T('us.nodev.off'));
       off.addEventListener('click', async () => {
@@ -546,7 +556,24 @@
         el('div', { class: 'us-orph-ctl' }, [off]),
       ]));
     });
-    if (!state.noDevice.length && !state.stillOn.length) { list.appendChild(el('li', { class: 'us-muted' }, T('us.nodev.empty'))); return; }
+    head('us.nodev.h_ended', state.ended);
+    state.ended.forEach((d) => {
+      const keep = el('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, T('us.nodev.keep'));
+      const off = el('button', { type: 'button', class: 'btn btn-sm us-btn-danger' }, T('us.nodev.off'));
+      const act = async (btn, what) => { window.btnLoading(btn); try { pendingHint(await call('PUT', '/api/v1/users/devices-ended/' + d.id + '/' + what)); await loadNoDevice(); } catch (err) { window.btnReset(btn); D.alert({ message: errMsg(err), danger: true }); } };
+      keep.addEventListener('click', () => act(keep, 'keep'));
+      off.addEventListener('click', async () => {
+        if (await D.confirm({ danger: true, title: T('us.nodev.off_title', { name: d.name }), message: T('us.nodev.ended_text') + (d.id === state.here ? ' ' + T('us.confirm.own_device') : ''), okLabel: T('us.nodev.off_ok') })) await act(off, 'off');
+      });
+      list.appendChild(el('li', { class: 'us-orph', 'data-peer-id': String(d.id) }, [
+        el('div', { class: 'us-orph-info' }, [el('b', null, d.name), el('div', { class: 'us-hint' }, [d.user || T('us.nodev.nobody'), T(d.on ? 'us.nodev.ended_on' : 'us.nodev.ended_off'), d.ended_at ? T('us.nodev.ended_at', { when: rel(d.ended_at) }) : ''].filter(Boolean).join(' · '))]),
+        el('div', { class: 'us-orph-ctl' }, [keep, off]),
+      ]));
+    });
+    $('us-nodev-plain').hidden = !state.plain;
+    $('us-nodev-plain').textContent = state.plain ? P('us.nodev.plain', state.plain) : '';
+    if (!kinds) { list.appendChild(el('li', { class: 'us-muted' }, T('us.nodev.empty'))); return; }
+    head('us.nodev.h_tokens', state.noDevice);
     state.noDevice.forEach((t) => {
       const keep = el('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, T('us.nodev.keep'));
       const revoke = el('button', { type: 'button', class: 'btn btn-sm us-btn-danger' }, T('us.revoke'));
@@ -1264,6 +1291,14 @@
   }
 
   /** The running VPN did not take it over yet: said, not hidden behind „done“ */
+  function webHint(r) { if (r && r.web_pending) D.alert({ message: T('us.confirm.web_pending'), danger: true }); }
+  // the access goes to another person, and its device with it (public/js/device-owner.js) → null: stop
+  async function deviceToo(t, userId) {
+    let look = null;
+    try { look = await call('POST', '/api/v1/tokens/' + t.id + '/owner-impact', { user_id: userId }); } catch (_) { look = null; }
+    const u = state.users.find((x) => x.id === userId);
+    return window.GCDeviceOwner.ask(look, u ? u.display_name || u.username : '');
+  }
   function pendingHint(r) { if (r && r.vpn_pending) D.alert({ message: T('us.confirm.vpn_pending'), danger: true }); }
   async function revokeToken(t, after) {
     const ok = await D.confirm({
@@ -1900,7 +1935,7 @@
     $('us-wz-code-value').textContent = res.code || '';
     $('us-wz-code-value').classList.remove('is-expired');
     summaryRows($('us-wz-summary'), info);
-    $('us-wz-help').textContent = (wz.kind === 'device' ? T('us.wz.help_device') : T('us.wz.help_api')) + (res.device_off ? ' ' + T('us.wz.device_off') : '');
+    $('us-wz-help').textContent = (wz.kind === 'device' ? T('us.wz.help_device') : T('us.wz.help_api')) + (res.device_off ? ' ' + T('us.wz.device_off') : '') + (res.drops ? ' ' + D.t('devown.code_drops', { list: res.drops.join(', ') }) : '');
     const curl = $('us-wz-curl');
     const showCurl = wz.kind === 'token';
     curl.hidden = !showCurl;
@@ -2133,7 +2168,13 @@
     if (!Object.keys(body).length) { closeDlg('us-dlg-edit'); return; }
     window.btnLoading(btn);
     try {
+      if (body.user_id) {
+        const said = await deviceToo(t, body.user_id);
+        if (!said) { window.btnReset(btn); return; }
+        Object.assign(body, said);
+      }
       const res = await call('PATCH', '/api/v1/tokens/' + t.id, body);
+      webHint(res);
       window.btnReset(btn);
       closeDlg('us-dlg-edit');
       toast(res.dropped && res.dropped.length ? T('us.ed.saved_capped', { rights: res.dropped.map(rightLabel).join(', ') }) : T('us.ed.saved'));
@@ -2341,6 +2382,11 @@
         list.appendChild(effect('us-dot-crit', P('us.del.off', dv.off.length), T('us.del.off_text', { names: some(dv.off) })));
         const web = dv.off.filter((p) => p.on && p.addresses);
         const claude = dv.off.filter((p) => p.claude);
+        const reach = [...new Set(dv.off.flatMap((p) => p.reaches))];
+        if (reach.length) list.appendChild(effect('us-dot-warn', T('us.del.reach_title'), T('us.del.reach_text', { names: some(reach.map((name) => ({ name }))) })));
+        const only = (list) => some(list.map((name) => ({ name })));
+        if (im.closes.length) list.appendChild(effect('us-dot-crit', T('us.del.closes_title'), T('us.del.closes_text', { names: only(im.closes) })));
+        if (im.opens.length) list.appendChild(effect('us-dot-crit', T('us.del.opens_title'), T('us.del.opens_text', { names: only(im.opens) })));
         if (web.length) list.appendChild(effect('us-dot-crit', T('us.del.web_title'), T('us.del.web_text', { names: web.map((p) => '„' + p.name + '“ (' + P('us.del.web_n', p.addresses) + ')').join(', ') })));
         if (claude.length) list.appendChild(effect('us-dot-warn', T('us.del.claude_title'), T('us.del.claude_text', { names: some(claude) })));
         list.appendChild(effect('us-dot-off', T('us.del.find_title'), T('us.del.find_text')));

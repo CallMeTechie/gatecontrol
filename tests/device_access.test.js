@@ -544,3 +544,82 @@ describe('a new licence', () => {
     assert.deepEqual([on(a), on(c)], [true, true]);
   });
 });
+
+describe('devices whose app access ended before that ended the VPN', () => {
+  const all = async () => (await as('get', '/users/tokens-without-device').expect(200)).body;
+  const settings = () => require('../src/services/settings');
+  /** as it was before: the access goes, the device stays */
+  const revokeOnly = (t) => tokens.revoke(t.id, null, {});
+  beforeEach(() => { db.prepare('DELETE FROM api_tokens').run(); db.prepare("DELETE FROM peers WHERE peer_type <> 'gateway'").run(); db.prepare("DELETE FROM activity_log WHERE event_type = 'devices_access_ended'").run(); for (const k of ['peers.access_ended_known', 'peers.access_ended_told']) settings().set(k, '[]'); });
+
+  it('by the log, by a redeemed code, by the version of the app; not one with an access, with a file only, renewed since, or that waits for its account', async () => {
+    const kim = await person('kim');
+    const [a, b, c, d, e, f, g, h] = [await phone(kim), await phone(kim), await phone(null), await phone(kim), await phone(kim), await phone(kim), await phone(kim), await phone(kim)];
+    revokeOnly(access(a, kim));
+    require('../src/services/activity').log('client_enrollment_redeemed', 'x', { source: 'api', details: { peerId: b } });
+    db.prepare("UPDATE peers SET client_version = '1.2.3', enabled = 0 WHERE id = ?").run(c);
+    revokeOnly(access(d, kim));
+    access(d, kim);
+    revokeOnly(access(f, kim));
+    db.prepare("UPDATE peers SET keys_rotated_at = datetime('now', '+1 minute') WHERE id = ?").run(f);
+    revokeOnly(access(g, kim));
+    db.prepare("UPDATE peers SET enabled = 0, off_reason = 'directory' WHERE id = ?").run(g);
+    await device.shut(h);
+    const r = await all();
+    assert.deepEqual(r.ended.map((x) => [x.id, x.on]).sort((x, y) => x[0] - y[0]), [[a, true], [b, true], [c, false]]);
+    assert.ok(r.ended.find((x) => x.id === a).ended_at);
+    assert.equal(r.plain, 1, `only ${e} has no app at all`);
+    assert.deepEqual([a, b, d, e, f].map(on), [true, true, true, true, true], 'nothing is switched off by looking');
+  });
+
+  it('switched off for good: never on again with its old keys, also one that is off already', async () => {
+    const [a, b] = [await phone(null), await phone(null)];
+    for (const id of [a, b]) revokeOnly(access(id, null));
+    await peers.toggle(b);
+    const key = (id) => db.prepare('SELECT public_key FROM peers WHERE id = ?').get(id).public_key;
+    const was = [key(a), key(b)];
+    for (const id of [a, b]) await as('put', `/users/devices-ended/${id}/off`).expect(200);
+    assert.deepEqual([on(a), on(b), (await all()).ended], [false, false, []]);
+    for (const id of [a, b]) await as('put', `/peers/${id}/toggle`).expect(200);
+    assert.ok(on(a) && on(b) && key(a) !== was[0] && key(b) !== was[1]);
+    await as('put', `/users/devices-ended/${await phone(null)}/off`).expect(404);
+  });
+
+  it('done for good: not back when the log was cleaned up, nor out of a backup, and no notice about it', async () => {
+    const [off, fine, open] = [await phone(null), await phone(null), await phone(null)];
+    db.prepare("UPDATE peers SET client_version = '1.2.3' WHERE id IN (?, ?, ?)").run(off, fine, open);
+    for (const id of [off, fine, open]) revokeOnly(access(id, null));
+    await as('put', `/users/devices-ended/${off}/off`).expect(200);
+    await as('put', `/users/devices-ended/${fine}/keep`).expect(200);
+    await as('put', `/peers/${off}/toggle`).expect(200); // on again, with new keys
+    db.prepare("DELETE FROM activity_log WHERE event_type IN ('token_deleted', 'devices_access_ended')").run();
+    settings().set('peers.access_ended_told', '[]');
+    const names = async () => (await all()).ended.map((x) => x.name);
+    const name = peers.getById(open).name;
+    assert.deepEqual(await names(), [name]);
+    device.reportEnded();
+    assert.deepEqual(db.prepare("SELECT details FROM activity_log WHERE event_type = 'devices_access_ended'").all().map((x) => JSON.parse(x.details).count), [1]);
+    const backup = require('../src/services/backup');
+    const file = JSON.parse(JSON.stringify(await backup.createBackup()));
+    const was = peers.rewriteWgConfig;
+    peers.rewriteWgConfig = async () => {};
+    try { file.data.users = []; await backup.restoreBackup(file); } finally { peers.rewriteWgConfig = was; }
+    assert.deepEqual(device.accessEnded().devices.map((x) => x.name), [name]);
+  });
+
+  it('„Ist in Ordnung“: not asked about again; told once, and only those that are new', async () => {
+    const said = () => db.prepare("SELECT details FROM activity_log WHERE event_type = 'devices_access_ended' ORDER BY id").all().map((x) => JSON.parse(x.details).count);
+    device.reportEnded();
+    assert.deepEqual(said(), []);
+    const a = await phone(null);
+    revokeOnly(access(a, null));
+    device.reportEnded();
+    device.reportEnded();
+    assert.deepEqual(said(), [1]);
+    await as('put', `/users/devices-ended/${a}/keep`).expect(200);
+    assert.deepEqual([(await all()).ended, on(a)], [[], true]);
+    const [rules, text] = ['rules', 'text'].map((m) => require(`../src/services/notify/${m}`));
+    assert.ok(rules.get(rules.eventForType('devices_access_ended').eventId).enabled);
+    for (const l of ['de', 'en']) assert.ok(text.has(l, 'push.body.devices_access_ended'));
+  });
+});

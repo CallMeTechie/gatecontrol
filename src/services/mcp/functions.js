@@ -25,7 +25,9 @@ function get(id) { return typeof id === 'string' ? entries.get(id) || require('.
  * before (`rev` of the entry). An access is „alone“ only for what stood here when the person confirmed it.
  */
 const OWN = { vpn_own: 'vpn_own' };
-const loosened = (area) => [...require('./catalog/changes').all().values(), ...entries.values()].filter((f) => f.area === area && f.always === false && f.effect === (OWN[area] || 'change')).map((f) => `${f.id}@${f.rev || 1}`).sort();
+// what needs a right nobody can give yet does not run alone yet either: it is asked about when it begins to
+const waits = (f) => [f.right, f.aloneWith].some((a) => a && !Object.hasOwn(require('./stage').USABLE, a));
+const loosened = (area) => [...require('./catalog/changes').all().values(), ...entries.values()].filter((f) => f.area === area && f.always === false && f.effect === (OWN[area] || 'change') && !waits(f)).map((f) => `${f.id}@${f.rev || 1}`).sort();
 
 module.exports = {
   VERSION, get, loosened,

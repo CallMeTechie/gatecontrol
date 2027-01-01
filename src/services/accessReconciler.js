@@ -89,7 +89,7 @@ async function reconcile(now = new Date()) {
   // 4. Push config changes. removePeer already ran directly above; the WG
   //    rewrite re-adds any peer that became allowed.
   if (routesChanged) {
-    // the rule holds in any case: not taken over yet, it is tried on, and whoever changed it hears of it
+    // the rule holds in any case: not taken over yet, it is tried on, and whoever changed it hears of it (caddySync.js)
     const sync = require('./caddySync');
     try { await sync.requestCaddySync(); } catch (err) {
       logger.warn({ err: err.message }, 'access windows: the web server did not take it yet');

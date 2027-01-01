@@ -82,8 +82,8 @@ async function create(data) {
 
     const result = db.prepare(`
       INSERT INTO peers (name, description, public_key, private_key_encrypted, preshared_key_encrypted,
-                         allowed_ips, dns, persistent_keepalive, enabled, tags, expires_at, group_id, peer_type, user_id, announce_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+                         allowed_ips, dns, persistent_keepalive, enabled, tags, expires_at, group_id, peer_type, user_id, last_user_id, announce_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, @owner, (SELECT id FROM users WHERE id = @owner AND system_account IS NULL), ?)
     `).run(
       sanitize(data.name),
       sanitize(data.description) || null,
@@ -97,9 +97,9 @@ async function create(data) {
       data.expiresAt || null,
       data.groupId || null,
       data.peerType || 'regular',
-      data.userId != null ? Number(data.userId) : null,
       // the person hears of it when the device is there (services/newDeviceNotice.js)
-      (data.peerType || 'regular') === 'regular' ? Number(data.actorId) || 0 : null
+      (data.peerType || 'regular') === 'regular' ? Number(data.actorId) || 0 : null,
+      { owner: data.userId != null ? Number(data.userId) : null }
     );
 
     return { peerId: result.lastInsertRowid, ip, allowedIps };
@@ -185,7 +185,7 @@ function announcePeerChange(before, after) {
   });
 }
 
-async function update(id, data, { by = null } = {}) {
+async function update(id, data, { by = null, keepUnknown = false, endAccesses = false } = {}) {
   const db = getDb();
   if (data.enabled) await freshKeys([Number(id)]);
   let peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
@@ -240,6 +240,9 @@ async function update(id, data, { by = null } = {}) {
   // Handle user_id: explicit null clears owner, undefined means no change
   const userIdValue = data.userId !== undefined ? (data.userId == null ? null : Number(data.userId)) : undefined;
 
+  // to another person: without what it could reach before, and that before it may be on
+  const given = userIdValue === undefined ? { lost: [], ended: 0, after: async () => true } : require('./deviceGrants').give([peer.id], userIdValue, { keepUnknown, endAccesses });
+  const { lost } = given;
   // on only with keys of its own: its access may have ended again while they were made
   const save = db.prepare(`
     UPDATE peers SET
@@ -256,7 +259,7 @@ async function update(id, data, { by = null } = {}) {
       updated_at = datetime('now')
     WHERE id = ? AND (? = 0 OR enabled = 1 OR new_keys = 0)
   `);
-  while (!save.run(
+  try { while (!save.run(
     data.name !== undefined ? sanitize(data.name) : null,
     data.description !== undefined ? sanitize(data.description) : null,
     data.dns === undefined ? 0 : 1, // emptied: as the server says
@@ -276,9 +279,10 @@ async function update(id, data, { by = null } = {}) {
     await freshKeys([Number(id)]);
     peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
     if (!peer) throw new Error('Peer not found');
-  }
+  } } catch (err) { await given.after({ by }); throw err; }
 
   // Before the WireGuard rewrite: a disabled device still hears it through the tunnel.
+  const settled = await given.after({ by });
   const updated = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
   announcePeerChange(peer, updated);
   gatewaySshPeerChanged(peer, updated);
@@ -299,7 +303,7 @@ async function update(id, data, { by = null } = {}) {
 
   dns.scheduleRebuild();
 
-  return getById(id);
+  return lost.length || given.ended ? { ...getById(id), grants_removed: lost.length ? lost[0].addresses : [], accesses_ended: given.ended, web_pending: !settled } : getById(id);
 }
 
 /**
@@ -327,8 +331,9 @@ async function remove(id) {
   const publicKey = peer.public_key;
   const endRemote = remoteSessionsOf([id]);
   // Delete the peer row and its access rules atomically.
+  let lost = [];
   db.transaction(() => {
-    require('./deviceAccess').endWith([id]);
+    lost = require('./deviceAccess').endWith([id]);
     db.prepare('DELETE FROM peers WHERE id = ?').run(id);
     require('./caddySync').release([ipOf(peer)]);
     require('./accessRules').deleteForTarget('peer', id);
@@ -370,7 +375,8 @@ async function remove(id) {
   // stop being proxied to a now-non-existent gateway. Late-require to
   // avoid the routes ↔ peers circular import.
   // Tried on until it works: its access lists let in the address of this device.
-  await require('./caddySync').syncUntilDone('peers_deleted');
+  if (lost.length) await require('./deviceGrants').settle(lost);
+  else await require('./caddySync').syncUntilDone('peers_deleted');
   require('./emptyLists').report();
 
   activity.log('peer_deleted', `Peer "${peer.name}" deleted`, {
@@ -664,6 +670,7 @@ async function freshKeys(ids) {
       return true;
     })();
     if (!done) continue;
+    require('./deviceAccess').endedDone([p.id]);
     activity.log('peer_keys_rotated', `Keys of peer "${p.name}" renewed: its access had ended`, { source: 'system', severity: 'info', details: { peerId: p.id, publicKey: keyPrefix(k.publicKey), previousPublicKey: keyPrefix(p.public_key) } });
     await takeOut([p.public_key]);
     n += 1;
@@ -834,6 +841,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
     : [];
 
   const endRemote = action === 'enable' ? null : remoteSessionsOf(ids);
+  let lost = [];
   if (action === 'enable') {
     // each only with keys of its own: an access may have ended again while they were made
     const waiting = db.prepare(`SELECT 1 FROM peers WHERE enabled = 0 AND new_keys = 1 AND id IN (${placeholders})`);
@@ -855,7 +863,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
     }
     // Delete rows + their access rules atomically (one transaction).
     db.transaction(() => {
-      require('./deviceAccess').endWith(ids);
+      lost = require('./deviceAccess').endWith(ids);
       require('./caddySync').release(db.prepare(`SELECT allowed_ips FROM peers WHERE id IN (${placeholders})`).all(...ids).map(ipOf));
       db.prepare(`DELETE FROM peers WHERE id IN (${placeholders})`).run(...ids);
       db.prepare(`UPDATE routes SET peer_id = NULL WHERE peer_id IN (${placeholders})`).run(...ids);
@@ -876,8 +884,8 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
 
   if (action === 'delete') {
     // whoever gets one of their addresses in the VPN next is in no list
-    await require('./caddySync').syncUntilDone('peers_deleted');
-    require('./emptyLists').report();
+    if (lost.length) await require('./deviceGrants').settle(lost, { by });
+    else await require('./caddySync').syncUntilDone('peers_deleted');
   }
   const actionPast = action === 'enable' ? 'enabled' : action === 'disable' ? 'disabled' : 'deleted';
   activity.log(

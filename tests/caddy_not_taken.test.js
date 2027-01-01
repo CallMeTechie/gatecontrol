@@ -10,9 +10,16 @@ const { describe, it, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 
 let mode = 'up';
+let waits = null; // the next load waits for it and is refused
 let live = null; // what the web server runs
 const REAL = process.env.GC_TEST_CADDY || null;
-const passOn = (req, body) => fetch(REAL + req.url, { method: req.method, headers: { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:2019' }, ...(body ? { body } : {}) }).then(async (r) => [r.status, await r.text()]);
+// a load cuts the connections it has: asked once more
+const passOn = async (req, body, again = 5) => {
+  try {
+    const r = await fetch(REAL + req.url, { method: req.method, headers: { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:2019', Connection: 'close' }, ...(body ? { body } : {}) });
+    return [r.status, await r.text()];
+  } catch (e) { if (!again) throw e; await new Promise((r) => { setTimeout(r, 50); }); return passOn(req, body, again - 1); }
+};
 const admin = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
@@ -20,7 +27,9 @@ const admin = http.createServer((req, res) => {
     const body = Buffer.concat(chunks).toString();
     const load = req.url === '/load';
     let [status, text] = [mode === 'load400' ? 400 : 500, 'broken'];
+    if (load && waits) { const w8 = waits; waits = null; await w8; res.writeHead(400); res.end('no'); return; }
     if (mode === 'read500' ? !load : load && mode.startsWith('load')) { /* that is it */ } else if (REAL) [status, text] = await passOn(req, body); else { if (load) live = JSON.parse(body); [status, text] = [200, load ? '' : JSON.stringify(live)]; }
+    if (mode === 'late' && load) { mode = 'up'; [status, text] = [500, 'too late']; }
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(text);
   });
@@ -131,8 +140,76 @@ describe('the web server refuses, or is not there', () => {
   }
 });
 
+describe('a refused change is taken back as a whole', () => {
+  const file = () => JSON.parse(require('node:fs').readFileSync(require('node:path').join(require('../config/default').caddy.dataDir, 'runtime.json'), 'utf8'));
+  const gate = (config, id) => require('../src/services/assistant/plans/actions/webhosts').gateOf(config, id);
+
+  it('the file the web server starts with holds what is stored, and so does the web server when it had taken it all the same', async () => {
+    const id = await made('e1.example.com', { external_enabled: false });
+    await setMode('load400');
+    assert.ok((await send('put', `/routes/${id}`, { external_enabled: true })).status >= 400);
+    assert.deepEqual([row(id).external_enabled, gate(file(), id)], [0, 'closed']);
+    await setMode('up');
+    await later(async () => !sync.isPending(), 'settled');
+    mode = 'late';
+    assert.ok((await send('put', `/routes/${id}`, { external_enabled: true })).status >= 400);
+    assert.equal(row(id).external_enabled, 0);
+    await later(async () => await openFor(id) === false, 'what is stored');
+  });
+
+  it('a list with one more device, and an address that was not deleted: as before, sign-in included', async () => {
+    const other = (await require('../src/services/peers').create({ name: 'tv' })).id;
+    const id = await made('e2.example.com', { acl_enabled: true, acl_peers: [peer] });
+    assert.equal((await send('post', `/routes/${id}/auth`, { auth_type: 'email_password', email: 'kim@example.com', password: 'Wald-Kiesel-42!' })).status, 200);
+    const devices = () => db.prepare('SELECT peer_id FROM route_peer_acl WHERE route_id = ? ORDER BY peer_id').all(id).map((x) => x.peer_id);
+    await setMode('load400');
+    assert.ok((await send('put', `/routes/${id}`, { acl_enabled: true, acl_peers: [peer, other] })).status >= 400);
+    assert.deepEqual(devices(), [peer]);
+    for (const del of [() => send('delete', `/routes/${id}`), () => send('post', '/routes/batch', { action: 'delete', ids: [id] }), () => send('delete', `/hosts/${row(id).bundle_id}`)]) {
+      assert.ok((await del()).status >= 400);
+      assert.deepEqual([!!row(id), devices(), !!db.prepare('SELECT 1 FROM route_auth WHERE route_id = ?').get(id)], [true, [peer], true]);
+    }
+  });
+
+  it('two changes of one address at the same time: the one that worked holds', async () => {
+    for (const second of [(id) => send('put', `/routes/${id}`, { external_enabled: false }), (id) => send('post', '/routes/bulk', { ids: [id], set: { external_enabled: false } })]) {
+      const id = await made(`e3-${second.toString().length}.example.com`);
+      let go;
+      waits = new Promise((r) => { go = r; });
+      const a = send('put', `/routes/${id}`, { description: 'A' });
+      await later(() => waits === null, 'the first one is there');
+      const b = second(id);
+      setTimeout(go, 50);
+      assert.ok((await a).status >= 400);
+      assert.equal((await b).status, 200);
+      assert.deepEqual([row(id).external_enabled, row(id).description, await openFor(id)], [0, null, false]);
+    }
+  });
+});
+
+describe('where nothing is taken back', () => {
+  it('a sync nobody waits for, an access time, and what is stored like that already: tried on, and said', async () => {
+    const id = await made('f1.example.com');
+    await setMode('refused');
+    await assert.rejects(sync.requestCaddySync());
+    assert.equal(sync.isPending(), true);
+    const t = await send('post', `/routes/${id}/access-rules`, { mode: 'block', schedule: 'Mo-So 00:00-23:59; Mo-So 23:00-01:00' });
+    assert.deepEqual([t.status, t.body.web_server], [201, 'pending']);
+    await setMode('up');
+    await later(async () => !sync.isPending(), 'taken over');
+    assert.equal((await send('delete', `/routes/${id}/access-rules/${t.body.id}`)).status, 200);
+    await setMode('read500');
+    for (let i = 0; i < 2; i++) {
+      const r = await send('post', '/routes/bulk', { ids: [id], set: { external_enabled: false } });
+      assert.deepEqual([r.status, r.body.web_server], [200, 'pending']);
+    }
+    await setMode('up');
+    await later(async () => await openFor(id) === false, 'taken over');
+  });
+});
+
 describe('the web server of another instance', () => {
-  it('told apart: stored, never tried on, and no error', async (t) => {
+  it('told apart: stored, never tried on, and no error', async () => {
     const id = await made('d.example.com');
     const owner = require('../src/services/caddyOwner').getOwnerId();
     const theirs = JSON.stringify(await running()).replaceAll(owner, 'ffffffffffffffff');
@@ -145,7 +222,11 @@ describe('the web server of another instance', () => {
     const served = require('../src/services/mcp/catalog/changes/served');
     await assert.rejects(served(), { code: 'other_web_server' });
     assert.equal(sync.isPending(), false);
-    t.after(async () => { const back = theirs.replaceAll('ffffffffffffffff', owner); if (REAL) await passOn({ url: '/load', method: 'POST' }, back); else live = JSON.parse(back); });
+    // ours again: what was changed meanwhile gets there by itself
+    await send('put', `/routes/${id}`, { external_enabled: false });
+    const ours = theirs.replaceAll('ffffffffffffffff', owner);
+    if (REAL) await passOn({ url: '/load', method: 'POST' }, ours); else live = JSON.parse(ours);
+    await later(async () => await openFor(id) === false, 'taken over');
   });
 });
 
