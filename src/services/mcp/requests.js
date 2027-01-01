@@ -61,10 +61,12 @@ function hold(s, finished, then) {
 }
 
 /** One step as GateControl understands it now. Throws McpError. */
-async function prepared(access, step, requestId = null, undo = false) {
+async function prepared(access, step, requestId = null, undo = false, byPerson = false) {
   const fn = functions.get(step.function);
   if (!fn) throw new McpError('unknown_function', { function: String(step.function).slice(0, 100) });
   if (fn.locked) throw new McpError('refused', { function: fn.id });
+  // without a computer much does not exist at all: said before anything is looked at for it
+  if (!byPerson && accesses.isCloud(access) && stage.stageOf(fn, accesses.areasOf(access)) === 'refuse') throw new McpError('refused', { function: fn.id });
   const r = await fn.prepare(step.params, { access, userId: access.owner_user_id, requestId, undo });
   if (typeof r.target !== 'string' || !r.target) throw new Error(`function ${fn.id} names no target`);
   // said now, not after somebody confirmed it for nothing: what cannot be compared would never run
@@ -105,7 +107,7 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   const steps = [];
   let same = null;
   for (const s of b.steps) {
-    try { steps.push(await prepared(store.access(accessId), s, null, undoOf !== null)); } catch (e) {
+    try { steps.push(await prepared(store.access(accessId), s, null, undoOf !== null, byPerson)); } catch (e) {
       if (!(e instanceof McpError) || e.code !== 'no_change') throw e;
       same = same || e;
     }
@@ -226,10 +228,11 @@ function minutesOf(r, body) {
 const CONFIRM = Object.freeze({ failed: 'confirm_failed', expired: 'confirm_expired', locked: 'confirm_locked' });
 const unavailable = (userId) => { const m = reauth.methodsFor(userId); return new McpError('confirm_unavailable', { methods: { passkey: m.passkey, totp: m.totp, password: false, none: true, ...(m.waiting ? { waiting: m.waiting } : {}) } }); };
 /** Begin „Bist du es?“ for one purpose: passkey or code, never the password. → { id (for the session only), methods, passkeyOptions? } */
-async function begin(who, purpose) {
+async function begin(who, purpose, passkey = null) {
   const factors = require('./factors');
-  const r = await reauth.begin(who.userId, purpose, { factor: (kind, since) => factors.counts(who.userId, kind, since) });
+  const r = await reauth.begin(who.userId, purpose, { factor: (kind, since) => factors.counts(who.userId, kind, since), passkey });
   if (!r.methods.none) return r;
+  if (passkey !== null) throw new McpError('other_passkey');
   // no factor would do: said before anybody takes out a key
   if (!reauth.hasFactor(who.userId)) throw unavailable(who.userId);
   const young = factors.list(who.userId).filter((f) => !f.blocked && f.from !== null);
@@ -238,7 +241,7 @@ async function begin(who, purpose) {
 /** → the method. body: { passkey } | { code } */
 async function confirmed(who, purpose, body) {
   if (!body || typeof body !== 'object') throw new McpError('confirm_required');
-  const r = await reauth.finish(who.confirmId, who.userId, purpose, body, { sid: who.sid });
+  const r = await reauth.finish(who.confirmId, who.userId, purpose, body, { sid: who.sid }); // which passkey: as begun
   if (r.method === 'passkey' || r.method === 'totp') {
     const all = require('./factors').list(who.userId);
     if (all.some((f) => f.blocked && f.kind === r.method && f.since === r.factorSince)) throw new McpError('factor_blocked');
@@ -250,7 +253,9 @@ async function confirmed(who, purpose, body) {
   throw new McpError(CONFIRM[r.code] || 'confirm_failed', r.reason ? { reason: r.reason } : {});
 }
 
-const beginApprove = (id, body, who) => { const r = checkApprove(id, body && body.digest, who); return begin(who, purposeOf(r, minutesOf(r, body))); };
+/** For Claude in the cloud only the passkey the person chose for it decides, never a code: nothing else tells them apart from it. */
+const passkeyFor = (r) => { const a = store.access(r.access_id); return accesses.isCloud(a) && !r.by_person ? a.passkey_id || 0 : null; };
+const beginApprove = (id, body, who) => { const r = checkApprove(id, body && body.digest, who); return begin(who, purposeOf(r, minutesOf(r, body)), passkeyFor(r)); };
 
 async function approve(id, body, who) {
   // twice: before the confirmation, so that it is not used up for nothing, and after it in one go with the change
@@ -522,10 +527,10 @@ async function stillBefore(s, access, error = null) {
 function switchOff() {
   for (const a of store.accesses()) {
     const why = a.enabled === 1 ? accesses.problemOf(a) : null;
-    if (why !== 'identity' && why !== 'moved') continue;
+    if (why !== 'identity' && why !== 'moved' && why !== 'over') continue;
     store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
-    cancel(why, a.id);
-    notices.log('mcp_access_changed', `Access for Claude Code switched off: ${why === 'moved' ? 'its computer has another address or person' : 'the sign-in of its person changed'}`, { accessId: a.id, userId: a.owner_user_id, enabled: false, reason: why }, { source: 'system', severity: 'warning' });
+    cancel(why === 'over' ? 'off' : why, a.id);
+    notices.log('mcp_access_changed', `Access for Claude Code switched off: ${why === 'moved' ? 'its computer has another address or person' : why === 'over' ? 'its time is over' : 'the sign-in of its person changed'}`, { accessId: a.id, userId: a.owner_user_id, enabled: false, reason: why }, { source: 'system', severity: 'warning' });
     notices.access(a, false);
   }
 }
