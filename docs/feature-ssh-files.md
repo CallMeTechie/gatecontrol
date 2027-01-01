@@ -672,7 +672,6 @@ sich ein Vorratskanal nicht nachholen, dann gilt das wie ein verlorener Kanal. E
 **Solange ein Konto verloren ist,** zeigt der Papierkorb an seinen Orten nur den von root und sagt, dass der des Kontos gerade nicht lesbar ist. Leeren wird ganz
 abgelehnt, sonst bliebe einer von beiden unbemerkt voll. Bei direkter root-Anmeldung rät die Seite, „Dateien“ zu schließen und neu zu öffnen.
 
-
 ### Was über welchen Kanal läuft
 
 - **Die Ordnerliste kommt immer vom root-Kanal,** ebenso alles, wonach entschieden wird. Der Kanal des Kontos liefert nur Inhalte seiner Dateien und das
