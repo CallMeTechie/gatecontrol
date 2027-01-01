@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.405.3] — 2027-01-01
+
+### Fixes
+- robustere Verarbeitung von Plugin-Nachrichten (#799)
+
+---
+
 ## [1.405.2] — 2027-01-01
 
 ### Fixes
