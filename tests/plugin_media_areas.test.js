@@ -369,7 +369,7 @@ describe('admin API', () => {
   it('the notification catalogue has storage_problem', () => {
     const n = require('../src/services/notifications');
     const ev = (n.CATALOGUE || []).flatMap((g) => g.events).find((e) => e.id === 'storage_problem');
-    assert.deepEqual(ev.types, ['storage_target_unreachable', 'storage_target_recovered']);
+    assert.deepEqual(ev.types, ['storage_target_unreachable', 'storage_target_recovered', 'storage_files_missing']);
   });
 });
 

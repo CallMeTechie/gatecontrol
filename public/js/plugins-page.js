@@ -1802,6 +1802,42 @@
     return el('div', { class: 'pgx-area-scanbox' }, out);
   }
 
+  /** Sealed areas: is everything at the storage target? What was missing, what is nowhere. */
+  function checkLine(p, a, rerender) {
+    const c = a.check;
+    const base = API + '/' + enc(p.id) + '/media/areas/' + enc(a.area);
+    const run = async (e, body) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      const res = await req('POST', base + '/check', body);
+      b.disabled = false;
+      if (!res.ok) { toast(res.error, 'error'); return; }
+      toast(t(res.result.sent ? 'plugins.areas.check_sent' : res.result.missing ? 'plugins.areas.check_missing' : 'plugins.areas.check_fine', { count: res.result.sent }));
+      await rerender();
+    };
+    const out = [el('div', { class: 'pgx-inline pgx-area-scan' }, [
+      el('small', { class: 'pgx-muted', text: c.at ? t('plugins.areas.check_at', { at: fmtDateTime(c.at) }) : t('plugins.areas.check_never') }),
+      btn(t('plugins.areas.check_now'), { small: true, ghost: true, icon: I.refresh, action: 'check', onClick: (e) => run(e, {}) })])];
+    if (c.none) {
+      out.push(el('div', { class: 'pgx-area-warn', role: 'alert' }, [
+        el('p', { text: t('plugins.areas.check_none', { target: a.target.label, here: c.here, count: c.missing }) }),
+        c.here ? btn(t('plugins.areas.check_send'), { small: true, action: 'check-send', onClick: (e) => run(e, { send: true }) }) : null,
+      ]));
+    } else if (c.lost) {
+      const box = el('div', { class: 'pgx-area-warn', role: 'alert' }, [el('p', { text: t(c.lost === 1 ? 'plugins.areas.check_lost_one' : 'plugins.areas.check_lost', { count: c.lost }) })]);
+      box.appendChild(btn(t('plugins.areas.check_names'), { small: true, action: 'check-names', onClick: async (e) => {
+        const b = e.currentTarget;
+        const res = await req('GET', base + '/missing');
+        if (!res.ok) { toast(res.error, 'error'); return; }
+        b.remove();
+        box.appendChild(el('ul', { class: 'pgx-area-lost' }, res.files.map((f) => el('li', { text: f.path + (f.version ? ' · ' + t('plugins.areas.check_version', { at: fmtDateTime(f.version) }) : '') + ' · ' + P.fmtBytes(f.bytes) }))));
+        if (res.more) box.appendChild(el('p', { text: t('plugins.areas.check_more', { count: c.lost - res.files.length }) }));
+      } }));
+      out.push(box);
+    }
+    return el('div', { class: 'pgx-area-scanbox' }, out);
+  }
+
   async function renderAreas(p, panel) {
     const r = await req('GET', API + '/' + enc(p.id) + '/media/areas');
     if (!r.ok) return;
@@ -1849,7 +1885,7 @@
         }
         await put(a.area, { form: form.value }, t(a.count ? 'plugins.areas.moving_started' : 'plugins.areas.saved'));
       });
-      const scanBox = a.scan && !a.retired ? scanLine(p, a, rerender) : null;
+      const scanBox = a.retired ? null : a.scan ? scanLine(p, a, rerender) : a.check ? checkLine(p, a, rerender) : null;
       list.appendChild(el('div', { class: 'pgx-area', 'data-area': a.area, 'data-state': a.state }, [
         el('div', { class: 'pgx-area-head' }, [
           el('span', { class: 'pgx-t pgx-grow' }, [el('b', { text: a.label }), el('small', { class: 'pgx-muted', text: used })]),

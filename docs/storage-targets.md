@@ -193,6 +193,23 @@ cache, 25 at a time, never over its limit and never into the last 512 MB of the
 disk; what has arrived leaves before the next ones. Is there no room, the move
 waits. One file larger than the whole cache comes alone.
 
+## Is everything there?
+
+`services/plugins/mediaCheck.js` compares what an area in `blocks` keeps at its
+target with what is there: once after the update, then every week (by one list;
+S3 and cloud storage every month, file by file), and with "Jetzt prüfen".
+Readable areas have their scan. It never deletes anything, no file and no entry.
+
+- **Missing there, still on this server:** the file goes there again.
+- **Missing there and here:** `plugin_media.lost_at`; the page shows the names
+  (`GET …/media/areas/<area>/missing`), the entry stays. Found again later, the
+  mark goes.
+- **Not one file of the target is found:** it may be the wrong disk or one that
+  is not mounted. Nothing goes there before the administrator says so (`POST
+  …/check { send: true }`).
+- The target does not answer, or only half: nothing is said, nothing changes.
+- The administrators get `storage_files_missing`, once for the same finding.
+
 ## Driver interface
 
 Every driver (`drivers/<kind>.js`, `create(config, secret)`) offers the same

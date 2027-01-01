@@ -73,7 +73,7 @@ const NAMED_TYPES = new Set([
   'account_locked', 'waf_ip_banned', 'ip_blocked_day', 'vpn_key_shared', 'vpn_new_country', 'malware_found', 'peer_connected', 'peer_disconnected', 'peer_created', 'peer_deleted',
   'peer_expired', 'gateway_down', 'gateway_alive', 'gateway_offline', 'gateway_recovered', 'route_down',
   'route_up', 'route_created', 'route_deleted', 'resource_alert', 'resource_recovered',
-  'support_bundle_uploaded', 'storage_target_unreachable', 'storage_target_recovered',
+  'support_bundle_uploaded', 'storage_target_unreachable', 'storage_target_recovered', 'storage_files_missing',
   'netwatch_new_device', 'inet_outage', 'ups_on_battery', 'ups_on_line', 'dns_filter_down', 'dns_filter_up',
   'gateway_ssh_started', 'gateway_ssh_denied', 'gateway_ssh_host_key_changed',
   'gateway_update_failed',
@@ -138,6 +138,7 @@ function coreContext(type, details) {
   else if (type.startsWith('offsite_backup_') && num(d.target_id)) collapseKey = `offsite:${num(d.target_id)}`;
   else if (['tls_renewal_failed', 'tls_expiring', 'tls_recovered'].includes(type)) collapseKey = 'tls';
   else if (type.startsWith('storage_target_') && num(d.targetId)) collapseKey = `storage:${num(d.targetId)}`;
+  else if (type === 'storage_files_missing' && num(d.targetId)) collapseKey = `storage_files:${num(d.targetId)}`;
   else if (type === 'netwatch_new_device' && peerId) collapseKey = `netwatch:${peerId}`;
   else if ((type === 'ups_on_battery' || type === 'ups_on_line') && peerId) collapseKey = `ups:${peerId}`;
   else if ((type === 'dns_filter_down' || type === 'dns_filter_up') && peerId) collapseKey = `dns:${peerId}`;

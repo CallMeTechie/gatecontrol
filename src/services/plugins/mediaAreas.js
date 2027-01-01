@@ -282,6 +282,7 @@ function info(pluginId, area, { admin = false, pre = null } = {}) {
     error: retired ? 'retired' : failing ? failing.lastError : (lastErr ? lastErr.push_error : null),
     // on this server and in blocks every file is sealed; readable files are plain on the target
     encrypted: form === 'blocks', free: freeOf(eff), sealed: !!a.sealed,
+    ...(admin ? { check: require('./mediaCheck').view(a) } : {}),
     scan: form === 'files' ? { at: a.scanned_at || null, error: a.scan_error || null, stats: parseStats(a.scan_stats) } : null,
   };
 }
@@ -1672,12 +1673,12 @@ let scanRun = null;
 function startScans() {
   if (scanRun) return;
   const due = scansDue();
-  if (!due.length) return;
   scanRun = (async () => {
     for (const a of due) {
       try { await require('../../utils/loopStall').withTask('plugins.mediaAreas.scan', () => scanArea(a.plugin, a.area)); } catch (e) { logger.warn({ plugin: a.plugin, area: a.area, err: e.message }, 'plugin media areas: scan failed'); }
     }
-  })().finally(() => { scanRun = null; });
+    await require('./mediaCheck').run();
+  })().catch((e) => logger.warn({ err: e.message }, 'plugin media areas: scans failed')).finally(() => { scanRun = null; });
 }
 
 /** One run of the worker: deletions, copies, finished moves, the cache, due scans. */
@@ -2189,6 +2190,7 @@ module.exports = {
   AreaError, AREA_RE, FORMS, CACHE_SETTING, CACHE_DEFAULT, CACHE_MIN, CACHE_MAX, ALERT_AFTER_MS, SCAN_SETTLE_MS, MASS_MIN,
   declared, rowOf, rows, ensure, remove, info, list, setTarget, setAdminQuota, confirmRemovals, effectiveTarget, cleanPath, claimInto, move, version, stateOf,
   wantKeyOf, versionName, conflictPath, mimeOf, copyPlan, copyCheck, copyOnTarget, keepCopy, dropCopy, ORPHAN_GRACE_MS,
+  usable, rootOf, driverFor, isTargetError, noteFailure, sizeThere, wholeHere, targetLabel, filesCapable,
   ensureLocal, readRemote, touch, gone, kick, tick, start, stop, transfer, evict, cacheLimit, setCacheLimit, cacheStats, capacityCheck,
   scanArea, changes, requestScan, scansDue,
   removeAllOf, usageProvider, exportAreas, importAreas, healthy, noteFailure, noteSuccess,
