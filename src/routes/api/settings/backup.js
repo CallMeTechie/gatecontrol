@@ -224,8 +224,10 @@ router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation(
   } catch (err) {
     if (err.code === 'trial_running') return res.status(409).json({ ok: false, code: err.code, error: req.t('net_trial.err.restore') });
     if (err.code === 'no_admin') return res.status(409).json({ ok: false, code: err.code, error: req.t('st.bk.no_admin') });
-    logger.error({ error: err.message }, 'Failed to restore backup');
-    res.status(500).json({ ok: false, error: req.t('error.backup.restore') });
+    logger.error({ error: err.message, applied: !!err.applied }, 'Failed to restore backup');
+    const why = { running: [409, 'st.bk.fail_running'], invalid: [400, 'st.bk.fail_invalid'], other_key: [400, 'st.bk.fail_key'], no_space: [507, 'st.bk.fail_space'], copy_failed: [500, 'st.bk.fail_copy'] }[err.code];
+    if (why && !err.applied) return res.status(why[0]).json({ ok: false, code: err.code, error: req.t(why[1]), ...(err.errors ? { errors: err.errors } : {}) });
+    res.status(500).json({ ok: false, code: err.applied ? 'half' : 'failed', error: req.t(err.applied ? 'st.bk.fail_half' : 'st.bk.fail_other') });
   } finally {
     await removeUpload(req.file && req.file.filename);
   }
@@ -402,6 +404,20 @@ router.get('/backup/pre-migration', requireAdminSession, (req, res) => {
     res.json({ ok: true, files: listSnapshots(dbPath) });
   } catch (err) {
     sendOffsiteError(res, err, 'could not list pre-migration backups');
+  }
+});
+
+/** DELETE /api/settings/backup/pre-migration/:name — remove one of these copies (confirmed): they may be what takes the space */
+router.delete('/backup/pre-migration/:name', requireAdminSession, requireConfirmation({ level: 'admin' }), (req, res) => {
+  try {
+    const { removeSnapshot, parseName } = require('../../../db/preMigrationBackup');
+    const name = req.params.name;
+    if (!parseName(name)) return res.status(400).json({ ok: false, error: 'invalid file name', code: 'INVALID_NAME' });
+    if (!removeSnapshot(require('../../../db/connection').getDb().name, name)) return res.status(404).json({ ok: false, error: 'not found', code: 'NOT_FOUND' });
+    activity.log('pre_migration_backup_deleted', `Database copy deleted: ${name}`, { source: 'admin', ipAddress: req.ip, severity: 'warning' });
+    res.json({ ok: true });
+  } catch (err) {
+    sendOffsiteError(res, err, 'could not delete the database copy');
   }
 });
 

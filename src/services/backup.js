@@ -870,8 +870,15 @@ function validateBackup(backup) {
 
   if (errors.length > 0) return errors;
 
+  for (const [what, rows] of [['Peer', peers], ['Route', routes], ['Setting', settings], ['Webhook', webhooks],
+    ...['peer_groups', 'users', 'groups', 'api_tokens', 'tags', 'gateway_meta', 'route_auth', 'rdp_routes', 'service_bundles'].map((k) => [k, Array.isArray(backup.data[k]) ? backup.data[k] : []])]) rows.forEach((r, i) => { if (!r || typeof r !== 'object') errors.push(`${what} #${i + 1}: cannot be read`); });
+  if (errors.length > 0) return errors;
+  const keys = new Set();
+
   for (let i = 0; i < peers.length; i++) {
     const p = peers[i];
+    if (p.public_key && keys.has(p.public_key)) errors.push(`Peer #${i + 1}: public_key is there twice`);
+    keys.add(p.public_key);
     if (!p.name) errors.push(`Peer #${i + 1}: missing name`);
     else {
       const nameErr = validatePeerName(p.name);
@@ -1057,10 +1064,29 @@ function dynamicInsert(db, table, excludeCols, given) {
 /**
  * Restore from backup data — replaces all existing data
  */
+// one after the other: the second would copy and delete what the first is still writing
+let running = false;
 async function restoreBackup(backup) {
+  if (running) throw Object.assign(new Error('a backup is being restored already'), { code: 'running', applied: false });
+  running = true;
+  const state = { applied: false, copy: null };
+  const copies = require('../db/preMigrationBackup');
+  const dbPath = getDb().name;
+  try { return await putIn(backup, state); } catch (err) {
+    // whether anything has been changed: the transaction takes everything back until it is through
+    err.applied = state.applied;
+    // nothing has been changed: its copy is for nothing
+    if (!state.applied && state.copy) { try { copies.removeSnapshot(dbPath, state.copy); } catch (e) { logger.warn({ err: e.message }, 'backup restore: the copy of a restore that failed stays'); } }
+    throw err;
+  } finally {
+    running = false;
+    if (state.applied) { try { copies.pruneRestores(dbPath, { logger }); } catch (e) { logger.warn({ err: e.message }, 'backup restore: older copies not removed'); } }
+  }
+}
+async function putIn(backup, state) {
   const errors = validateBackup(backup);
   if (errors.length > 0) {
-    throw new Error('Backup validation failed:\n  - ' + errors.join('\n  - '));
+    throw Object.assign(new Error('Backup validation failed:\n  - ' + errors.join('\n  - ')), { code: errors.some((e) => e.includes('GC_ENCRYPTION_KEY')) ? 'other_key' : 'invalid', errors });
   }
   require('./netTrial').mayRestore();
 
@@ -1103,23 +1129,29 @@ async function restoreBackup(backup) {
     const p = peers[i];
     if (p.private_key_encrypted) {
       try { decrypt(p.private_key_encrypted); } catch {
-        throw new Error(`Peer "${p.name}": cannot decrypt private key — the backup was created with a different GC_ENCRYPTION_KEY`);
+        throw Object.assign(new Error(`Peer "${p.name}": cannot decrypt private key — the backup was created with a different GC_ENCRYPTION_KEY`), { code: 'other_key' });
       }
     }
     if (p.preshared_key_encrypted) {
       try { decrypt(p.preshared_key_encrypted); } catch {
-        throw new Error(`Peer "${p.name}": cannot decrypt preshared key — the backup was created with a different GC_ENCRYPTION_KEY`);
+        throw Object.assign(new Error(`Peer "${p.name}": cannot decrypt preshared key — the backup was created with a different GC_ENCRYPTION_KEY`), { code: 'other_key' });
       }
     }
   }
   const encErrors = validateEncryptedFields(backup.data);
   if (encErrors.length > 0) {
-    throw new Error('Backup validation failed:\n  - ' + encErrors.join('\n  - '));
+    throw Object.assign(new Error('Backup validation failed:\n  - ' + encErrors.join('\n  - ')), { code: 'other_key' });
   }
 
   let builtinRows = 0;
   let directoryResult = { count: 0, secretReentry: [] };
   let storageTargetCount = 0;
+  // nobody could sign in to put it right
+  const refuse = (x) => { if (x.no_admin) throw Object.assign(new Error('Backup restore refused: no active administrator would be left'), { code: 'no_admin' }); };
+  refuse(require('./backupKeep').look(backup.data));
+  // the way back: a copy of the database as it is now. Without it nothing goes in.
+  const safety = await require('../db/preMigrationBackup').snapshotBeforeRestore(db, { logger });
+  state.copy = safety && safety.name;
   // the off-site targets stay; the peer / route of their "Verbindung" is found again by name / domain
   let offsiteVia = [];
   try { offsiteVia = require('./offsite').viaSnapshot(db); } catch (err) { logger.warn({ err: err.message }, 'backup restore: off-site connections not noted'); }
@@ -1127,8 +1159,7 @@ async function restoreBackup(backup) {
   const rulesLooked = rulesLook(backup.data);
   const targetsLooked = targetsLook(backup.data);
   let zones = null;
-  // nobody could sign in to put it right
-  if (looked.no_admin) throw Object.assign(new Error('Backup restore refused: no active administrator would be left'), { code: 'no_admin' });
+  refuse(looked);
   const restore = db.transaction(() => {
     // the times in which devices and entries may be reached go along to their new numbers (backupRules.js)
     const timeRules = require('./backupRules').keep(db);
@@ -1563,6 +1594,7 @@ async function restoreBackup(backup) {
   });
 
   restore();
+  state.applied = true;
   restoreSecurity(backup.data.security);
   // Rows of the former Remote Desktops are back (the old stock, plugins/legacy.js `remote`): the plugin
   // „Fernzugriff“ may not have them — the dashboard offers "jetzt übernehmen" until it has.
@@ -1684,6 +1716,7 @@ async function restoreBackup(backup) {
     ...looked,
     ...rulesLooked,
     targets: targetsLooked,
+    copy: safety && safety.name,
   };
 }
 
