@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.405.1] — 2027-01-01
+
+### Fixes
+- Geräte behalten ihr Filterprofil, wenn ein Gateway gelöscht wird (#781)
+
+---
+
 ## [1.405.0] — 2027-01-01
 
 ### Features
