@@ -5508,6 +5508,7 @@ const migrations = [
         passkey_id INTEGER NOT NULL,
         person_basis TEXT NOT NULL,
         sees TEXT NOT NULL,
+        areas TEXT NOT NULL DEFAULT '{}',
         challenge TEXT NOT NULL,
         made_at INTEGER NOT NULL,
         used_at INTEGER,
