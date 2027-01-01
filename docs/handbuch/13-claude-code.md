@@ -125,6 +125,16 @@ stellst. Bei allem anderen fragt es **immer**. Die Seite schreibt vorher aus, wa
 | Haus-Failover | Adresse, Gateways und Datenvolumen, ein und aus |
 | Notleitung | Ersatzrouter, ein und aus, Datenvolumen |
 | WLAN-Wächter | ein und aus, ab wann er Alarm gibt, Funksensor |
+| Zigbee | Geräte anlernen und entfernen, den Kanal nachts wechseln |
+
+**Zigbee:**
+
+- **Anlernen:** Das Netz ist 3 Minuten offen. Drücke in dieser Zeit den Kopplungsknopf am
+  neuen Gerät.
+- **Entfernen:** geht nur mit zigbee2mqtt.
+- **Kanal wechseln:** geht nur mit deCONZ und immer erst nachts um 03:00 Uhr. Bis dahin kannst
+  du den Wechsel abbrechen. Ist dann zum Beispiel der Hausalarm scharf, entfällt er, und du
+  bekommst eine Mitteilung. Danach musst du vielleicht ein oder zwei Geräte neu koppeln.
 
 **Geräte und Personen:** Welche Geräte zu Hause sind, sieht Claude nicht. Deshalb kann es
 noch keine Profile für Personen ändern, keinem Gerät eine feste Adresse geben, keines

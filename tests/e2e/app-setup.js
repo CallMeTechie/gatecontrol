@@ -58,6 +58,7 @@ require('../../src/services/assistant/plans/actions/loginGate').svc.request = as
   return web.serve(live, q, web.fromDb(db()));
 };
 let alone; // the gateway before the second one came
+let radio = null;
 async function control(b) {
   const s = await stub;
   if (b.init) {
@@ -196,6 +197,23 @@ async function control(b) {
       house: { stage: 'off', vip: '192.168.1.10', members: [house], devices: [{ mac: '02:00:00:00:00:52', ip: '192.168.1.52', name: 'Spielkonsole', via: 'A' }] }, wlanguard: { enabled: true } }), house);
     db().prepare('UPDATE gateway_meta SET alive = 0 WHERE peer_id = ?').run(house);
     ids = { console: Number(game), tv: Number(tv) };
+  }
+  if (b.claude && b.claude.zigbee !== undefined) { // the gateway with its radio: 'deconz', 'zigbee2mqtt', or false as it was before
+    const at = db().prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id;
+    const features = require('../../src/services/gatewayFeatures');
+    if (!b.claude.zigbee) { db().prepare('UPDATE gateway_meta SET last_health = ?, alive = ?, last_seen_at = ? WHERE peer_id = ?').run(radio.last_health, radio.alive, radio.last_seen_at, at); require('../../src/services/gateways').mgmtCall = radio.call; return {}; }
+    if (!radio) radio = { ...db().prepare('SELECT last_health, alive, last_seen_at FROM gateway_meta WHERE peer_id = ?').get(at), call: require('../../src/services/gateways').mgmtCall };
+    const stack = b.claude.zigbee;
+    const part = { stack, state: 'running', channel: 11, devices: 20, recent: [] };
+    const tel = { gateway_version: '1.67.0', capabilities: ['radio', 'radio-stacks', 'radio-diag', 'radio-channel'], features: { radio: { enabled: true, stack, sticks: [], zigbee: part, zigbee2mqtt: part, ble: { enabled: false, state: 'off' }, thread: { sticks: 0, models: [], otbr: false } } } };
+    db().prepare('UPDATE gateway_meta SET last_health = ?, alive = 1, last_seen_at = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: tel }), Date.now(), at);
+    features.set(at, { radio: { stack }, wlanguard: { enabled: false } }, { user: 'system' }); // armed, the home alarm locks the channel
+    const mac = (n) => `00:15:8d:00:0a:0b:0c:${String(n).padStart(2, '0')}`;
+    const names = ['Rauchmelder Flur', 'Rauchmelder Schlafzimmer', 'Wassermelder Bad'];
+    const devices = Array.from({ length: 20 }, (_, i) => ({ mac: mac(i + 10), name: i < 6 ? `Lampe ${i + 1}` : names[i - 6] || `Schalter ${i - 8}`, kind: i < 6 ? 'router' : 'end', power: i < 6 ? 'mains' : 'battery' }));
+    require('../../src/services/gateways').mgmtCall = async (id, path) => (path === '/api/radio/zigbee/diag' ? { status: 200, body: { diag: { at: new Date().toISOString(), stack, score: 55, findings: [{ id: 'w', code: 'wifi_overlap', severity: 'warn', params: {} }], channel: { current: 11, best: 25 }, devices } } } : { status: 202, body: {} });
+    if (stack === 'zigbee2mqtt') db().prepare("INSERT OR REPLACE INTO gateway_zigbee_devices (peer_id, ieee, name, model, vendor, kind, dev_type, power, supported, interview, available, seen_at, reported_at) VALUES (?, ?, 'Steckdose Keller', 'E1603', 'IKEA', 'plug', 'Router', 'Mains', 1, 'done', 1, ?, ?)").run(at, mac(1), Date.now(), Date.now());
+    return { ids: { plug: mac(1) } };
   }
   if (b.claude && b.claude.pool) { // a second gateway that takes over, and a newer version of the software
     const first = db().prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id;

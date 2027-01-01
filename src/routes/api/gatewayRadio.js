@@ -28,7 +28,7 @@
 //   POST   /:id/radio/zigbee/netmap           zigbee2mqtt: „Karte neu aufnehmen“ (at most every 10 minutes)
 //   GET    /:id/radio/zigbee/netmap           the last map (nodes, links with LQI)
 //   POST   /:id/radio/zigbee/channel/plan     the best channel, a score per channel, what locks a change now
-//   POST   /:id/radio/zigbee/channel/change   { channel, at: now | night, confirm: true } — locked while the home alarm is armed,
+//   POST   /:id/radio/zigbee/channel/change   { channel, at: now | night, confirm: true, nightOf? } — locked while the home alarm is armed,
 //                                             the firmware is updated or deCONZ is not running (audited)
 //   POST   /:id/radio/zigbee/channel/status   the job (planned, running, checking 24 h, done, failed)
 //   POST   /:id/radio/zigbee/channel/cancel   drop a change planned for the night (audited)
@@ -47,7 +47,7 @@ const STATUS = {
   not_found: 404, invalid: 400, invalid_key: 400, invalid_dataset: 400, gateway_unsupported: 409, unavailable: 409, not_running: 409, key_needed: 409,
   has_network: 409, no_network: 409, gateway_unreachable: 502, gateway_error: 502, deconz_failed: 502, otbr_failed: 502,
   busy: 409, firmware_update: 409, no_update: 409, service_outdated: 409, no_flasher: 409, unknown_module: 409, not_deconz: 409, alarm_armed: 409,
-  same: 409, no_wifi: 409, too_soon: 409, not_z2m: 409,
+  same: 409, planned: 409, night_over: 409, no_wifi: 409, too_soon: 409, not_z2m: 409,
 };
 
 function fail(res, err) {

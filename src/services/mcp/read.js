@@ -67,7 +67,8 @@ async function run(e, params, who, count = () => {}) {
   }
   const others = presence.others(who.userId);
   const body = e.mine ? e.mine(r.body, who, given) : Object.hasOwn(presence.BODIES, e.id) ? await presence.BODIES[e.id](r.body, others) : r.body;
-  return cleaned(e, body, given, q, others);
+  // asked at the last moment: it may have ended meanwhile
+  return cleaned(e, body, given, q, others, e.called && !grants.live(who.accessId, 'home') ? e.called : null);
 }
 
 /** What is personal, from personal.js: hers and nobody's. Its errors say nothing about what is stored. */
@@ -79,7 +80,14 @@ async function own(e, given, who, done) {
   } finally { done(); }
 }
 
-function cleaned(e, body, given, q, others = null) {
+const NAMES = 'Names of devices at home are only there while the person allows it. gc_read home.devices asks them. Until then a device is its kind and its address.';
+/** Takes the names out of these lists, however deep. */
+function nameless(x, lists) {
+  if (x === null || typeof x !== 'object') return;
+  for (const [k, v] of Object.entries(x)) { if (lists.includes(k) && Array.isArray(v)) for (const d of v) if (d && typeof d === 'object') delete d.name; nameless(v, lists); }
+}
+
+function cleaned(e, body, given, q, others = null, veiled = null) {
   const rest = Array.isArray(body) ? body : { ...body };
   delete rest.ok;
   const one = (x, keep) => { const y = x && typeof x === 'object' && keep(x, given.params || {}); return y === true ? x : y || null; };
@@ -87,13 +95,14 @@ function cleaned(e, body, given, q, others = null) {
   const { value, hidden } = shape(rest, e.out);
   // before anything is searched in it
   if (others && e.effect === 'read') presence.hide(value, others);
+  if (veiled) nameless(value, veiled);
   // only now, in what the model sees anyway: a search in the raw rows would answer „is there one with …?“ about the rest
   if (q !== null && value && Array.isArray(value[e.find])) {
     const words = q.toLowerCase();
     value.searched = value[e.find].length;
     value[e.find] = value[e.find].filter((x) => shown(x).includes(words));
   }
-  return { function: e.id, ...(e.effect === 'personal' ? { left_out: personal.LEFT_OUT } : {}), result: value, hidden: [...new Set([...hidden])].sort() };
+  return { function: e.id, ...(e.effect === 'personal' ? { left_out: personal.LEFT_OUT } : {}), ...(veiled ? { names: NAMES } : {}), result: value, hidden: [...new Set([...hidden])].sort() };
 }
 
 module.exports = { read, run, allowed };

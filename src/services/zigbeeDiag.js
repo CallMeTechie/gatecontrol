@@ -683,21 +683,32 @@ function writeJson(key, v) { require('./settings').set(key, v == null ? 'null' :
 /** The change planned for the night (server side) as a job { state: 'scheduled', at, from, to } or null. */
 function planned(peerId) {
   const p = readJson(planKey(peerId));
-  if (!p || !intIn(p.to, 11, 26) || !Number.isFinite(p.at)) return null;
+  // on its way to the gateway it is not planned any more
+  if (!p || !intIn(p.to, 11, 26) || !Number.isFinite(p.at) || p.sending) return null;
   return { id: null, state: 'scheduled', step: null, at: new Date(p.at).toISOString(), from: intIn(p.from, 11, 26), to: p.to, backup: null,
     startedAt: null, finishedAt: null, followed: [], missing: [], error: null, by: typeof p.by === 'string' ? p.by : null };
 }
 
-/** The next 03:00 in the server's time zone (ms). */
+/** How far the clocks of a time zone are ahead at a moment (ms). */
+function zoneOffset(ms, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' })
+    .formatToParts(new Date(ms)).map((x) => [x.type, Number(x.value)]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+}
+/** Nobody is surprised by a change minutes after it was set: this close to 03:00 it is the next night. */
+const NIGHT_LEAD_MS = 15 * 60000;
+/** It did not run at 03:00 (GateControl was off): not in the middle of the day either. */
+const NIGHT_LATE_MS = 30 * 60000;
+
+/** The next 03:00 by the clocks of the server's time zone (ms), also in the nights they are changed. */
 function nextNight(now = Date.now()) {
-  const router = require('./notify/router');
-  const tz = router.serverTz();
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(now));
-  const get = (t) => Number(parts.find((p) => p.type === t).value);
-  const cur = (get('hour') % 24) * 60 + get('minute');
-  let delta = NIGHT_MIN - cur;
-  if (delta <= 0) delta += 1440;
-  return now - get('second') * 1000 - (now % 1000) + delta * 60000;
+  const tz = require('./notify/router').serverTz();
+  const today = new Date(now + zoneOffset(now, tz));
+  for (let day = 0; ; day += 1) {
+    const clock = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + day, 0, NIGHT_MIN);
+    const at = clock - zoneOffset(clock - zoneOffset(clock, tz), tz);
+    if (at - now > NIGHT_LEAD_MS) return at;
+  }
 }
 
 /** What locks a change of the channel now → { code, alarm? } or null. */
@@ -791,7 +802,7 @@ async function channelChangeLogged(peerId, body, who = {}) {
 /** The change set for the night as it is stored → { to, at, plan } (plan: the plan of the assistant that made it) or null. Needs no word of the gateway. */
 function plannedChange(peerId) {
   const p = readJson(planKey(Number(peerId)));
-  return p && Number.isFinite(p.at) ? { to: p.to, at: p.at, plan: typeof p.plan === 'string' ? p.plan : null } : null;
+  return p && Number.isFinite(p.at) && !p.sending ? { to: p.to, at: p.at, plan: typeof p.plan === 'string' ? p.plan : null } : null;
 }
 
 /** Changes plans of the assistant have set for the night: [{ gateway, name, to, at, plan }]. */
@@ -831,6 +842,7 @@ function channelCancelLogged(peerId, who = {}) {
 
 /**
  * „Wechsel planen“: { channel, at: 'now' | 'night', confirm: true } — now to the gateway, night here until 03:00.
+ * nightOf (with night): the time somebody was shown. Only that one, and never over a change that is planned already.
  * Locked while the home alarm is armed, the firmware is updated or deCONZ is not running.
  */
 async function channelChange(peerId, body, { user = null, plan = null } = {}) {
@@ -842,9 +854,16 @@ async function channelChange(peerId, body, { user = null, plan = null } = {}) {
   if (!at) throw RadioError('invalid', "at: 'now' or 'night'");
   if (b.confirm !== true) throw RadioError('invalid', 'confirm: true (some devices may need to be paired again)');
   const { cur } = checkChange(g.id, ch);
+  const there = readJson(planKey(g.id));
+  if (there && there.sending) throw RadioError('busy', 'a change of the channel is on its way to the gateway');
   if (at === 'night') {
     const when = nextNight();
-    writeJson(planKey(g.id), { to: ch, from: cur || null, at: when, by: typeof user === 'string' ? user.slice(0, 64) : null, createdAt: Date.now(), ...(plan ? { plan } : {}) });
+    if (b.nightOf !== undefined) {
+      if (there) throw RadioError('planned', 'a change is planned already');
+      if (Date.parse(b.nightOf) !== when) throw RadioError('night_over', 'nightOf: the next night is another one');
+    }
+    const by = require('../utils/actor').current();
+    writeJson(planKey(g.id), { to: ch, from: cur || null, at: when, by: typeof user === 'string' ? user.slice(0, 64) : null, createdAt: Date.now(), ...(plan ? { plan } : {}), ...(by && by.kind === 'claude' ? { claude: true } : {}) });
     return { accepted: true, job: planned(g.id) };
   }
   writeJson(planKey(g.id), null);
@@ -1030,33 +1049,77 @@ function aliveGateways() {
   return db().prepare("SELECT p.id FROM peers p JOIN gateway_meta m ON m.peer_id = p.id WHERE p.enabled = 1 AND p.peer_type = 'gateway' AND m.alive = 1").all().map((r) => r.id);
 }
 
-/** A planned change that is due: checked again, then sent — or dropped with a notice. */
+const skipped = (g, p, reason) => notice('zigbee_channel_skipped', `Planned change of the Zigbee channel to ${p.to} on gateway "${g.name}" not run (${reason}) — plan it again`, g, { channel: p.to, reason });
+function logSent(g, p) {
+  try { require('./activity').log('gateway_zigbee_channel_change', `Planned change of the Zigbee channel to ${p.to} started on gateway "${g.name}"`, { source: 'system', severity: 'info', details: { peer_id: g.id, to: p.to, from: p.from, planned: true, ...(p.by ? { user: p.by } : {}) } }); } catch { /* best-effort */ }
+}
+/** What speaks against it now → a word, null nothing. */
+function notNow(g, p, now) {
+  // the emergency stop holds for what an assistant has set
+  if (p.plan && require('./assistant/plans/settings').stopped()) return 'assistant_stopped';
+  if (p.claude && require('./mcp/accesses').stopped()) return 'claude_stopped';
+  if (now - p.at > NIGHT_LATE_MS) return 'late';
+  const tel = gf().telemetryOf(g);
+  if (!channelSupported(tel) || stackOf(g.id) === 'zigbee2mqtt') return 'gateway_unsupported';
+  const lock = lockOf(g, tel);
+  if (lock) return lock.code;
+  const alive = db().prepare('SELECT alive FROM gateway_meta WHERE peer_id = ?').get(g.id);
+  if (!(alive && alive.alive === 1)) return 'gateway_unreachable';
+  const t = hr().telemetryRadio(tel);
+  const cur = t && t.zigbee.channel;
+  if (cur && cur === p.to) return 'same';
+  return cur && p.from && cur !== p.from ? 'channel_changed' : null;
+}
+
+/** It was being sent when GateControl ended, or the gateway did not answer: never sent again. The gateway says whether it has it. */
+async function settle(g, p, now) {
+  let r = null;
+  try { r = await mgmt(g.id, '/api/radio/zigbee/channel/status', {}, 8000, 64 * 1024); } catch { r = null; }
+  if (!r || r.status !== 200 || !r.body) {
+    if (now - p.sending <= NIGHT_LATE_MS) return 'unsure';
+    writeJson(planKey(g.id), null);
+    skipped(g, p, 'unsure');
+    return 'failed';
+  }
+  const job = cleanJob(r.body.job);
+  writeJson(planKey(g.id), null);
+  // the clocks of the two may differ a little
+  if (!job || job.to !== p.to || (job.startedAt && Date.parse(job.startedAt) < p.sending - 10 * 60000)) { skipped(g, p, 'gateway_unreachable'); return 'failed'; }
+  writeJson(jobKey(g.id), { id: job.id, from: job.from || p.from, to: p.to, startedAt: p.sending, n30: false, n24: false, logged: false });
+  logSent(g, p);
+  return 'sent';
+}
+
+// gateways a change is being sent to by this very process
+const atWork = new Set();
+/** A planned change that is due: checked again, then sent once — or dropped with a notice. */
 async function runPlanned(g, now) {
   const p = readJson(planKey(g.id));
-  if (!p || !Number.isFinite(p.at) || p.at > now) return null;
-  writeJson(planKey(g.id), null);
-  // the emergency stop of the assistant holds for what one of its plans has set
-  if (p.plan && require('./assistant/plans/settings').stopped()) {
-    notice('zigbee_channel_skipped', `Planned change of the Zigbee channel to ${p.to} on gateway "${g.name}" not run (assistant_stopped) — plan it again`, g, { channel: p.to, reason: 'assistant_stopped' });
-    return 'skipped';
-  }
-  const tel = gf().telemetryOf(g);
-  let lock = channelSupported(tel) ? lockOf(g, tel) : { code: 'gateway_unsupported' };
-  const alive = db().prepare('SELECT alive FROM gateway_meta WHERE peer_id = ?').get(g.id);
-  if (!lock && !(alive && alive.alive === 1)) lock = { code: 'gateway_unreachable' };
-  if (lock) {
-    notice('zigbee_channel_skipped', `Planned change of the Zigbee channel to ${p.to} on gateway "${g.name}" not run (${lock.code}) — plan it again`, g, { channel: p.to, reason: lock.code });
-    return 'skipped';
-  }
-  if (p.plan) underWay.set(g.id, { to: p.to, plan: p.plan });
+  if (!p || !Number.isFinite(p.at) || atWork.has(g.id)) return null;
+  if (!p.sending && p.at > now) return null;
+  atWork.add(g.id);
   try {
-    await sendChange(g, p.to);
-    try { require('./activity').log('gateway_zigbee_channel_change', `Planned change of the Zigbee channel to ${p.to} started on gateway "${g.name}"`, { source: 'system', severity: 'info', details: { peer_id: g.id, to: p.to, from: p.from, planned: true, ...(p.by ? { user: p.by } : {}) } }); } catch { /* best-effort */ }
+    if (p.sending) return await settle(g, p, now);
+    const why = notNow(g, p, now);
+    if (why) {
+      writeJson(planKey(g.id), null);
+      skipped(g, p, why);
+      return 'skipped';
+    }
+    // written down before it goes: after a restart it is asked for, not sent again
+    writeJson(planKey(g.id), { ...p, sending: now });
+    if (p.plan) underWay.set(g.id, { to: p.to, plan: p.plan });
+    try { await sendChange(g, p.to); } catch (e) {
+      const code = (e && e.code) || 'error';
+      if (code === 'gateway_unreachable') return 'unsure'; // it may have it: asked for a minute later
+      writeJson(planKey(g.id), null);
+      skipped(g, p, code);
+      return 'failed';
+    }
+    writeJson(planKey(g.id), null);
+    logSent(g, p);
     return 'sent';
-  } catch (e) {
-    notice('zigbee_channel_skipped', `Planned change of the Zigbee channel to ${p.to} on gateway "${g.name}" not run (${(e && e.code) || 'error'}) — plan it again`, g, { channel: p.to, reason: (e && e.code) || 'error' });
-    return 'failed';
-  } finally { underWay.delete(g.id); }
+  } finally { underWay.delete(g.id); atWork.delete(g.id); }
 }
 
 /** One gateway every 15 minutes: the diagnosis (notices) and, after a change of the channel, its job. */

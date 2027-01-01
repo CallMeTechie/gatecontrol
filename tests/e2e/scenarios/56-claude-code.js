@@ -341,6 +341,22 @@ module.exports = (ctx) => {
         await look('pools.gateways', { pool: group.pool, gateways: `${group.second},${ids.gateway}` }, 'Das neue Gateway ist schneller.', ['Gateways eines Verbunds ändern', 'Arbeitet normalerweise', 'Springt ein', 'Das gilt sofort'], '61-verbund-reihenfolge');
         await look('pools.dissolve', { name: 'Zuhause', to: group.second }, 'Das alte Gateway kommt weg.', ['Gateway-Verbund auflösen', 'Führt danach über', 'hängt danach an diesem einen Gateway', 'lässt sich nicht zurücknehmen'], '62-verbund-weg');
         await world({ claude: { pool: false } });
+        // ── Zigbee ──
+        await world({ claude: { zigbee: 'deconz' } });
+        await look('home.pair_zigbee', { gateway: ids.gateway }, 'Du willst den neuen Bewegungsmelder für den Keller einbinden.', ['Neues Zigbee-Gerät anlernen', '3 Minuten', 'auch ein fremdes'], '80-zigbee-anlernen');
+        await world({ claude: { calm: true } });
+        const night = await change('home.plan_channel', { gateway: ids.gateway, channel: 25 }, 'Kanal 11 wird vom WLAN gestört, im Schlafzimmer reagieren die Lampen spät.');
+        step('claude: the channel is asked for', !!night.request, JSON.stringify(night));
+        await page.goto(`${B}/claude-code/${night.request}`);
+        await visible(page, '.clc-askbuttons .btn-primary');
+        step('claude: the channel changes at night, and whom it hits', await has('11, gestört durch WLAN') && await has('25, von GateControl empfohlen') && await has('03:00 Uhr, Zeit in') && await has('Am Strom: 6, mit Batterie: 14') && await has('Rauchmelder Flur, Rauchmelder Schlafzimmer, Wassermelder Bad') && await has('Der Hausalarm dann scharf ist') && await has('nimm das Gateway kurz vom Strom'), await page.textContent('#clc-body'));
+        await pics('81-zigbee-kanal');
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: the change is planned', await has('Erledigt'), await page.textContent('#clc-body'));
+        await look('home.cancel_channel', { gateway: ids.gateway }, 'Ihr habt heute Nacht Besuch, der Wechsel soll warten.', ['Geplanten Kanalwechsel abbrechen', '03:00 Uhr, Zeit in', 'Kanal 11'], '82-zigbee-abbrechen');
+        const { ids: zigbee } = await world({ claude: { zigbee: 'zigbee2mqtt' } });
+        await look('home.remove_zigbee', { gateway: ids.gateway, device: zigbee.plug }, 'Die Steckdose ist kaputt und steht nur noch als Fehler in der Liste.', ['Zigbee-Gerät entfernen', 'Steckdose Keller', 'IKEA E1603', 'Andere Geräte funken vielleicht über dieses'], '83-zigbee-entfernen');
+        await world({ claude: { zigbee: false } });
         // ── Backup and updates ──
         await world({ claude: { backup: 'fresh' } });
         await look('backups.run', {}, 'Ich will vor der Änderung an den Webadressen einen Stand zum Zurückgehen.', ['Sicherung starten', 'NAS im Keller', 'Nur die neueste', 'Ältere Sicherungen werden danach gelöscht'], '70-sicherung');
