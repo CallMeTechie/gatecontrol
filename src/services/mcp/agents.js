@@ -11,7 +11,7 @@ const SINCE = '1.4.0'; // the first agent that can
 const AGAIN_MS = 5 * 60000;
 const last = new Map(); // peer → { can, at }: a write only when it changed, a look now and then
 
-/** With the version of the app (clientUpdates.recordRequest), for every call with a device token. Never throws. */
+/** With the version of the app (middleware/appSays.js), for every call with a device token. Never throws. */
 function note(peerId, platform, features, now = Date.now()) {
   if (platform !== 'linux' || !Number.isSafeInteger(peerId)) return;
   const can = String(features || '').slice(0, 200).split(',').some((f) => f.trim() === 'mcp');

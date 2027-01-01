@@ -96,7 +96,7 @@ const router = Router();
 // previews (GET|HEAD …/media/<mediaId>/preview) have a budget of their own
 const PREVIEW_PATH_RE = /^\/[^/]+\/media\/[^/]+\/preview\/?$/;
 // mounted before routes/api/client.js: what the app says about itself counts here as well (the heartbeat of the agent)
-router.use((req, res, next) => { require('../../../services/clientUpdates').recordRequest(req); next(); });
+router.use(require('../../../middleware/appSays').appSays);
 router.use((req, res, next) => ((req.method === 'GET' || req.method === 'HEAD') && PREVIEW_PATH_RE.test(req.path)
   ? clientPluginPreviewLimiter(req, res, next) : clientPluginApiLimiter(req, res, next)));
 

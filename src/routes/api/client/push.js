@@ -162,7 +162,7 @@ function openStream(req, res, { cfg, via, vpnPeerId, peerId, configHash, configS
 
   const prev = store.devicePrefs(req.tokenId);
   recordApp(req, via);
-  require('../../../services/clientUpdates').recordRequest(req);
+  require('../../../middleware/appSays').note(req);
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
