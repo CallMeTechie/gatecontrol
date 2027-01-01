@@ -161,7 +161,7 @@ Leases in `dhcp_leases` (eine Zeile je Gateway).
 
 | Zeile | Typen | Priorität |
 |---|---|---|
-| `dhcp_alarm` | `dhcp_foreign`, `dhcp_down` (Kea abgestürzt, Gateway nicht erreichbar), `dhcp_ok` (Entwarnung) | kritisch |
+| `dhcp_alarm` | `dhcp_foreign`, `dhcp_twice` (zwei Gateways eines Heimnetzes vergeben Adressen), `dhcp_down` (Kea abgestürzt, Gateway nicht erreichbar), `dhcp_ok` (Entwarnung) | kritisch |
 | `dhcp_warn` | `dhcp_no_static`, `dhcp_invalid` | hoch |
 | `dhcp_state` | `dhcp_started`, `dhcp_stopped` | Info |
 
@@ -247,6 +247,19 @@ schaltet aus) → `homeDhcp.finalize` → `buildHa`:
 | Adresse des Partners nicht im Bereich, nicht reserviert | `409 ha_self_in_range`, `ha_self_reserved` |
 | Partner hat keine eigene DHCP-Rolle | `409 role_taken` |
 | Partner ändern oder streichen, während der primary nicht erreichbar ist: Der Partner vergibt dann die Adressen und hörte sofort auf | `409 ha_first_offline` |
+
+### Zwei Gateways vergeben Adressen
+
+Beim Einschalten wird noch einmal geprüft, ob ein anderes Gateway des Heimnetzes die
+Adressvergabe hat (`409 role_taken`). Waren beide schon an, bevor sie in ein Heimnetz kamen,
+sagen es beide Gateways im Reiter „Notleitung & DHCP“ (`twice()`), und es gibt eine
+Mitteilung (`dhcp_twice`). Von selbst schaltet GateControl nichts aus. Partner des
+Ausfallschutzes sind nicht gemeint.
+
+Entwarnung gibt es erst, wenn alle bis auf eines selbst gemeldet haben, dass Kea dort steht
+(`stoppedSince()`: nur die Auskunft des Dienstes zählt, nicht der Auftrag an das Gateway), oder das verbliebene danach nachgesehen hat und niemanden mehr findet. Ausschalten
+allein reicht nicht: Ein Gateway, das nicht erreichbar, deaktiviert oder gelöscht ist, macht
+weiter. Kommt ein drittes dazu, bleibt es bei einer Mitteilung (`details.twice`).
 
 ### Abgehängtes Gateway
 

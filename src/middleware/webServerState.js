@@ -1,7 +1,8 @@
 'use strict';
 
 // A change that is stored, but not in the web server yet, says so in its answer: `web_server` is 'pending' or
-// 'other_instance' (services/caddySync.js, public/js/app.js).
+// 'other_instance' (services/caddySync.js, public/js/app.js). One that was refused says 'putting_back' as long as the web server
+// may still run it (services/routesSync.js).
 
 const { AsyncLocalStorage } = require('node:async_hooks');
 
@@ -14,7 +15,7 @@ function webServerState(req, res, next) {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
   const box = { state: null };
   const { json } = res;
-  res.json = function told(body) { return json.call(this, box.state && res.statusCode < 400 && body && typeof body === 'object' && !Array.isArray(body) ? { ...body, web_server: box.state } : body); };
+  res.json = function told(body) { return json.call(this, box.state && (res.statusCode < 400 || box.state === 'putting_back') && body && typeof body === 'object' && !Array.isArray(body) ? { ...body, web_server: box.state } : body); };
   return asked.run(box, next);
 }
 

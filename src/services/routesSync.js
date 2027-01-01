@@ -2,6 +2,17 @@
 
 const logger = require('../utils/logger');
 
+// How long whoever changed something waits for the old state to be there again; after that it goes on by itself.
+const PUT_BACK_MS = 5000;
+/** What is stored is the old state again: the web server gets it at once. Not there in time: the answer says so. */
+async function putBack(label) {
+  let t;
+  const late = new Promise((r) => { t = setTimeout(() => r(false), PUT_BACK_MS); });
+  const there = await Promise.race([require('./caddySync').syncUntilDone(`${label} taken back`), late]);
+  clearTimeout(t);
+  if (!there) require('../middleware/webServerState').say('putting_back');
+}
+
 /**
  * Run an async sync action (typically syncToCaddy) and revert the DB
  * to a known-good state if it fails.
@@ -44,7 +55,7 @@ async function withCaddySync(syncFn, rollback, label = 'route mutation') {
     // the web server may have taken it all the same (its answer came too late), and it may start anew before the next change
     try {
       require('./caddyConfig').persistStored();
-      require('./caddySync').noted(false);
+      await putBack(label);
     } catch (e) { logger.warn({ err: e.message, label }, 'the web server is not looked at again by itself'); }
     throw err;
   }

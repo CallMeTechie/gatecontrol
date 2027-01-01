@@ -307,17 +307,28 @@ describe('which devices', () => {
     const r = await change('routes.allow_devices', { id, devices: `${tv}, ${handy}` });
     const p = await page(r);
     assert.deepEqual([p.effect, p.warnings], ['change', ['only_these_devices']]);
-    assert.deepEqual(line(p, 'device_in', 'who', 'devices'), [['device_in', 'fernseher'], ['device_in', 'handy'], ['who', 'who_peers'], ['devices', 'devices_n 2']]);
+    assert.deepEqual(line(p, 'device_in', 'who', 'devices'), [['device_in', 'fernseher'], ['device_in', 'handy Name kim'], ['who', 'who_peers'], ['devices', 'devices_n 2']]);
     await done(r);
     assert.deepEqual([row(id).acl_enabled, w.db.prepare('SELECT COUNT(*) AS n FROM route_peer_acl WHERE route_id = ?').get(id).n], [1, 2]);
     const more = await page(await change('routes.allow_devices', { id, devices: `${tv},${handy},${pc}` }));
-    assert.deepEqual([more.effect, line(more, 'device_new')], ['outward', [['device_new', 'werkstatt']]]);
+    assert.deepEqual([more.effect, line(more, 'device_new')], ['outward', [['device_new', 'werkstatt Name kim']]]);
     const less = await page(await change('routes.allow_devices', { id, devices: `${tv}` }));
-    assert.deepEqual([less.effect, line(less, 'device_out')], ['change', [['device_out', 'handy']]]);
+    assert.deepEqual([less.effect, line(less, 'device_out')], ['change', [['device_out', 'handy Name kim']]]);
     const none = await page(await change('routes.allow_devices', { id, devices: '' }));
     assert.deepEqual([none.effect, line(none, 'who'), none.warnings], ['outward', [['who', 'who_internet']], ['list_gone']]);
     w.db.prepare('DELETE FROM mcp_requests WHERE id <> ?').run(r.request);
     await done(await undo(r));
+    assert.equal(row(id).acl_enabled, 0);
+  });
+
+  it('a device that belongs to somebody else by now: not what was confirmed', async () => {
+    const id = await route('zo.example.com');
+    const other = await w.person('alex', { passkey: false });
+    w.db.prepare("UPDATE users SET display_name = 'Name kim' WHERE id = ?").run(other.id);
+    const r = await change('routes.allow_devices', { id, devices: String(handy) });
+    assert.deepEqual(line(await page(r), 'device_in'), [['device_in', 'handy Name kim']]);
+    w.db.prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(other.id, handy);
+    try { assert.equal((await yes(r)).state, 'changed', 'also when both are called the same'); } finally { w.db.prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(kim.id, handy); }
     assert.equal(row(id).acl_enabled, 0);
   });
 
@@ -329,7 +340,7 @@ describe('which devices', () => {
   it('Claude’s computer comes in as a device of its person: said just the same', async () => {
     const id = await route('zj.example.com', { user_ids: [kim.id] });
     const p = await page(await change('routes.allow_devices', { id, devices: String(tv) }));
-    assert.deepEqual([line(p, 'device_by_person'), p.warnings], [[['device_by_person', 'werkstatt'], ['device_by_person', 'handy']], ['only_these_devices', 'list_has_claude']]);
+    assert.deepEqual([line(p, 'device_by_person'), p.warnings], [[['device_by_person', 'werkstatt Name kim'], ['device_by_person', 'handy Name kim']], ['only_these_devices', 'list_has_claude']]);
   });
 
   it('a device that is switched off is said; an empty list lets nobody in, so the first device opens it', async () => {
@@ -345,7 +356,7 @@ describe('which devices', () => {
   it('devices of the persons of the address are named as well; what is wrong is said', async () => {
     const id = await route('l.example.com', { acl_enabled: true, acl_people: true, user_ids: [kim.id] });
     const p = await page(await change('routes.allow_devices', { id, devices: String(tv) }));
-    assert.deepEqual([line(p, 'device_new', 'device_by_person'), p.warnings], [[['device_new', 'fernseher'], ['device_by_person', 'werkstatt'], ['device_by_person', 'handy']], ['only_these_devices', 'list_has_claude', 'no_way_back']]);
+    assert.deepEqual([line(p, 'device_new', 'device_by_person'), p.warnings], [[['device_new', 'fernseher'], ['device_by_person', 'werkstatt Name kim'], ['device_by_person', 'handy Name kim']], ['only_these_devices', 'list_has_claude', 'no_way_back']]);
     for (const [devices, want] of [['x', ['params', 'devices', 'invalid']], ['99999', ['not_found', 'devices']]]) assert.deepEqual(await says('routes.allow_devices', { id, devices }), want);
     assert.deepEqual(await says('routes.allow_devices', { id: await route('m.example.com'), devices: '' }), ['no_change']);
   });
