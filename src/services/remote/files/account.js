@@ -19,6 +19,8 @@ const ID_MAX = 4294967294;
 const NOBODY = 65534;
 const GROUPS_MAX = 2;
 const WAIT_MS = 5000;
+const SLOW = new Set(['timeout', 'closed', 'protocol']); // no word of the device that it cannot
+const ANSWER_MS = 20000;
 const ACCOUNTS_MAX = 2;
 const SPARE_MS = 10000;
 const BREAK_MS = 500;
@@ -135,7 +137,9 @@ async function become(reserve, who, root, { timeoutMs = WAIT_MS } = {}) {
       if (proves(text, who)) {
         if (gone || early) break;
         reserve.ch.removeListener('close', onClose); reserve.ch.removeListener('data', onData);
-        return await Sftp.open(reserve.ch, { timeoutMs });
+        const s = await Sftp.open(reserve.ch, { timeoutMs });
+        s.timeoutMs = ANSWER_MS; // from here on as long as root has
+        return s;
       }
       // it is sftp-server already, with other rights: waiting changes nothing
       if (/^Name:\s*sftp-server$/m.test(text) || performance.now() > until) break;
@@ -165,8 +169,8 @@ async function statusOf(root, pid) {
  * last: a wrong password counts once on the device. Without: a channel is opened when it is needed.
  */
 class Accounts {
-  constructor(client, root, { direct = false, reserveMs = RESERVE_MS, gone = new Set(), onLost = () => {} } = {}) {
-    Object.assign(this, { client, root, direct, reserveMs, onLost, spares: [], of: new Map(), gone, onNeed: false, usable: false, ended: false });
+  constructor(client, root, { direct = false, reserveMs = RESERVE_MS, spareMs = SPARE_MS, gone = new Set(), onLost = () => {} } = {}) {
+    Object.assign(this, { client, root, direct, reserveMs, spareMs, onLost, spares: [], of: new Map(), gone, onNeed: false, usable: false, late: false, ended: false });
   }
 
   /** Can root read /proc? Else nobody could prove who a channel is, and there is none. On its own connection it needs no more. */
@@ -178,10 +182,14 @@ class Accounts {
     if (!password) { this.onNeed = true; return 0; }
     while (this.spares.length < ACCOUNTS_MAX && !this.ended) {
       let r;
-      try { r = await openReserve(this.client, { password, timeoutMs: SPARE_MS }); } catch { break; }
+      try { r = await openReserve(this.client, { password, timeoutMs: this.spareMs }); } catch (e) {
+        // the device cannot, or allows no more: then there are fewer. Too slow is not that: then nobody does it instead
+        if (SLOW.has(e.code)) this.late = true;
+        break;
+      }
       if (this.ended) { r.close(); break; }
       this.spares.push(r);
-      r.ch.on('close', () => { this.spares = this.spares.filter((x) => x !== r); });
+      r.ch.on('close', () => { if (this.spares.includes(r)) this.late = true; this.spares = this.spares.filter((x) => x !== r); });
     }
     if (this.spares.length) { this.timer = setTimeout(() => this._drop(), this.reserveMs); this.timer.unref(); }
     return this.spares.length;
@@ -190,7 +198,8 @@ class Accounts {
   _drop() { clearTimeout(this.timer); for (const r of this.spares.splice(0)) r.close(); }
 
   can(uid) { return !this.ended && (this.of.has(uid) || (this.of.size + this.gone.size < ACCOUNTS_MAX && (this.onNeed || this.spares.length > 0))); }
-  lost(uid) { return this.gone.has(uid); }
+  /** Or there should have been a channel, and it did not start in time or ended by itself. */
+  lost(uid) { return this.gone.has(uid) || (this.late && !this.ended && !this.of.has(uid) && !this.spares.length && this.of.size + this.gone.size < ACCOUNTS_MAX); }
 
   /** → Sftp with the rights of `who` (way.js). "account_lost": not in this session any more; "account_none": there is none for it. */
   async get(who) {
@@ -209,10 +218,11 @@ class Accounts {
     let r = this.spares.shift();
     // what fails before the account is named is the device, not the account: then there is none, for nobody
     if (!r) {
-      try { r = await openReserve(this.client, { direct: this.direct, timeoutMs: SPARE_MS }); } catch (e) {
+      try { r = await openReserve(this.client, { direct: this.direct, timeoutMs: this.spareMs }); } catch (e) {
         this.of.delete(who.uid);
+        if (SLOW.has(e.code)) throw e.code === 'closed' ? e : new SftpError('account_unclear'); // it may work the next time
         this.onNeed = false;
-        throw e.code === 'closed' ? e : new SftpError('account_none');
+        throw new SftpError('account_none');
       }
     }
     if (this.ended) { r.close(); throw new SftpError('ended'); }

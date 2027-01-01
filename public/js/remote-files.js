@@ -90,7 +90,7 @@
       return fetch(o.base + '/do', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': o.csrf }, body: JSON.stringify(Object.assign({ op: op, dir: w.dir }, a, { as: w.root ? 'root' : undefined })) })
         .then(answer, function () { throw fault('offline'); }).catch(function (e) { lost(e.code, w); throw e; });
     }
-    function why(code, root) { return T(root && code === 'denied' ? 'err_denied_root' : root && code === 'no_trash' ? 'err_no_trash_root' : K.errorKey(code)); }
+    function why(code, root) { return T(root && code === 'denied' ? 'err_denied_root' : root && code === 'no_trash' ? 'err_no_trash_root' : root && code === 'account_lost' ? 'err_account_lost_root' : K.errorKey(code)); }
     function say(code, name, w) { return (name ? '„' + name + '“: ' : '') + why(code, w.root); }
     /** Something that changes and takes a while: until it is through, nobody becomes administrator or stops being it. */
     function during(p) {
@@ -241,7 +241,7 @@
       if (!S.dir) return begin();
       if (S.find) { seek(S.find.text); return Promise.resolve(); }
       if (!S.bin) return open(S.dir);
-      return act(here(), 'bin').then(function (r) { S.items = r.items; S.fault = null; draw(); }, function (e) { S.fault = { code: e.code, dir: S.dir }; draw(); });
+      return act(here(), 'bin').then(function (r) { S.items = r.items; S.unread = r.unread || null; S.fault = null; draw(); }, function (e) { S.fault = { code: e.code, dir: S.dir }; draw(); });
     }
     function begin() {
       S.fault = null;
@@ -1056,6 +1056,7 @@
           sure(T('bin_empty'), [el('p', { text: N('bin_empty_text', S.items.length) })], T('bin_empty')).then(function (y) { if (y) binDo(w, 'empty'); });
         } } }, [icon('trash', 15), T('bin_empty')]));
       }
+      if (S.unread) main.appendChild(el('p', { class: 'rf-err', role: 'alert', text: T('bin_unread') + ' ' + say(S.unread, null, here()) }));
       main.appendChild(S.items.length ? el('ul', { class: 'rf-list' }, S.items.map(binRow)) : el('div', { class: 'rf-empty' }, [icon('trash', 26), el('p', { text: T('bin_none') })]));
       foot.appendChild(el('span', { text: T('bin_days') }));
     }

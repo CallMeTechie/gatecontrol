@@ -169,6 +169,13 @@ module.exports = (ctx) => {
             const says = await m.locator('.rf-row.is-bin small').allTextContents();
             await ctx.shot(m, '54-admin-phone-bin-of-' + theme, false);
             step(`files as administrator on a phone (${theme}): whose bin it is, before and after; a lost channel is said`, JSON.stringify(sent) === '[false]' && says.length === 2 && /^Papierkorb von kim · /.test(says[0]) && /^Papierkorb von root · /.test(says[1]) && await wide(m) <= 0, JSON.stringify([sent, says]));
+            const gone = async (r) => { if (r.request().postDataJSON().op === 'bin') await r.fulfill({ json: { ok: true, more: false, items: [], unread: 'account_lost' } }); else await r.fallback(); };
+            await m.route('**/do', gone);
+            await m.getByRole('button', { name: 'Neu laden' }).click();
+            await m.getByText('Der Papierkorb des Kontos lässt sich gerade nicht lesen. Die Verbindung mit den Rechten dieses Kontos ist abgebrochen.').waitFor();
+            await ctx.shot(m, '54-admin-phone-bin-unread-' + theme, false);
+            step(`files as administrator on a phone (${theme}): the bin of an account that cannot be read says so`, await wide(m) <= 0 && await m.getByText('Beende „Als Administrator“ und starte es neu.').isVisible());
+            await m.unroute('**/do', gone);
             await m.unroute('**/do', h);
             await m.getByRole('button', { name: 'Zu den Dateien' }).click();
             await row(m, 'kontakt.html').waitFor();

@@ -77,6 +77,14 @@ describe('the channel of an account', () => {
     await assert.rejects(of([kim]), (e) => e.code === 'account_unclear');
     root.contents = async function* () { yield text.subarray(0, text.indexOf('\n') + 1); };
     assert.equal(await of([kim]), 'service');
+    // it lies over its home and says that there is none
+    const text2 = Buffer.from('1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:50 / /home/kim rw,nosuid - fuse eigen rw,user_id=1000\n');
+    for (const [t, want] of [[text2, null], [text2.subarray(0, text2.indexOf('\n') + 1), 'service']]) {
+      root.contents = async function* () { yield t; };
+      root.realpath = async () => { throw new SftpError('not_found'); };
+      if (want) assert.equal(await of([kim]), want); else await assert.rejects(of([kim]), (e) => e.code === 'account_unclear');
+      root.realpath = realpath;
+    }
     root.closed = new SftpError('closed'); root.lstat = async () => { throw root.closed; };
     await assert.rejects(of([kim]), (e) => e.code === 'closed', 'the connection is gone: that is what is said');
   });

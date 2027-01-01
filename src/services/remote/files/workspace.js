@@ -590,7 +590,7 @@ class Workspace {
     if (!this.trashes.has(who.uid)) {
       const trash = new Trash(s, { home: who.home, uid: who.uid, system: this.system, still: () => this._still() });
       this.trashes.set(who.uid, trash);
-      this._sweepBin(trash, trash.homeBin, { by }); // what lies in its bin longer than 30 days goes as well
+      if (this.write) this._sweepBin(trash, trash.homeBin, { by }); // what lies in its bin longer than 30 days goes as well
     }
     return { s, trash: this.trashes.get(who.uid), by, who };
   }
@@ -784,26 +784,33 @@ class Workspace {
   }
   /**
    * The bins for a folder → [{ s, trash, bin, mark, by? }]: the own one; as root in the folder of an account that of the account as well, with
-   * `mark` before the ids of what lies in it.
+   * `mark` before the ids of what lies in it (no sign of an id is in it). no: that one cannot be had now, its error.
    */
   async _bins(s, dir) {
     const at = (await s.realpath(pathOfId(dir))).raw;
     const own = { s, trash: this.trash, bin: await this.trash.binOf(at), mark: '' };
-    const d = await this._doer(s, at).catch((e) => { if (!['account_lost', 'account_unclear'].includes(e.code)) throw e; return own; }); // looking goes on
-    return d.by ? [{ ...d, bin: await d.trash.binOf(at), mark: `${d.who.uid}_` }, own] : [own];
+    let no = null; // why the bin of the account cannot be looked at: looking at the rest goes on
+    const d = await this._doer(s, at).catch((e) => { if (!['account_lost', 'account_unclear'].includes(e.code)) throw e; no = e.code; return own; });
+    return d.by ? [{ ...d, bin: await d.trash.binOf(at), mark: `${d.who.uid}~` }, own] : [Object.assign(own, { no })];
   }
   async bin(dir) {
     const s = await this._sftp();
-    const all = await Promise.all((await this._bins(s, dir)).map(async (b) => ({ b, ...await b.trash.list(b.bin) })));
-    const items = all.flatMap(({ b, items: l }) => l.map((i) => ({ id: b.mark + i.id, name: show(i.name), from: i.path ? show(paths.split(i.path).dir) : null, at: i.at, own: i.own, type: i.type, size: i.type === 'file' ? i.size : null, ...(all.length > 1 ? { whose: b.by || 'root' } : {}) })));
+    const bins = await this._bins(s, dir);
+    let { no = null } = bins[0];
+    const all = (await Promise.all(bins.map(async (b) => {
+      try { return { b, ...await b.trash.list(b.bin) }; } catch (e) { if (!b.by || !b.s.closed || s.closed || this.ended) throw e; no = 'account_lost'; return null; }
+    }))).filter(Boolean);
+    const items = all.flatMap(({ b, items: l }) => l.map((i) => ({ id: b.mark + i.id, name: show(i.name), from: i.path ? show(paths.split(i.path).dir) : null, at: i.at, own: i.own, type: i.type, size: i.type === 'file' ? i.size : null, ...(bins.length > 1 || no ? { whose: b.by || 'root' } : {}) })));
     if (all.length > 1) items.sort((a, b) => (b.at || 0) - (a.at || 0));
-    return { more: all.some((x) => x.more), items };
+    return { more: all.some((x) => x.more), items, ...(no ? { unread: no } : {}) };
   }
   async binDo(dir, what, ids) {
     this._writing();
     const s = await this._sftp();
     const bins = await this._bins(s, dir);
+    const [{ no }] = bins;
     if (what === 'empty') {
+      if (no) throw new SftpError(no); // one of the two would be left, and „empty“ would not be true
       let count = 0;
       const failed = [];
       for (const b of bins) {
@@ -817,7 +824,7 @@ class Workspace {
       }
       return { count, failed };
     }
-    const of = (id) => { const b = bins.find((x) => (x.mark ? id.startsWith(x.mark) : !/^\d+_/.test(id))); if (!b) throw new SftpError('not_found'); return [b, id.slice(b.mark.length)]; };
+    const of = (id) => { const b = bins.find((x) => (x.mark ? id.startsWith(x.mark) : !/^\d+~/.test(id))); if (!b) throw new SftpError(no || 'not_found'); return [b, id.slice(b.mark.length)]; };
     if (what === 'restore') return this._each(s, ids, (id) => { const [b, i] = of(id); return this._by(b, 'restore', { path: this._inBin(b.bin, i) }, async (d) => { d.path = show(await b.trash.restore(b.bin, i)); }); }, { read: String });
     if (what === 'remove') return this._each(s, ids, (id) => { const [b, i] = of(id); return this._by(b, 'trash_remove', { path: this._inBin(b.bin, i) }, (d) => b.trash.remove(b.bin, i, () => { d.count = (d.count || 0) + 1; })); }, { read: String, together: TOGETHER });
     throw new SftpError('invalid');

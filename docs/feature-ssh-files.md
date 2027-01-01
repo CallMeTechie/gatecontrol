@@ -589,14 +589,15 @@ Kontos. Führt ein untergeschobener Link woandershin, lehnt das Gerät selbst ab
 
 **Grundsatz.** Welcher Weg gilt, soll nur entscheiden, was das Konto **nicht selbst ändern kann**: der Besitzer des Ordners, die Besitzer und Rechte der
 Ordner darüber, die ihm nicht gehören, und die Einträge in `/etc/passwd` und `/etc/group`. Könnte es den Weg beeinflussen, würde es sich den mit root
-aussuchen. **Vier Ausnahmen** lassen sich nicht vermeiden: Mit `chsh` kann es seine Shell ändern (nur auf eine aus `/etc/shells`, nennt die auch `nologin`,
+aussuchen. **Fünf Ausnahmen** lassen sich nicht vermeiden: Mit `chsh` kann es seine Shell ändern (nur auf eine aus `/etc/shells`, nennt die auch `nologin`,
 gilt es danach als Dienstkonto). Es kann eine Datei oder einen Ordner von root, der schon in seinem Bereich liegt, an den Namen schieben, um den es geht.
 Ein drittes Konto kann seinen Ordner darüber sperren. Und wo ein Administrator FUSE mit `allow_other` erlaubt hat, kann ein eigenes Laufwerk des
-Kontos für seine Ordner einen anderen Besitzer nennen. In allen vieren gilt dann `move()` mit seinem Schutz aus „Fallen anderer Konten“, nie root ohne
+Kontos für seine Ordner einen anderen Besitzer nennen. Mit eigenen Unterkennungen (`/etc/subuid`, zum Beispiel für Container ohne root) kann das Konto
+schließlich Ordner anlegen, die einer solchen Kennung gehören und damit keinem Anmeldekonto. In allen fünfen gilt dann `move()` mit seinem Schutz aus „Fallen anderer Konten“, nie root ohne
 diesen Schutz.
 
 **Lässt es sich nicht sagen, geschieht nichts** (`account_unclear`): Lassen sich der Ordner, der Heimordner des Kontos oder `/etc/passwd` nicht lesen, oder
-liegt über dem Heimordner ein FUSE-Laufwerk mit anderem Besitzer, wird die Änderung abgelehnt. Das Konto könnte so einen Fehler selbst auslösen. Nur ein
+liegt über dem Heimordner ein FUSE-Laufwerk, das einen anderen Besitzer nennt oder ihn als nicht vorhanden meldet, wird die Änderung abgelehnt. Das Konto könnte so einen Fehler selbst auslösen. Nur ein
 sauber gelesenes „kein Anmeldekonto“ führt zu `move()`. Ansehen geht weiter.
 Gelesen wird das alles über den root-Kanal. Der Weg steht fest, **bevor** etwas geschieht, und die Seite nennt ihn. Nach einem Fehlschlag wird er nie
 gewechselt.
@@ -654,7 +655,7 @@ Für die Zeilen 2 bis 5 gelten alle Regeln und Grenzen aus „Fallen anderer Kon
 - *Ohne sudo-Passwort und bei direkter Anmeldung als root:* erst bei Bedarf, ohne Vorrat. Bei direkter Anmeldung geht es sogar ohne sudo, derselbe Befehl
   läuft über einen zweiten Kanal der Verbindung. Sie ist deshalb nicht ausgenommen.
 - *Das Passwort* liegt als Buffer vor, wird nach dem letzten Vorratskanal oder dem ersten Fehlschlag sofort überschrieben, ebenso wenn der Zugang vorher
-  endet, spätestens nach 20 Sekunden. Der Text aus der Anfrage des Browsers lässt sich in Node nicht überschreiben. Er wird nirgends festgehalten.
+  endet, spätestens 20 Sekunden, nachdem der root-Kanal da ist. Der Text aus der Anfrage des Browsers lässt sich in Node nicht überschreiben. Er wird nirgends festgehalten.
 
 ### Verlorener Kanal
 
@@ -663,6 +664,14 @@ einem Konto, widerlegt root den Beweis oder endet sein Kanal, ist dieses Konto *
 nichts mehr geändert, auch nicht über root (`account_lost`): „Die Verbindung mit den Rechten von … ist abgebrochen. Beende ‚Als Administrator‘ und starte es
 neu.“ Ansehen geht weiter. Eine Änderung, die gerade lief, steht als `unclear` im Protokoll und wird nicht über root zu Ende gebracht. Zeile 5 gilt nur,
 wenn für dieses Konto noch gar kein Versuch begonnen hat.
+
+**Zu langsam ist nicht „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: kein `setpriv`, keine weiteren Kanäle, sudo verweigert. Kommt beim
+Öffnen nur keine Antwort in der Zeit, wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
+sich ein Vorratskanal nicht nachholen, dann gilt das wie ein verlorener Kanal. Ebenso, wenn ein Vorratskanal von selbst endet, bevor er gebraucht wurde.
+
+**Solange ein Konto verloren ist,** zeigt der Papierkorb an seinen Orten nur den von root und sagt, dass der des Kontos gerade nicht lesbar ist. Leeren wird ganz
+abgelehnt, sonst bliebe einer von beiden unbemerkt voll. Bei direkter root-Anmeldung rät die Seite, „Dateien“ zu schließen und neu zu öffnen.
+
 
 ### Was über welchen Kanal läuft
 
@@ -687,7 +696,8 @@ Das steht mit dem Weg vorher fest, und die Seite sagt es in der Rückfrage:
 | anderes Dateisystem | Papierkorb des Kontos auf diesem Laufwerk (`.Trash-<uid>`), wenn es ihn dort anlegen darf. Sonst wie Zeile 2 |
 
 Der Papierkorb an einem solchen Ort zeigt beide, den des Kontos und den von root, mit dem Namen an jedem Eintrag. Was im Papierkorb des Kontos liegt, sagt dessen
-eigener Kanal: root öffnet dort nichts, denn das Konto könnte eine Pipe oder einen Link hineinlegen. Einträge, die älter als 30 Tage sind, entfernt der Kanal, wenn er
+eigener Kanal: root öffnet dort nichts, denn das Konto könnte eine Pipe oder einen Link hineinlegen. Auch der Kanal öffnet nur gewöhnliche
+Dateien. Wer nur ansehen darf, entfernt dabei nichts. Einträge, die älter als 30 Tage sind, entfernt der Kanal, wenn er
 das erste Mal gebraucht wird.
 
 ### Einzelfälle

@@ -28,13 +28,13 @@ async function personOf(root, uid, known) {
   if (all.length !== 1) return null;
   const [u] = all;
   if (!isId(u.gid) || NO_SHELL.test(u.shell) || !(known.shells || SHELLS).includes(u.shell) || !/^\/[^/]/.test(u.home)) return null;
+  /** An account may mount a drive of its own over its home (FUSE), and that one says what it likes. */
+  const itsOwnDrive = async (p) => { const m = mounts.holder(await mounts.read(root) || [], p); return !!m && /^fuse/.test(m.type); };
   try {
     const home = (await root.realpath(u.home)).raw;
     const [own, ...up] = await Promise.all([home, ...above(home)].map((p) => root.lstat(p)));
     if (own.type !== 'dir' || own.uid !== uid) {
-      // an account may mount a drive of its own over its home (FUSE), and that one says what it likes about whose it is
-      const m = mounts.holder(await mounts.read(root) || [], home);
-      if (m && /^fuse/.test(m.type)) throw new SftpError('account_unclear');
+      if (await itsOwnDrive(home)) throw new SftpError('account_unclear');
       return null;
     }
     // nobody but root says where the home is. How open the home itself is does not count: the account could change it
@@ -42,7 +42,7 @@ async function personOf(root, uid, known) {
     return { name: u.name, uid, gid: u.gid, home };
   } catch (e) {
     // no home: only root can take that away. Everything else that goes wrong the account may have done itself: then nobody does it
-    if (e.code === 'not_found' && !root.closed) return null;
+    if (e.code === 'not_found' && !root.closed && !(await itsOwnDrive(paths.absolute(u.home)))) return null;
     throw root.closed ? e : new SftpError('account_unclear');
   }
 }
