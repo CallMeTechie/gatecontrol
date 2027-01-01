@@ -258,6 +258,16 @@ space for one backup more than you keep: the oldest is only deleted once the
 new one is complete. If there is not enough space, GateControl makes no
 backup and says so.
 
+**Restoring a backup:** pause the folder backup on the PCs first, as long as
+they run an app version that does not notice a restore yet. Otherwise it may
+take newer files that are missing in the backup for deleted.
+
+**The whole machine was set back:** GateControl does not notice when you set
+the server back to a snapshot or put the whole folder from the archive above
+in again. Apps may then mix up entries or miss new notifications. So restore a
+backup right afterwards under “Settings” → “Backups”, for example one you
+have just made.
+
 **Off-site backups** (Settings → Backups, licence “scheduled backups”)
 upload an encrypted copy over SFTP, SMB, S3 or WebDAV after every automatic
 backup. For a NAS at home behind a gateway, choose “Through a VPN device” or

@@ -500,6 +500,8 @@ async function restoreAll(list, { removeOthers = false } = {}) {
 
       if (snapshot || dataFiles.size) fs.rmSync(dataDir(id), { recursive: true, force: true });
       if (snapshot) {
+        // its counters go up before the plugin starts again; noted first, so that nothing in between is missed
+        require('./counters').due(id);
         // written by SQLite itself (backup API) from the validated in-memory copy
         fs.mkdirSync(dbDir(id), { recursive: true, mode: 0o700 });
         try { await snapshot.backup(path.join(dbDir(id), 'plugin.db')); } finally { snapshot.close(); }

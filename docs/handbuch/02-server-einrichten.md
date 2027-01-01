@@ -260,6 +260,16 @@ Platte Platz für ein Backup mehr ein, als du aufbewahrst: Das älteste wird
 erst gelöscht, wenn das neue fertig ist. Reicht der Platz nicht, legt
 GateControl kein Backup an und sagt es.
 
+**Backup einspielen:** Halte vorher „Ordner sichern“ an den PCs an, solange
+dort noch keine App-Version läuft, die das Einspielen erkennt. Sonst kann sie
+neuere Dateien, die im Backup fehlen, für gelöscht halten.
+
+**Ganze Maschine zurückgesetzt:** Setzt du den Server auf einen Snapshot
+zurück oder spielst du den ganzen Ordner aus dem Archiv oben wieder ein,
+bemerkt GateControl das nicht. Apps können danach Einträge verwechseln oder
+neue Mitteilungen auslassen. Spiele deshalb gleich danach unter
+„Einstellungen“ → „Backups“ ein Backup ein, zum Beispiel ein eben erstelltes.
+
 **Backups außer Haus** (Einstellungen → Backups, Lizenz „geplante Backups“)
 lädt nach jedem automatischen Backup eine verschlüsselte Kopie per SFTP, SMB,
 S3 oder WebDAV hoch. Steht die NAS zu Hause hinter einem Gateway, wähle bei
