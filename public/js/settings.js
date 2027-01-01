@@ -3115,8 +3115,10 @@
       prev.appendChild(el('div', { class: 'st-warn-text st-incomplete-line', text: t('st.bk.restore_incomplete') + ' ' + O.incompleteItems(inc).join('; ') }));
       prev.dataset.state = 'warn';
     }
+    // what gets lost by it: also in the question before (services/backupHome.js, backupRules.js)
     rsHome = homeLines(s.home);
-    rsHome.forEach((x) => prev.appendChild(el('div', { class: (x.warn ? 'st-warn-text ' : '') + 'st-home-line', text: x.text })));
+    if (s.rules_lost && s.rules_lost.length) rsHome.push({ warn: true, rules: true, text: t('st.bk.rules_lost', { names: s.rules_lost.join(', ') }) });
+    rsHome.forEach((x) => prev.appendChild(el('div', { class: (x.warn ? 'st-warn-text ' : '') + (x.rules ? 'st-rules-line' : 'st-home-line'), text: x.text })));
     if (rsHome.some((x) => x.warn)) prev.dataset.state = 'warn';
     rsPluginAware = !!s.plugin_aware;
     rsReady = true;
@@ -3137,6 +3139,7 @@
       const x = r.restored;
       const bare = x.home && x.home.bare && x.home.bare.length ? [t('st.bk.home_done_bare', { names: x.home.bare.join(', ') })] : [];
       if (x.home && x.home.people && x.home.people.length) bare.push(t('st.bk.home_people', { names: x.home.people.join(', ') }));
+      if (x.rules_lost && x.rules_lost.length) bare.push(t('st.bk.rules_done', { names: x.rules_lost.join(', ') }));
       await D.alert({ title: t('settings.restore_done_title'), message: [t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }), ...bare] });
       window.location.reload();
     } else { $('st-rs-preview').textContent = restoreError(r); $('st-rs-preview').dataset.state = 'crit'; }

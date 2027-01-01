@@ -941,6 +941,8 @@ function getBackupSummary(backup) {
     bridges: require('./bridges/backup').summaryOf(d.bridges),
     // what happens to the settings of the home, which are in no backup
     home: require('./backupHome').look(d),
+    // devices and entries whose time rules find nobody in this file (backupRules.js)
+    rules_lost: require('./backupRules').look(d),
   };
 }
 
@@ -1096,7 +1098,10 @@ async function restoreBackup(backup) {
   let offsiteVia = [];
   try { offsiteVia = require('./offsite').viaSnapshot(db); } catch (err) { logger.warn({ err: err.message }, 'backup restore: off-site connections not noted'); }
   const homeLook = require('./backupHome').look(backup.data);
+  const rulesLost = require('./backupRules').look(backup.data);
   const restore = db.transaction(() => {
+    // the times in which devices and entries may be reached go along to their new numbers (backupRules.js)
+    const settleRules = require('./backupRules').keep(db);
     // Plans of the assistant: no open one survives, the emergency stop does (docs/feature-ki-assistent-plaene.md)
     const settlePlans = require('./assistant/plans').beforeRestore();
     // addresses in the VPN of today: not for a new device until the web server has the restored lists
@@ -1481,6 +1486,7 @@ async function restoreBackup(backup) {
     }
 
     home.done({ userIdByName });
+    settleRules();
 
     // Tables of the former built-in integrations (kept until imported into
     // their plugins): replaced only when the backup carries them.
@@ -1611,6 +1617,7 @@ async function restoreBackup(backup) {
     plugins_removed: pluginResult.removed,
     bridges: bridgesResult,
     home: homeLook,
+    rules_lost: rulesLost,
   };
 }
 
