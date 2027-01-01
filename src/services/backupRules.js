@@ -6,14 +6,16 @@
 //   else              whoever it could be: the same name, name in the network, address in the VPN, description. To each of them, a
 //                     device that is surely another one left out
 //   nobody            the rule goes
-// Without rules of today: those of the backup. Whoever has rules today and is not surely the same is named before the restore, unless
+// Without rules of today, or when it only could be the same and the row in the backup has its own: those of the backup. Whoever has rules today and is not surely the same is named before the restore, unless
 // everything in the file is surely somebody of today.
 //
 //   rulesOf(db, type, id)   → the rules for the row in a backup
+//   validate(data)          → [error], for validateBackup(): a lock that nobody can read would be none
 //   look(data)              → { lost: [name], without: bool }; without: an older backup, with devices or entries that come back new
 //   keep(db)                at the beginning of the restore, in its transaction → { row(type, id, fromFile), done() }
 
 const { getDb } = require('../db/connection');
+const { parseSchedule } = require('./rdpMaintenance');
 
 const lower = (x) => String(x || '').trim().toLowerCase();
 const type = (r) => r.route_type || 'http';
@@ -61,6 +63,24 @@ function places(kind, before, after) {
 const COLUMNS = ['mode', 'schedule', 'valid_from', 'valid_until', 'label', 'enabled', 'created_at', 'updated_at'];
 function rulesOf(db, type, id) { return db.prepare(`SELECT ${COLUMNS.join(', ')} FROM access_rules WHERE target_type = ? AND target_id = ? ORDER BY id`).all(type, id); }
 
+/** Older rules have their times in quotation marks (rdpMaintenance.js). */
+const times = (x) => { if (typeof x !== 'string') return null; if (/^".*"$/s.test(x)) { try { return String(JSON.parse(x)); } catch { /* as it is */ } } return x; };
+/** A day nobody can read never ended or began anything: none */
+const day = (x) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : null);
+function validate(data) {
+  const errors = [];
+  for (const [name, kind] of Object.entries(KINDS)) {
+    for (const [i, r] of (Array.isArray(data[kind.table]) ? data[kind.table] : []).entries()) {
+      const where = `${name === 'peer' ? 'Peer' : 'Route'} #${i + 1}`;
+      if (!r || r.access_rules === undefined) continue;
+      if (!Array.isArray(r.access_rules)) { errors.push(`${where}: time rules must be a list`); continue; }
+      const ok = (x) => { const p = x && ['allow', 'block'].includes(x.mode) && times(x.schedule) !== null && parseSchedule(times(x.schedule)); return !!p && !p.errors.length && p.windows.length > 0; };
+      if (!r.access_rules.every(ok)) errors.push(`${where}: a time rule cannot be read`);
+    }
+  }
+  return errors;
+}
+
 const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
 function look(data) {
   const db = getDb();
@@ -87,22 +107,26 @@ function keep(db) {
       const add = db.prepare(`INSERT INTO access_rules (target_type, target_id, ${COLUMNS.join(', ')}) VALUES (?, ?, ${COLUMNS.map(() => '?').join(', ')})`);
       const stamp = new Date().toISOString();
       const has = new Set();
+      const own = new Set(fromFile.map((x) => `${x.name} ${x.id}`));
       db.prepare('DELETE FROM access_rules').run();
       for (const [name, kind] of Object.entries(KINDS)) {
-        const { to } = places(kind, before[name], db.prepare(`SELECT * FROM ${kind.table}`).all());
+        const { to, sure } = places(kind, before[name], db.prepare(`SELECT * FROM ${kind.table}`).all());
         for (const r of rules.filter((x) => x.target_type === name)) {
           const was = before[name].find((x) => x.id === r.target_id);
-          for (const row of (was && to.get(was)) || []) { add.run(name, row.id, ...COLUMNS.map((c) => r[c])); has.add(`${name} ${row.id}`); }
+          for (const row of (was && to.get(was)) || []) {
+            if (!sure.has(was) && own.has(`${name} ${row.id}`)) continue;
+            add.run(name, row.id, ...COLUMNS.map((c) => r[c])); has.add(`${name} ${row.id}`);
+          }
         }
       }
       for (const { name, id, rule } of fromFile) {
         if (has.has(`${name} ${id}`)) continue;
-        // a rule nobody can read would not close anything: then the whole restore stops
-        if (!rule || !['allow', 'block'].includes(rule.mode) || typeof rule.schedule !== 'string') throw new Error(`Backup validation failed: a time rule of a ${name} is damaged`);
-        add.run(name, id, rule.mode, rule.schedule, rule.valid_from || null, rule.valid_until || null, rule.label || null, rule.enabled ? 1 : 0, rule.created_at || stamp, rule.updated_at || stamp);
+        const off = [0, '0', false].includes(rule.enabled);
+        const text = (x) => (typeof x === 'string' && x ? x : null);
+        add.run(name, id, rule.mode, times(rule.schedule), day(rule.valid_from), day(rule.valid_until), text(rule.label), off ? 0 : 1, text(rule.created_at) || stamp, text(rule.updated_at) || stamp);
       }
     },
   };
 }
 
-module.exports = { look, keep, places, rulesOf, KINDS };
+module.exports = { validate, look, keep, places, rulesOf, KINDS };

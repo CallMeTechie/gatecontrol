@@ -888,6 +888,7 @@ function validateBackup(backup) {
     if (r.l4_listen_port && !parsePortRange(String(r.l4_listen_port))) errors.push(`Route #${i + 1}: invalid listen port`);
   }
 
+  errors.push(...require('./backupRules').validate(backup.data));
   errors.push(...require('./plugins/backup').validate(backup.data.plugins));
   errors.push(...require('./builtinBackup').validate(backup.data.builtin_integrations));
   errors.push(...require('./bridges/backup').validate(backup.data.bridges));
