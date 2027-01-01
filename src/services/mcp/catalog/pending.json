@@ -219,6 +219,7 @@
  "PUT /settings/metrics",
  "PUT /settings/monitoring",
  "PUT /settings/portal",
+ "GET /settings/restore/run/:id",
  "POST /settings/restore",
  "POST /settings/restore/preview",
  "PUT /settings/route-block-default",

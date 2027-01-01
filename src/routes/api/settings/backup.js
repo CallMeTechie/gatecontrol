@@ -158,11 +158,37 @@ router.post('/restore/preview', uploadLimiter, upload.single('backup'), async (r
   }
 });
 
+// What became of the last restore: for the page whose connection is cut while it runs. It names the restore by a word of its own (field
+// `run`); nobody else asks for it.
+const KEEP_RUN_MS = 3600000;
+let lastRun = null;
+const RUN_RE = /^[0-9a-f]{32}$/;
+function noteRun(req, res) {
+  const id = req.body && typeof req.body.run === 'string' && RUN_RE.test(req.body.run) ? req.body.run : null;
+  if (!id) return;
+  const mine = { id, at: Date.now(), answer: null };
+  // a second one is refused while one is being put in: the first one stays the one to ask for
+  if (lastRun && !lastRun.answer) return;
+  lastRun = mine;
+  const send = res.json.bind(res);
+  res.json = (body) => { const { csrfToken: _, ...answer } = body; mine.answer = answer; mine.at = Date.now(); return send(body); };
+}
+
+/**
+ * GET /api/settings/restore/run/:id — What became of it: { state: 'running' | 'done' | 'unknown', answer }
+ */
+router.get('/restore/run/:id', requireAdminSession, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const r = lastRun && lastRun.id === req.params.id && (!lastRun.answer || Date.now() - lastRun.at < KEEP_RUN_MS) ? lastRun : null;
+  res.json({ ok: true, state: !r ? 'unknown' : r.answer ? 'done' : 'running', ...(r && r.answer ? { answer: r.answer } : {}) });
+});
+
 /**
  * POST /api/settings/restore — Restore from backup file. A backup brings every account with its password and factors:
  * administrator session and a fresh confirmation (header X-GC-Confirm), asked before the file is taken.
  */
 router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation({ level: 'admin' }), upload.single('backup'), async (req, res) => {
+  noteRun(req, res);
   try {
     if (!req.file) {
       return res.status(400).json({ ok: false, error: req.t('error.backup.no_file') });

@@ -183,9 +183,12 @@ async function checkFreeSpace(dir, need) {
  * the free space of the backup disk is checked (code NO_SPACE).
  * → { incomplete } (plugins_incomplete of the backup)
  */
-async function writeBackupFile(filepath, { mode = 0o600 } = {}) {
+async function writeBackupFile(filepath, { mode = 0o600, check = false } = {}) {
   const backup = await collectBackup();
   try {
+    // one that is made to go back with it: would it be taken?
+    const errors = check ? [...validateBackup(backup), ...validateEncryptedFields(backup.data)] : [];
+    if (errors.length) throw Object.assign(new Error(`the backup could not be put in again: ${errors.slice(0, 3).join('; ')}`), { code: 'unusable' });
     await checkFreeSpace(path.dirname(filepath), estimateSize(backup));
     await atomicWriteStreamAsync(filepath, (write) => writeBackup(write, backup, { indent: 2 }), { mode });
     return { incomplete: backup.plugins_incomplete };
@@ -1434,7 +1437,7 @@ async function putIn(backup, state) {
 
     // groups of gateways, then the domains, for both are named by what follows
     const targets = require('./backupTargets').restore(db, backup.data, { peerIdMap, sameId: kept.sameId, before: numbers, insert: (table, row) => dynamicInsert(db, table, [], row) });
-    zones.domains({ peerIdMap, poolId: targets.poolId });
+    zones.domains({ peerIdMap, poolId: targets.poolId, lost: parts.skip('domain_gateway') });
     // Restore service_bundles, mapping the exported bundle_ref → new id
     const bundleIdMap = new Map();
     for (const sb of serviceBundles) {

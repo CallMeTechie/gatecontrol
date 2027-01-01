@@ -3072,18 +3072,43 @@
   });
   $('st-rs-check').addEventListener('click', previewRestore);
   $('st-rs-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); previewRestore(); } });
-  function restoreForm(without) {
+  function restoreForm(without, run) {
     const fd = new FormData();
     fd.append('backup', rsFile);
     if (!$('st-rs-passrow').hidden && $('st-rs-pass').value) fd.append('passphrase', $('st-rs-pass').value);
     if (without) fd.append('without_backup', '1');
+    if (run) fd.append('run', run);
     return fd;
   }
   async function restoreCall(url, token, without) {
+    const run = token ? [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('') : null;
     try {
-      const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': window.GC.csrfToken, ...(token ? { 'X-GC-Confirm': token } : {}) }, body: restoreForm(without) });
+      const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': window.GC.csrfToken, ...(token ? { 'X-GC-Confirm': token } : {}) }, body: restoreForm(without, run) });
       return await resp.json();
-    } catch (err) { return { ok: false, error: err.message }; }
+    } catch (err) { return run ? restoreWait(run) : { ok: false, error: t('st.bk.cut_preview') }; }
+  }
+  /** The connection is cut, or something in between answered: the server goes on with it. Asks what became of it. → its answer */
+  async function restoreWait(run) {
+    const prev = $('st-rs-preview');
+    const say = (key) => { prev.textContent = t(key); prev.dataset.state = 'warn'; };
+    const over = (key) => ({ ok: false, code: 'cut', error: t(key) });
+    say('st.bk.cut_asking');
+    let unknown = 0;
+    for (const end = Date.now() + 45 * 60000; Date.now() < end;) {
+      await new Promise((ok) => { setTimeout(ok, 3000); });
+      let r = null;
+      try {
+        const resp = await fetch('/api/v1/settings/restore/run/' + run, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+        // the sign-in is gone: the accounts of the backup count now
+        if (resp.status === 401 || resp.status === 403 || resp.redirected) return over('st.bk.cut_signin');
+        r = await resp.json();
+      } catch { continue; }
+      if (r.state === 'done') return r.answer;
+      if (r.state === 'running') { unknown = 0; say('st.bk.cut_running'); }
+      // the file may still be on its way for a moment
+      else if (r.state === 'unknown' && ++unknown >= 5) return over('st.bk.cut_unknown');
+    }
+    return over('st.bk.cut_long');
   }
   function restoreError(r) {
     if (r && (r.code === 'PASSPHRASE_REQUIRED' || r.code === 'DECRYPT_FAILED')) { $('st-rs-passrow').hidden = false; $('st-rs-pass').focus(); }

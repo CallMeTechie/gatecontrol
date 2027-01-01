@@ -14,10 +14,11 @@ const row = (sql, ...a) => db.prepare(sql).get(...a);
 const copy = async () => JSON.parse(JSON.stringify(await backup.createBackup()));
 const all = async () => (await auto.listBackupFilesWithInfo({ all: true })).map((f) => [f.filename, f.kind]);
 const made = async () => (await all()).filter(([, k]) => k === 'before_restore').map(([n]) => n);
-const send = async (file, { name = 'b.json', without } = {}) => {
+const send = async (file, { name = 'b.json', without, run } = {}) => {
   const token = await require('./helpers/confirm').confirmToken(agent, csrf, 'POST', '/api/v1/settings/restore');
   const r = agent.post('/api/v1/settings/restore').set('X-CSRF-Token', csrf).set('X-GC-Confirm', token);
   if (without) r.field('without_backup', '1');
+  if (run) r.field('run', run);
   const res = await r.attach('backup', Buffer.from(JSON.stringify(file)), name);
   if (res.body.csrfToken) csrf = res.body.csrfToken; // a new one after every restore
   return res;
@@ -94,6 +95,56 @@ describe('a whole backup before a restore', () => {
     const bad = await copy(); bad.data.peers = [null];
     assert.equal((await send(bad)).body.code, 'invalid');
     assert.equal(w.mock.callCount(), 0);
+  });
+
+  it('one that could not be put in again is none', async (t) => {
+    const ok = await copy();
+    t.mock.method(backup, 'writeBackupFile', backup.writeBackupFile);
+    db.prepare("INSERT INTO webhooks (url, events) VALUES ('kein-url', '*')").run();
+    const r = await send(ok);
+    db.prepare('DELETE FROM webhooks').run();
+    assert.deepEqual([r.status, r.body.code, r.body.reason, await made()], [409, 'backup_before', 'failed', []]);
+  });
+
+  describe('the connection is cut while it runs', () => {
+    const ask = async (id) => (await agent.get(`/api/v1/settings/restore/run/${id}`)).body;
+    const until = async (id, state) => { for (let i = 0; i < 200; i++) { const r = await ask(id); if (r.state === state) return r; await new Promise((ok) => { setTimeout(ok, 50); }); } return assert.fail(state); };
+    it('also when it fails', async () => {
+      const bad = await copy(); bad.data.peers = [null];
+      const run = 'c'.repeat(32);
+      await send(bad, { run });
+      const r = await ask(run);
+      assert.deepEqual([r.state, r.answer.ok, r.answer.code], ['done', false, 'invalid']);
+    });
+    it('the page has the words', () => {
+      const js = fs.readFileSync(path.join(__dirname, '../public/js/settings.js'), 'utf8');
+      const keys = [...new Set(js.match(/st\.bk\.cut_[a-z]+/g))];
+      assert.equal(keys.length, 6);
+      for (const l of ['de', 'en']) for (const k of keys) assert.ok(require(`../src/i18n/${l}.json`)[k], `${l} ${k}`);
+    });
+    // last: after it the key of this sign-in is a new one
+    it('it goes on, and whoever started it hears what became of it; nobody else, and no key with it', async (t) => {
+      const old = await copy();
+      db.prepare("INSERT INTO tags (name) VALUES ('heute')").run();
+      let go;
+      const gate = new Promise((ok) => { go = ok; });
+      const real = backup.writeBackupFile;
+      t.mock.method(backup, 'writeBackupFile', async (...x) => { await gate; return real(...x); });
+      const run = 'a'.repeat(32);
+      assert.equal((await ask(run)).state, 'unknown');
+      const sent = agent.post('/api/v1/settings/restore').set('X-CSRF-Token', csrf).set('X-GC-Confirm', await require('./helpers/confirm').confirmToken(agent, csrf, 'POST', '/api/v1/settings/restore'))
+        .field('run', run).attach('backup', Buffer.from(JSON.stringify(old)), 'b.json');
+      const cut = new Promise((ok) => { sent.end(() => ok()); });
+      await until(run, 'running');
+      sent.abort();
+      await Promise.race([cut, new Promise((ok) => { setTimeout(ok, 200); })]);
+      assert.equal(row('SELECT COUNT(*) AS n FROM tags').n, 1);
+      go();
+      const r = await until(run, 'done');
+      assert.deepEqual([r.answer.ok, r.answer.restored.backup, 'csrfToken' in r.answer, row('SELECT COUNT(*) AS n FROM tags').n], [true, (await made())[0], false, 0]);
+      assert.equal((await ask('b'.repeat(32))).state, 'unknown');
+      if (sent._server) sent._server.close(); // supertest only closes it with an answer
+    });
   });
 
   it('the page has the words', () => {

@@ -139,7 +139,7 @@ function runBeforeRestore() {
     const nameOf = () => `gatecontrol-before-restore-${formatTimestamp(new Date(at))}.json`;
     while (fs.existsSync(path.join(BACKUP_DIR, nameOf()))) at += 1000;
     const filename = nameOf();
-    const { incomplete } = await backup.writeBackupFile(path.join(BACKUP_DIR, filename), { mode: PRIVATE_FILE_MODE });
+    const { incomplete } = await backup.writeBackupFile(path.join(BACKUP_DIR, filename), { mode: PRIVATE_FILE_MODE, check: true });
     logger.info({ filename }, 'Backup before a restore created');
     return { filename, incomplete: incomplete || [] };
   });

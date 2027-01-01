@@ -2,7 +2,7 @@
 
 // Domains with their defaults and the ways out of a home network (egress_routes) in a backup. Both name gateways, groups and entries by
 // number; the backup has the names instead. On the same server they stay as they are today and go along to the numbers of now; what is
-// in the backup only is added. A domain added so is checked anew, for another server has another address.
+// in the backup only is added. A domain has the gateway of the file when that is there, and a way out that leads nowhere today is as in the file. A domain added so is checked anew, for another server has another address.
 //
 //   domains(db, nameOf, poolNameOf), ways(db, nameOf, poolNameOf)   → `domains`, `egress_routes` of a backup
 //   validate(data)     → [error]
@@ -47,7 +47,10 @@ function validate(data) {
 
 /** The only row that has this key */
 const only = (rows, key) => { const l = key ? rows.filter((r) => KINDS.route.sure(r) === key) : []; return l.length === 1 ? l[0] : null; };
-const isToday = (today, e) => today.some((t) => (t.id === e.way_ref && t.created_at === e.created_at) || (t.name === e.name && t.vip_ip === e.vip_ip && t.lan_listen_port === e.lan_listen_port));
+const alike = (t, e) => (t.id === e.way_ref && t.created_at === e.created_at) || (t.name === e.name && t.vip_ip === e.vip_ip && t.lan_listen_port === e.lan_listen_port);
+const isToday = (today, e) => today.some((t) => alike(t, e));
+/** The row of the file for a way out of today, null when there is none or more than one */
+const inFile = (data, t) => { const l = list(data.egress_routes).filter((e) => alike(t, e)); return l.length === 1 ? l[0] : null; };
 /** Where a row of today went, only when it is surely the same: this opens a way. A gateway also by a name only one has on both sides. */
 function went(kind, before, after, known) {
   const { to, sure } = places(kind, before, after, known);
@@ -70,8 +73,11 @@ function look(data, known = {}) {
   const [peer, route] = [went(KINDS.peer, peers, list(d.peers), known.peer), went(KINDS.route, routes, list(d.routes), known.route)];
   const names = new Set(list(d.peers).filter((p) => p.peer_type === 'gateway' && list(d.peers).filter((x) => x.name === p.name).length === 1).map((p) => p.name));
   const pools = new Set(list(d.gateway_pools).map((p) => p.name));
-  const out = today.filter((e) => e.enabled && ((e.near_peer_id && !peer(e.near_peer_id)) || !route(e.target_route_id))).map((e) => e.name);
-  for (const e of list(d.egress_routes)) if (!isToday(today, e) && e.enabled !== 0 && (!(names.has(e.near_peer_name) || pools.has(e.near_pool_name)) || !only(list(d.routes), e.target))) out.push(e.name);
+  const there = (e) => (names.has(e.near_peer_name) || pools.has(e.near_pool_name)) && !!only(list(d.routes), e.target);
+  const poolNow = new Set(all('gateway_pools').map((p) => p.id));
+  const leads = (e) => (e.near_peer_id ? !!peer(e.near_peer_id) : poolNow.has(e.near_pool_id)) && !!route(e.target_route_id);
+  const out = today.filter((e) => { const f = inFile(d, e); return !leads(e) && (f ? f.enabled !== 0 && !there(f) : e.enabled); }).map((e) => e.name);
+  for (const e of list(d.egress_routes)) if (!isToday(today, e) && e.enabled !== 0 && !there(e)) out.push(e.name);
   return [...new Set(out)];
 }
 
@@ -84,11 +90,17 @@ function start(db, data) {
   let fresh = false;
   return {
     changed: () => fresh,
-    domains({ peerIdMap, poolId }) {
+    domains({ peerIdMap, poolId, lost = () => {} }) {
       const now = peerNow();
-      for (const d of db.prepare('SELECT id, gateway_kind, gateway_peer_id FROM domains WHERE gateway_peer_id IS NOT NULL').all()) {
+      const given = (d) => ({ peer: (d.gateway_peer_name && single(d.gateway_peer_name) && Number(peerIdMap.get(d.gateway_peer_name))) || null, pool: (d.gateway_pool_name && poolId(d.gateway_pool_name)) || null });
+      for (const d of db.prepare('SELECT id, domain, gateway_kind, gateway_peer_id FROM domains').all()) {
+        const l = list(data.domains).filter((x) => lower(x.domain) === lower(d.domain));
+        const f = l.length === 1 && l[0].gateway_kind ? given(l[0]) : {};
+        if (f.peer || f.pool) { db.prepare('UPDATE domains SET gateway_kind = ?, gateway_peer_id = ?, gateway_pool_id = ? WHERE id = ?').run(String(l[0].gateway_kind), f.peer, f.pool, d.id); continue; }
+        if (d.gateway_peer_id == null) continue;
         const id = now(d.gateway_peer_id);
         if (id === d.gateway_peer_id) continue;
+        if (!id) lost('its gateway is not there', d.domain);
         // without one the zones are looked through, and the one of most entries becomes the default again
         db.prepare('UPDATE domains SET gateway_kind = ?, gateway_peer_id = ? WHERE id = ?').run(id ? d.gateway_kind : null, id, d.id);
         if (!id) fresh = true;
@@ -96,8 +108,8 @@ function start(db, data) {
       const has = new Set(before.map((d) => lower(d.domain)));
       for (const d of list(data.domains)) {
         if (has.has(lower(d.domain))) continue;
-        const peer = (d.gateway_peer_name && single(d.gateway_peer_name) && Number(peerIdMap.get(d.gateway_peer_name))) || null;
-        const pool = (d.gateway_pool_name && poolId(d.gateway_pool_name)) || null;
+        const { peer, pool } = given(d);
+        if (d.gateway_kind && (d.gateway_peer_name || d.gateway_pool_name) && !peer && !pool) lost('its gateway is not there', d.domain);
         const kind = d.gateway_kind && (d.gateway_peer_name ? peer : d.gateway_pool_name ? pool : true) ? String(d.gateway_kind) : null;
         const cols = SETTINGS.filter((k) => d[k] !== undefined && d[k] !== null);
         db.prepare(`INSERT INTO domains (domain, status, created_at, gateway_kind, gateway_peer_id, gateway_pool_id${cols.map((c) => `, ${c}`).join('')}) VALUES (?, 'pending', COALESCE(?, datetime('now')), ?, ?, ?${cols.map(() => ', ?').join('')})`)
@@ -118,23 +130,37 @@ function start(db, data) {
       const rows = db.prepare('SELECT * FROM routes').all();
       const routeNow = went(KINDS.route, routes, rows);
       const today = db.prepare('SELECT * FROM egress_routes').all();
+      const gateway = db.prepare("SELECT 1 FROM peers WHERE id = ? AND peer_type = 'gateway'");
+      const taken = db.prepare('SELECT 1 FROM egress_routes WHERE enabled = 1 AND near_peer_id = ? AND lan_listen_port = ?');
+      /** Gateway or group, and entry of a row of the file → null unless both are there */
+      const found = (e) => {
+        const given = (e.near_peer_name && single(e.near_peer_name) && Number(peerIdMap.get(e.near_peer_name))) || null;
+        const peer = given && gateway.get(given) ? given : null;
+        const pool = (e.near_pool_name && poolId(e.near_pool_name)) || null;
+        const route = only(rows, e.target);
+        return route && (peer || pool) ? { peer, pool, route } : null;
+      };
       const off = (name) => logger.warn({ name }, 'backup restore: a way out finds its gateway or entry no more, it is off');
       for (const e of today) {
         const peer = e.near_peer_id == null ? null : now(e.near_peer_id);
         const route = routeNow(e.target_route_id);
         const ok = (peer || exists('gateway_pools', e.near_pool_id)) && route;
-        if (!ok && e.enabled) off(e.name);
+        const f = ok ? null : inFile(data, e);
+        const g = f && found(f);
+        if (g) {
+          // it leads nowhere today: as in the file, all of it
+          db.prepare('UPDATE egress_routes SET near_peer_id = ?, near_pool_id = ?, target_route_id = ?, allowed_source_ips = ?, enabled = 0 WHERE id = ?').run(g.peer, g.pool, g.route.id, f.allowed_source_ips || '[]', e.id);
+          if (f.enabled !== 0 && !(g.peer && taken.get(g.peer, e.lan_listen_port))) db.prepare('UPDATE egress_routes SET enabled = 1 WHERE id = ?').run(e.id);
+          continue;
+        }
+        if (!ok && (e.enabled || (f && f.enabled !== 0))) off(e.name);
         db.prepare('UPDATE egress_routes SET near_peer_id = ?, target_route_id = ?, enabled = ? WHERE id = ?').run(peer, route ? route.id : e.target_route_id, ok ? e.enabled : 0, e.id);
       }
-      const gateway = db.prepare("SELECT 1 FROM peers WHERE id = ? AND peer_type = 'gateway'");
-      const taken = db.prepare('SELECT 1 FROM egress_routes WHERE enabled = 1 AND near_peer_id = ? AND lan_listen_port = ?');
       for (const e of list(data.egress_routes)) {
         if (isToday(today, e)) continue;
-        const given = (e.near_peer_name && single(e.near_peer_name) && Number(peerIdMap.get(e.near_peer_name))) || null;
-        const peer = given && gateway.get(given) ? given : null;
-        const pool = (e.near_pool_name && poolId(e.near_pool_name)) || null;
-        const route = only(rows, e.target);
-        if (!route || !(peer || pool)) { off(e.name); continue; }
+        const g = found(e);
+        if (!g) { off(e.name); continue; }
+        const { peer, pool, route } = g;
         db.prepare("INSERT INTO egress_routes (name, near_peer_id, near_pool_id, vip_ip, vip_prefix, lan_listen_port, target_route_id, allowed_source_ips, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))")
           .run(e.name, peer, pool, e.vip_ip, e.vip_prefix === undefined ? 24 : e.vip_prefix, e.lan_listen_port, route.id, e.allowed_source_ips || '[]', e.enabled !== 0 && !(peer && taken.get(peer, e.lan_listen_port)) ? 1 : 0, e.created_at || null);
       }
