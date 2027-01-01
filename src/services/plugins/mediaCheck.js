@@ -128,6 +128,7 @@ function tell(a, out) {
 
 /** Areas whose turn it is, one after another (the worker, after the scans). */
 async function run(now = Date.now()) {
+  db().prepare('DELETE FROM plugin_media_lost WHERE at < ?').run(new Date(now - KEEP_NAMES_MS).toISOString());
   for (const a of db().prepare('SELECT * FROM plugin_media_areas').all()) {
     const at = placesOf(a);
     if (!at.length || !ready(a)) continue;
@@ -159,14 +160,40 @@ function lost(pluginId, area, viewer) {
   const nobody = a && a.sealed ? 0 : db().prepare(`SELECT COUNT(*) AS n ${LOST} AND owner_user_id IS NULL`).get(pluginId, area).n;
   return { files, count: all, others: all - files.length - nobody, nobody, sealed: !!(a && a.sealed) };
 }
-/** The person's own files that are nowhere, of every plugin. → { files: [{ plugin, path, version, bytes }], count } */
-function ownLost(userId) {
-  if (!Number.isSafeInteger(userId)) return { files: [], count: 0 };
-  const from = `FROM plugin_media pm JOIN plugin_media_areas a ON a.plugin = pm.plugin AND a.area = pm.area WHERE pm.owner_user_id = ? AND pm.lost_at IS NOT NULL AND a.sealed = 0`;
-  const names = new Map();
-  const nameOf = (id) => { if (!names.has(id)) { const p = require('./registry').get(id); names.set(id, p ? p.name : id); } return names.get(id); };
-  return { files: db().prepare(`${NAMED}, pm.plugin ${from} ORDER BY pm.plugin, path LIMIT ?`).all(userId, SHOWN).map((f) => ({ ...f, plugin: nameOf(f.plugin) })), count: db().prepare(`SELECT COUNT(*) AS n ${from}`).get(userId).n };
+const KEEP_NAMES_MS = 365 * DAY;
+/** A file goes from the library for good, with the storage target it was on (mediaAreas.js removeStep): its name stays for its owner. */
+function keepName(r) {
+  if (r.owner_user_id == null || r.area == null || r.ref_count < 1) return;
+  const a = A().rowOf(r.plugin, r.area);
+  if (!a || a.sealed) return;
+  db().prepare('INSERT INTO plugin_media_lost (user_id, plugin, path, version_at, bytes, at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(r.owner_user_id, pluginName(r.plugin), r.path || r.version_of || r.name || null, r.version_at || null, r.bytes, new Date().toISOString());
 }
+function pluginName(id) { const p = require('./registry').get(id); return p ? p.name : id; }
+/** … and they hear of it, once for all of them. */
+function tellKept() {
+  for (const x of db().prepare('SELECT user_id AS id, COUNT(*) AS n FROM plugin_media_lost WHERE told = 0 GROUP BY user_id').all()) {
+    try { require('../notify/hub').emitFilesMissing({ userId: x.id, count: x.n }); } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: person not told'); }
+    db().prepare('UPDATE plugin_media_lost SET told = 1 WHERE user_id = ?').run(x.id);
+  }
+}
+
+/**
+ * The person's own files that are nowhere, of every plugin: those with an entry, and the names of those that went with their storage target
+ * (gone: how many of the latter, they can be cleared). → { files: [{ plugin, path, version, bytes }], count, gone }
+ */
+function ownLost(userId) {
+  if (!Number.isSafeInteger(userId)) return { files: [], count: 0, gone: 0 };
+  const from = 'FROM plugin_media pm JOIN plugin_media_areas a ON a.plugin = pm.plugin AND a.area = pm.area WHERE pm.owner_user_id = ? AND pm.lost_at IS NOT NULL AND a.sealed = 0';
+  const names = new Map();
+  const nameOf = (id) => { if (!names.has(id)) names.set(id, pluginName(id)); return names.get(id); };
+  const now = db().prepare(`${NAMED}, pm.plugin ${from} ORDER BY pm.plugin, path LIMIT ?`).all(userId, SHOWN).map((f) => ({ ...f, plugin: nameOf(f.plugin) }));
+  const was = db().prepare('SELECT path, version_at AS version, bytes, plugin FROM plugin_media_lost WHERE user_id = ? ORDER BY plugin, path LIMIT ?').all(userId, SHOWN - now.length);
+  const gone = db().prepare('SELECT COUNT(*) AS n FROM plugin_media_lost WHERE user_id = ?').get(userId).n;
+  return { files: [...now, ...was], count: db().prepare(`SELECT COUNT(*) AS n ${from}`).get(userId).n + gone, gone };
+}
+/** The person has seen them: the names of what is gone for good go. */
+const clearGone = (userId) => (Number.isSafeInteger(userId) ? db().prepare('DELETE FROM plugin_media_lost WHERE user_id = ?').run(userId).changes : 0);
 /** Everybody whose files were not missing at the last look hears of it: how many, no names. */
 function tellOwners(a, since) {
   if (a.sealed) return;
@@ -195,4 +222,4 @@ function keeps() {
   return out;
 }
 
-module.exports = { check, run, view, lost, ownLost, known, keeps };
+module.exports = { check, run, view, lost, ownLost, keepName, tellKept, clearGone, known, keeps };

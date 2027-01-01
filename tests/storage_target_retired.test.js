@@ -372,11 +372,24 @@ describe('removed for good', () => {
 
   it('the list of the lost files as CSV, no formula in it', async () => {
     db().prepare("UPDATE plugin_media SET path = '=1+1\"x.txt' WHERE id = ?").run(lost);
-    const r = await agent.get(`${ST}/${tid}/lost.csv`).expect(200);
-    assert.match(r.headers['content-disposition'], /attachment/);
-    const lines = r.text.replace(/^\ufeff/, '').trim().split('\r\n');
+    const csv = async () => { const r = await agent.get(`${ST}/${tid}/lost.csv`).expect(200); assert.match(r.headers['content-disposition'], /attachment/); return r.text.replace(/^\ufeff/, '').trim().split('\r\n'); };
+    const owner = rowOf(lost).owner_user_id;
+    // somebody else's: whose, how many, how large — never a name, a date or a checksum
+    let lines = await csv();
     assert.equal(lines.length, 2);
-    assert.match(lines[1], /^"hello-retired";"Bereich fam";"'=1\+1""x\.txt";"";"5";/);
+    const who = db().prepare("SELECT COALESCE(NULLIF(display_name, ''), username) AS n FROM users WHERE id = ?").get(owner).n;
+    assert.equal(lines[1], `"hello-retired";"Bereich fam";"${who}";"1";"";"";"5";"";""`);
+    // the administrator's own by name as well
+    const me = db().prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get().id;
+    db().prepare('UPDATE plugin_media SET owner_user_id = ? WHERE id = ?').run(me, lost);
+    lines = await csv();
+    assert.equal(lines.length, 3);
+    assert.match(lines[2], /^"hello-retired";"Bereich fam";"";"";"'=1\+1""x\.txt";"";"5";/);
+    // not even those of a sealed area
+    db().prepare("UPDATE plugin_media_areas SET sealed = 1 WHERE area = 'fam'").run();
+    assert.equal((await csv()).length, 2);
+    db().prepare("UPDATE plugin_media_areas SET sealed = 0 WHERE area = 'fam'").run();
+    db().prepare('UPDATE plugin_media SET owner_user_id = ? WHERE id = ?').run(owner, lost);
     assert.equal((await supertest(app).get(`${ST}/${tid}/lost.csv`)).status >= 300, true, 'administrators only');
   });
 
@@ -384,6 +397,7 @@ describe('removed for good', () => {
     const many = onlyThere('fam', lost, 1500);
     db().prepare('INSERT INTO plugin_media_gone (target_id, remote_key) VALUES (?, ?)').run(tid, 'x/y');
     nas.seen.length = 0;
+    const whose = rowOf(lost).owner_user_id;
     const r = await remove({ name: 'Tote NAS' }).expect(200);
     assert.equal(r.body.target.removing.total, 1503);
     assert.ok(r.body.target.retired);
@@ -397,6 +411,19 @@ describe('removed for good', () => {
     assert.equal((await read(here).expect(200)).body.toString(), 'fam 0');
     assert.equal((await read(waiting).expect(200)).body.toString(), 'wartet');
     for (const id of [lost, ...many]) assert.equal(rowOf(id), undefined);
+    // whoever they belonged to still finds the names, heard of it once, and can clear them; nobody else sees any
+    const C = require('../src/services/plugins/mediaCheck');
+    const mine = C.ownLost(whose);
+    assert.deepEqual([mine.count, mine.gone, mine.files.length], [1501, 1501, 500]);
+    assert.ok(mine.files.some((f) => /x\.txt/.test(f.path)) || mine.count > 500);
+    const note = db().prepare("SELECT title, body FROM notifications WHERE event_type = 'storage_files_missing'").all();
+    assert.equal(note.length, 1);
+    assert.match(note[0].body, /1501/);
+    const other = db().prepare('SELECT id FROM users WHERE id <> ? LIMIT 1').get(whose).id;
+    assert.deepEqual(C.ownLost(other), { files: [], count: 0, gone: 0 });
+    assert.equal(C.clearGone(other), 0);
+    assert.equal(C.clearGone(whose), 1501);
+    assert.equal(C.ownLost(whose).count, 0);
     const gone = [];
     for (let since = 0; ;) {
       const p = (await gc('media.areas.changes', 'fam', { since, lost: true })).result;
