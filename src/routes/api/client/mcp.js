@@ -24,7 +24,7 @@ router.post('/mcp/token', mcpTokenLimiter, (req, res) => {
   if (!verifyMachineBinding(req, res)) return undefined;
   if (req.tokenPeerId == null) return no('not_registered');
   try {
-    return res.json({ ok: true, ...keys.issue(req.tokenPeerId, req.body && req.body.account, req.ip), path: '/mcp' });
+    return res.json({ ok: true, ...keys.issue(req.tokenPeerId, req.body && req.body.account, require('../../../utils/doors').sender(req)), path: '/mcp' });
   } catch (e) {
     if (!(e instanceof McpError)) throw e;
     return res.status(e.code === 'invalid' ? 400 : 403).json({ ok: false, code: e.code });

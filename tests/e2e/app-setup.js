@@ -145,6 +145,7 @@ async function control(b) {
     publish.guard = async (routeId) => { db().prepare('UPDATE routes SET external_enabled = 1 WHERE id = ?').run(routeId); };
     claude = { id, ip: '10.8.0.41', token: require('../../src/services/tokens').create({ name: 'agent', scopes: ['client'], peerId: id }).rawToken };
   }
+  if (b.claude && b.claude.version) db().prepare("UPDATE peers SET client_version = ? WHERE name = 'debian-werkstatt'").run(b.claude.version); // not said yet what it can do
   if (b.claude && b.claude.agent) { // updated: the version that can do it
     const id = db().prepare("SELECT id FROM peers WHERE name = 'debian-werkstatt'").get().id;
     db().prepare("UPDATE peers SET client_version = '1.4.0' WHERE id = ?").run(id);

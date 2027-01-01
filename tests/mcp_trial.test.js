@@ -441,7 +441,7 @@ describe('a network change of Claude', () => {
     for (const x of ['kept', 'changed', 'replaced', 'returned', 'stuck', 'back']) assert.ok(!clock[1].includes(`'${x}'`), `${x}: no time that runs`);
     // signed out meanwhile: back to this page after signing in, and only to a page the login lets through
     assert.match(src, /status === 401\) window\.location\.assign\(box\.dataset\.request \? `\/login\?returnTo=\$\{encodeURIComponent\(window\.location\.pathname\)\}` : '\/login'\)/);
-    assert.equal(require('../src/middleware/auth').safeApprovalsLink(`/claude-code/req_${'a'.repeat(24)}`), `/claude-code/req_${'a'.repeat(24)}`);
+    assert.equal(require('../src/middleware/auth').safeApprovalsLink(`/settings/mcp/requests/req_${'a'.repeat(24)}`), `/settings/mcp/requests/req_${'a'.repeat(24)}`);
   });
 
   it('everything it says is there in both languages', () => {

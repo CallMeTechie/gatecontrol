@@ -55,7 +55,7 @@ router.get('/home-network', homeNetworkLimiter, async (req, res) => {
   }
   if (!verifyMachineBinding(req, res)) return;
   try {
-    const r = await homeNetwork.check(req.ip, req.tokenPeerId, { local: req.query.local });
+    const r = await homeNetwork.check(require('../../../utils/doors').place(req), req.tokenPeerId, { local: req.query.local });
     const site = r.same_lan === true && r.site ? r.site : null;
     return res.json({ ok: true, lan: r.lan, same_lan: site != null, via: r.via, site });
   } catch (err) {

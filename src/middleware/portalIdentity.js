@@ -2,6 +2,7 @@
 'use strict';
 const { getDb } = require('../db/connection');
 const { isPortalHost } = require('../services/portalConfig');
+const { sender } = require('../utils/doors');
 
 function isLoopback(addr) {
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
@@ -27,26 +28,31 @@ function peerFromIp(ip) {
 /**
  * Establish per-device identity ONLY when the request provably arrived via the
  * internal home-site Caddy vhost:
- *   (a) the direct connection is from loopback (Caddy → Node),
- *   (b) the Caddy-set reserved header X-GC-Portal-Peer-IP is present, AND
- *   (c) the request Host matches the configured portal host (effectivePortalHost,
- *       belt-and-suspenders: the management-UI vhost also proxies over loopback
- *       but has a different Host, so without this check a forged X-GC-Portal-Peer-IP
- *       header reaching Node via the mgmt vhost would establish false identity).
- * Caddy strips any client-supplied copy of that header on the home vhost
- * (see Task 10), so a VPN client cannot forge it via that path.
+ *   (a) it came over the socket of the web server (utils/doors.js) — over the
+ *       port of this server the header is taken away —,
+ *   (b) the header X-GC-Portal-Peer-IP is present: Caddy sets it on the home
+ *       vhost only and takes it away on every other way to the app
+ *       (caddyAppUpstream.js appProxy),
+ *   (c) it is the address really connected to Caddy (sender), AND
+ *   (d) the request Host matches the configured portal host. Caddy sets
+ *       X-Forwarded-Host itself, so a client cannot name another one.
  * Generic X-Forwarded-For is intentionally NOT used for identity.
  */
 function portalIdentity(req, _res, next) {
   req.portalPeerId = null;
   req.portalPeerName = null;
-  const direct = req.socket && req.socket.remoteAddress;
   const headerIp = req.get && req.get('X-GC-Portal-Peer-IP');
-  if (isLoopback(direct) && headerIp && isPortalHost(req.hostname)) {
+  if (headerIp && own(req, headerIp) && isPortalHost(req.hostname)) {
     const peer = peerFromIp(headerIp);
     if (peer) { req.portalPeerId = peer.id; req.portalPeerName = peer.name; }
   }
   next();
+}
+/** Without the socket (development, tests) as before: a neighbour on this computer. */
+function own(req, ip) {
+  const s = req.socket || {};
+  if (s.gcDoor) return s.gcDoor === 'caddy' && sender(req) === String(ip).replace(/^::ffff:(?=\d+\.)/i, '');
+  return isLoopback(s.remoteAddress);
 }
 
 module.exports = portalIdentity;

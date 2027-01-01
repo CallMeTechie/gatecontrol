@@ -36,9 +36,6 @@
   {%- for pn in pnav %}{% if (pn.section or 'apps') == 'devices' %}
   <a href="{{ pn.href }}" class="nav-item{{ ' active' if activeNav == 'plugin:' + pn.id }}{{ ' nav-item-off' if not pn.on }}" data-plugin-nav="{{ pn.id }}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{ pn.icon }}"/></svg>{{ pn.label }}{% if not pn.on %}<span class="nav-tag-off">{{ t('plugins.nav_off') }}</span>{% endif %}</a>
   {%- endif %}{% endfor %}
-  {%- if claudeNav or activeNav == 'claude' %}
-  <a href="/claude-code" class="nav-item {{ 'active' if activeNav == 'claude' }}" id="nav-claude"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>Claude Code</a>
-  {%- endif %}
 
   <div class="nav-section-label">{{ t('nav.group_services') }}</div>
   <a href="/routes" class="nav-item {{ 'active' if activeNav == 'routes' }}"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" stroke="currentColor" stroke-width="2"/></svg>{{ t('nav.routes') }}<span class="nav-badge coral" id="route-count-badge">{{ routeCount or 0 }}</span></a>
@@ -87,6 +84,6 @@
   <a href="/notifications" class="nav-item {{ 'active' if activeNav == 'notifications' }}"><svg viewBox="0 0 24 24" fill="none"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ t('nav.notifications') }}{% if ncQueued > 0 %}<span class="nav-badge amber" id="nc-nav-badge" title="{{ t('notify.nav_badge_one') if ncQueued == 1 else t('notify.nav_badge_other', { count: ncQueued }) }}">{{ ncQueued }}</span>{% else %}<span class="nav-badge amber" id="nc-nav-badge" hidden></span>{% endif %}</a>
   {#- Badge: plugins stopped by a problem or crashed plus the cached plugin
       updates (Einstellungen › Plugins, docs/plugins.md "Plugin area"). -#}
-  <a href="/settings" class="nav-item {{ 'active' if activeNav == 'settings' }}" id="nav-settings"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2"/></svg>{{ t('nav.settings') }}{% if pluginBadge > 0 %}<span class="nav-badge amber" id="pg-nav-badge" title="{{ t('plugins.area.badge', { count: pluginBadge }) }}">{{ pluginBadge }}</span>{% endif %}</a>
+  <a href="/settings" class="nav-item {{ 'active' if activeNav == 'settings' }}" id="nav-settings"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2"/></svg>{{ t('nav.settings') }}{% if pluginBadge > 0 %}<span class="nav-badge amber" id="pg-nav-badge" title="{{ t('plugins.area.badge', { count: pluginBadge }) }}">{{ pluginBadge }}</span>{% endif %}{% if mcpOpen > 0 %}<span class="nav-badge amber" id="mcp-nav-badge" title="{{ t('mcp.ui.ask') }}">{{ mcpOpen }}</span>{% endif %}</a>
   {% endif %}
 </nav>

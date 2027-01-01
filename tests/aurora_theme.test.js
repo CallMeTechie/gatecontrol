@@ -580,7 +580,7 @@ describe('aurora theme — gateway pools on the gateways page', () => {
 // ── Task P2-11: Settings page — one pattern after the plugin area ────────────
 describe('aurora theme — settings layout (menu with addresses, one page pattern, one save model)', () => {
   const SECTIONS = ['domains', 'netzwerk', 'daten', 'anmeldung', 'geraete', 'gruppen', 'richtlinien', 'splittunnel',
-    'clientupdates', 'email', 'benachrichtigungen', 'webhooks', 'monitoring', 'geoip', 'portal', 'ki', 'ki-assistent', 'backup', 'updates', 'lizenz', 'gefahr'];
+    'clientupdates', 'email', 'benachrichtigungen', 'webhooks', 'monitoring', 'mcp', 'geoip', 'portal', 'ki', 'ki-assistent', 'backup', 'updates', 'lizenz', 'gefahr'];
 
   it('renders /settings under aurora: shell, the menu like the plugin area, search in the menu, save bar', async () => {
     selectAurora();
