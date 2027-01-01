@@ -303,8 +303,15 @@ auf der Seite, denn dahinter stehen dieselben `handlers()`. Alle Regeln dieses D
   und Übertragungen gelten je Person, Browser und Apps zusammen.
 - **Ungeöffnete Tickets:** höchstens 20 je Person, Terminals und Bildschirme mitgezählt (`limit`). Jedes verfällt nach seiner Zeit zum Öffnen (Dateien und
   Terminals des Plugins: zwei Minuten).
-  **Bekannte Grenze:** Geöffnete Tickets zählen dabei nicht. Sie bleiben bis zu 8 Stunden im gemeinsamen Vorrat von 500. Eine angemeldete Person mit Recht
-  auf SSH, die jedes gleich öffnet, kann ihn also füllen. Ältere Tickets zu verdrängen, würde offene Sitzungen treffen.
+- **Tickets überhaupt:** höchstens 60 je Person, geöffnete mitgezählt. Beim nächsten geht das, das am längsten nicht benutzt wurde. Nie eines, durch das
+  gerade etwas läuft, nie ein geteilter Bildschirm und nie eines, das in den letzten zwei Minuten benutzt wurde (Netzwechsel, Neuladen): Dann heißt es
+  `limit`. Von den 500 Plätzen für alle sind 20 für Administratoren; was sie davon
+  belegen, nimmt den anderen nichts weg.
+  Sind alle vergeben, geht nach derselben Regel eines der Person mit den meisten, wenn sie mindestens doppelt so viele hat wie der Durchschnitt.
+  **Bekannte Grenze:** Füllen mehrere Personen den Vorrat gleichmäßig (mindestens acht mit je 60), heißt es für die nächste `limit`, bis Tickets
+  verfallen oder enden. Den Administratoren bleiben auch dann ihre 20.
+- **`bye`** (Reiter oder Fenster zu) gibt das Ticket einer App frei, die nur Dateien offen hatte, sobald kein Download mehr läuft. Neu öffnen heißt neues
+  Ticket. Im Browser bleibt es zwei Minuten, denn beim Neuladen schickt die Seite ebenfalls `bye`. Neben einem Terminal bleibt es immer.
 - **Protokoll** wie sonst, mit `via: app`.
 - **Gateways nicht:** Ihre Tickets gehören dem Kern und gehen nie an eine App (`claimApp`).
 
@@ -665,9 +672,16 @@ nichts mehr geändert, auch nicht über root (`account_lost`): „Die Verbindung
 neu.“ Ansehen geht weiter. Eine Änderung, die gerade lief, steht als `unclear` im Protokoll und wird nicht über root zu Ende gebracht. Zeile 5 gilt nur,
 wenn für dieses Konto noch gar kein Versuch begonnen hat.
 
-**Zu langsam ist nicht „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: kein `setpriv`, keine weiteren Kanäle, sudo verweigert. Kommt beim
-Öffnen nur keine Antwort in der Zeit, wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
+**Nur ein ausdrückliches Nein ist „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: die eigene Marke „kein passendes `setpriv`“, keine weiteren
+Kanäle (`exec_refused`) oder eine verständliche Ablehnung von sudo. Alles andere sagt nichts: keine Antwort in der Zeit, ein Ende ohne Marke (etwa kein Speicher oder
+kein Platz für einen weiteren Prozess), `sudo_failed`. Dann wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
 sich ein Vorratskanal nicht nachholen, dann gilt das wie ein verlorener Kanal. Ebenso, wenn ein Vorratskanal von selbst endet, bevor er gebraucht wurde.
+
+**Eine einzelne Anfrage** darf über den Kanal eines Kontos höchstens 60 Sekunden dauern (sonst 200): Wer dort antwortet, läuft mit den Rechten des Kontos und könnte
+Antworten tröpfeln lassen.
+
+**Papierkorb des Kontos nicht brauchbar** (falsche Rechte, offener Heimordner, etwas anderes an seiner Stelle): Die Ansicht zeigt den von root und sagt es dazu
+(`unread: account_trash`). Leeren wird ganz abgelehnt, bevor etwas geleert ist. Einzelne Einträge von root lassen sich weiter entfernen.
 
 **Solange ein Konto verloren ist,** zeigt der Papierkorb an seinen Orten nur den von root und sagt, dass der des Kontos gerade nicht lesbar ist. Leeren wird ganz
 abgelehnt, sonst bliebe einer von beiden unbemerkt voll. Bei direkter root-Anmeldung rät die Seite, „Dateien“ zu schließen und neu zu öffnen.

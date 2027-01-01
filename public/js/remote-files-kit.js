@@ -301,7 +301,7 @@
 
   // the codes the page has a sentence for (texts err_<code>)
   var KNOWN = ['exists', 'too_large', 'payload_too_large', 'not_found', 'not_file', 'no_place', 'is_link', 'no_rights', 'partly', 'no_text', 'zip_slow', 'zip_large', 'keeps_owner', 'stale', 'into_itself', 'same_place', 'too_many', 'changed', 'denied', 'read_only', 'system', 'in_trash', 'mounted', 'moved', 'idle', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
-    'host_key_mismatch', 'host_key_unpinned', 'invalid', 'offline', 'areas', 'sudo_off', 'sudo_wait', 'second_factor', 'account_locked', 'no_sudo', 'sudo_limited', 'sudo_tty', 'sudo_missing', 'sudo_failed', 'account_lost', 'account_unclear', 'root_over'];
+    'host_key_mismatch', 'host_key_unpinned', 'invalid', 'offline', 'areas', 'sudo_off', 'sudo_wait', 'second_factor', 'account_locked', 'no_sudo', 'sudo_limited', 'sudo_tty', 'sudo_missing', 'sudo_failed', 'account_lost', 'account_trash', 'account_unclear', 'root_over'];
   var SAME = { protocol: 'closed', short: 'closed', key_unreadable: 'auth_failed', credential_unreadable: 'auth_failed', credential_not_found: 'auth_failed', credential_required: 'auth_failed', is_folder: 'exists', no_own_trash: 'no_trash', account_none: 'account_unclear', limit: 'areas' };
   function errorKey(code) {
     var c = Object.prototype.hasOwnProperty.call(SAME, code) ? SAME[code] : code;

@@ -112,7 +112,7 @@ function sameHome(a, b) { const [x, y] = [connection(a), connection(b)]; return 
 
 module.exports = {
   'peers.rename': {
-    route: 'PUT /peers/:id', partial: true, area: 'devices', effect: 'change', always: false, why: 'A name and a note change nobody\'s access and are taken back at once.',
+    route: 'PUT /peers/:id', partial: true, area: 'devices', effect: 'change', always: false, why: 'A name and a note change nobody\'s access and are taken back at once. It asks when a device at home has the name: the remote access takes both for one then.',
     de: 'Name oder Notiz eines Geräts ändern', en: 'Change the name or the note of a device',
     params: { id: { type: 'id', say: 'Number of the device from peers.list' }, name: { ...NAME, optional: true }, description: { type: 'text', max: 255, optional: true, say: 'Note; empty removes it' } },
     state({ id }) {
@@ -131,13 +131,15 @@ module.exports = {
       const name = p.name !== undefined && p.name !== now.name;
       const note = p.description !== undefined && p.description !== now.description;
       if (!name && !note) throw new McpError('no_change');
+      const like = name && names.atHome(p.name);
       return {
         target: `peer:${p.id}`,
         claims: name ? [`name:${names.fold(p.name)}`] : [],
         lines: [['device', { device: names.deviceOf(p.id) }], ...(name ? [['new_name', p.name]] : []), ...(note ? [['old_note', now.description || '–'], ['new_note', p.description || '–']] : [])],
         did: name ? ['renamed', { from: now.name, to: p.name }] : ['noted', { device: now.name }],
         // of the person the access belongs to: always asked; and a name that could be taken for GateControl
-        always: (now.owner !== null && now.owner === ctx.userId) || (name && likeGateControl(p.name)),
+        always: (now.owner !== null && now.owner === ctx.userId) || (name && likeGateControl(p.name)) || like,
+        warnings: like ? ['name_like_home'] : [],
         undo: { function: 'peers.rename', params: { id: p.id, ...(name ? { name: now.name } : {}), ...(note ? { description: now.description } : {}) } },
       };
     },
@@ -187,7 +189,7 @@ module.exports = {
       return {
         target: `peer:${p.id}`, claims: p.hostname ? [`hostname:${p.hostname}`] : [], did: ['hostname', { device: now.name, to: p.hostname || '–' }],
         lines: [['device', { device: names.deviceOf(p.id) }], ['old_hostname', now.hostname || '–'], ['new_hostname', p.hostname || '–'], ...(had ? [['hostname_had', { word: 'had_until', to: had.name, at: had.at }, 'warn']] : [])],
-        warnings: [...(had ? ['hostname_was_other'] : []), ...(now.hostname ? ['hostname_moves'] : [])],
+        warnings: [...(had ? ['hostname_was_other'] : []), ...(now.hostname ? ['hostname_moves'] : []), ...(p.hostname && names.atHome(p.hostname) ? ['name_like_home'] : [])],
         undo: { function: 'peers.hostname', params: { id: p.id, hostname: now.hostname } },
       };
     },

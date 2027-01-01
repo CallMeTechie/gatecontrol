@@ -40,6 +40,12 @@ sperrt oder von Hand schaltet, während ein Konto deaktiviert ist, entscheidet a
 Eingeschaltet wird nur mit `new_keys = 0` in derselben Anweisung. Endet der Zugang währenddessen noch einmal, gibt es wieder neue Schlüssel.
 Nimmt jemand „Handy einrichten“ des KI-Assistenten zurück, gilt dasselbe (`shut`).
 
+**App-Zugang früher beendet:** Vor dieser Regel blieb ein Gerät im VPN, wenn sein App-Zugang gesperrt oder widerrufen wurde. Solche Geräte stehen
+auf der Seite „Benutzer“ (`accessEnded`), auch ausgeschaltete, denn sie kämen mit ihren alten Schlüsseln wieder hinein. Erkannt werden sie am
+Protokoll (`token_deleted`, eingelöste Codes, Registrierung) und an der App-Version, die ein Gerät gemeldet hat. „Abschalten“ ist `shut`, „Ist in
+Ordnung“ merkt es sich, von selbst passiert nichts. Beides gilt für immer, auch ohne das Protokoll und nach dem Einspielen einer Sicherung. Administratoren bekommen einmal eine Mitteilung (`devices_access_ended`). Geräte, von denen
+keine App bekannt ist, werden nur gezählt (`plain`): Eine WireGuard-Datei ist normal.
+
 **Freigaben eines Geräts** (`services/deviceGrants.js`): Einträge in der Zugriffsliste einer Webadresse und IP-Filter, die genau seine
 VPN-Adresse erlauben, galten der Person, die es benutzt hat.
 

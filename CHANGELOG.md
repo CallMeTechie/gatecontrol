@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.390.0] — 2027-01-01
+
+### Features
+- Claude Code im Heimnetz: suchen, messen, schalten (#763)
+
+---
+
+## [1.389.1] — 2027-01-01
+
+### Fixes
+- Je Person gibt es eine Obergrenze für Fernsitzungen (#759)
+
+---
+
+## [1.389.0] — 2027-01-01
+
+### Features
+- Geräte zeigen, deren App-Zugang früher beendet wurde (#762)
+
+---
+
+## [1.388.1] — 2027-01-01
+
+### Fixes
+- „Gerät vergessen“ nennt, was wegfällt, und stößt das Gateway an (#760)
+
+---
+
 ## [1.388.0] — 2027-01-01
 
 ### Features
