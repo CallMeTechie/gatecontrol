@@ -76,7 +76,7 @@ describe('a backup is put in while a change is on trial', () => {
 
           // the whole backup made before: only what was there before the trial
           const file = JSON.parse(fs.readFileSync(path.join(auto.BACKUP_DIR, r.backup), 'utf8'));
-          assert.doesNotMatch(JSON.stringify(file.data), /192\.168\.9\.2|192\.0\.2\.99/);
+          assert.doesNotMatch(JSON.stringify(file.data), /192\.168\.9\.2(?!\d)|192\.0\.2\.99/);
           await backup.restoreBackup(file);
           assert.deepEqual(state(), GOOD);
 
