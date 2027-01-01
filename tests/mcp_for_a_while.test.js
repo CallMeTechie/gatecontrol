@@ -584,7 +584,7 @@ describe('who is in the VPN, without being allowed anything', () => {
       for (const e of catalog.all().values()) {
         if (e.effect !== 'read' || e.id === 'system.load' || /^(?:backups|offsite)\./.test(e.id)) continue;
         const params = Object.fromEntries(e.path.map((p, i) => [p, /plugins\/:|plugin-catalog\/:/.test(e.route) ? 'hello' : (i ? 1 : ({ ...ids, ...over })[Object.keys(ids).find((x) => e.route.startsWith(x))] || 1)]));
-        try { out[e.id] = JSON.stringify((await read.run(e, params, { accessId: access.id, userId: kim.id })).result).replace(/("(?:generated_at|uptime|checked_?at|at|now|from|to)[A-Za-z_]*"):(?:"[^"]*"|[\d.]+)/gi, '$1:0'); } catch (x) { out[e.id] = x.code; }
+        try { out[e.id] = JSON.stringify((await read.run(e, params, { accessId: access.id, userId: kim.id })).result).replace(/("(?:generated_at|uptime\w*|checked_?at|at|now|from|to)"):(?:"[^"]*"|[\d.]+)/gi, '$1:0'); } catch (x) { out[e.id] = x.code; }
       }
       return out;
     };
