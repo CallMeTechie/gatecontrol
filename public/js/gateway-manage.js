@@ -478,10 +478,15 @@
   }
 
   // ── Disable / enable (PUT /api/v1/peers/:id/toggle) ──
+  /** One line for each service that is on there and goes on, or is no longer heard (services/gatewayGoesOn.js). */
+  function goesOn(impact) {
+    var KEY = { wlan: 'gwm.goes_on_wlan', house: 'gwm.goes_on_house', dns: 'gwm.goes_on_dns' };
+    return ((impact && impact.goesOn) || []).filter(function (k) { return KEY[k]; }).map(function (k) { return T(KEY[k]); });
+  }
   function setEnabled(id, on, name) {
     // it goes on with its last settings: who hands out addresses has to stop before. Not known: asked without it
     var ask = on ? Promise.resolve(true) : api('GET', '/api/v1/peers/' + encodeURIComponent(id) + '/delete-impact').catch(function () { return null; }).then(function (x) {
-      return D.confirm({ title: T('gwm.disable_title'), message: T('gwm.disable_confirm', { name: name || '' }) + (x && x.dhcp ? ' ' + T('gwm.disable_dhcp') : ''), danger: true, okLabel: T('gwm.disable_ok') });
+      return D.confirm({ title: T('gwm.disable_title'), message: [T('gwm.disable_confirm', { name: name || '' })].concat(x && x.dhcp ? T('gwm.disable_dhcp') : [], goesOn(x)), danger: true, okLabel: T('gwm.disable_ok') });
     });
     return ask.then(function (ok) {
       if (!ok) return;
@@ -512,9 +517,10 @@
       if (dhcp) {
         d.body.appendChild(el('div', { class: 'gwm-warn', id: 'gwm-dhcp' }, [el('strong', { text: T('gwm.del_dhcp_title') }), el('div', { text: T('gwm.del_dhcp') }),
           dhcp.partners.length ? el('div', { text: T('gwm.del_dhcp_partners', { names: dhcp.partners.join(', ') }) }) : null,
-          dhcp.reservations ? el('div', { text: T(dhcp.reservations === 1 ? 'gwm.del_dhcp_res_one' : 'gwm.del_dhcp_res', { count: dhcp.reservations }) }) : null,
-          dhcp.house ? el('div', { text: T('gwm.del_dhcp_house') }) : null].filter(Boolean)));
+          dhcp.reservations ? el('div', { text: T(dhcp.reservations === 1 ? 'gwm.del_dhcp_res_one' : 'gwm.del_dhcp_res', { count: dhcp.reservations }) }) : null].filter(Boolean)));
       }
+      var still = goesOn(impact);
+      if (still.length) d.body.appendChild(el('div', { class: 'gwm-warn', id: 'gwm-goes-on' }, still.map(function (x) { return el('div', { text: x }); })));
       var routes = (impact.httpRoutes || []).map(function (r) { return r.domain || ('#' + r.id); })
         .concat((impact.rdpRoutes || []).map(function (r) { return 'RDP: ' + (r.name || r.host); }));
       if (routes.length) {

@@ -402,6 +402,19 @@ describe('the gateway that hands out the addresses is deleted', () => {
     const said = await impact(A.peer.id);
     assert.deepEqual([said.reservations, said.partners, said.house], [1, ['NAS zwei'], false]);
     assert.equal(await impact(B.peer.id), null);
+    // one line for what is on there, and only for that
+    const features = require('../src/services/gatewayFeatures');
+    const goesOn = async (id) => (await agent.get(`/api/v1/peers/${id}/delete-impact`).expect(200)).body.goesOn;
+    assert.deepEqual([await goesOn(A.peer.id), await goesOn(C.peer.id)], [['dhcp'], []]);
+    features.set(C.peer.id, { wlanguard: { enabled: true } });
+    require('../src/services/homeDns').setGeneral(C.peer.id, { enabled: true });
+    features.writeHouse(A.peer.id, { ...features.get(A.peer.id).house, stage: 'on', vip: '198.51.100.240', members: [C.peer.id] }, {});
+    assert.deepEqual([await goesOn(A.peer.id), await goesOn(C.peer.id)], [['dhcp', 'dns'], ['wlan', 'house', 'dns']]);
+    setTelemetry(C, tel(IP.C, { features: { dns: { enabled: true, running: false, state: 'port_busy' } } }));
+    assert.deepEqual(await goesOn(C.peer.id), ['wlan', 'house'], 'it says itself that it does not filter');
+    setTelemetry(C, tel(IP.C));
+    features.writeHouse(A.peer.id, { ...features.get(A.peer.id).house, stage: 'off', vip: '', members: [] }, {});
+    require('../src/services/homeDns').setGeneral(C.peer.id, { enabled: false });
     // switched off it goes on with its old settings: said as well
     db.prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(A.peer.id);
     assert.ok(await impact(A.peer.id));

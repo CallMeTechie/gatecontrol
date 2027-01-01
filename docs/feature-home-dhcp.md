@@ -248,6 +248,18 @@ schaltet aus) → `homeDhcp.finalize` → `buildHa`:
 | Partner hat keine eigene DHCP-Rolle | `409 role_taken` |
 | Partner ändern oder streichen, während der primary nicht erreichbar ist: Der Partner vergibt dann die Adressen und hörte sofort auf | `409 ha_first_offline` |
 
+### Abgehängtes Gateway
+
+Ein deaktiviertes oder gelöschtes Gateway bekommt keine neuen Einstellungen und
+arbeitet mit den letzten weiter, solange das Gerät läuft: Es vergibt weiter
+Adressen. Der Dialog sagt das vorher, dazu je eine Zeile zu WLAN-Wächter,
+Haus-Failover und Werbefilter, wenn sie dort an sind
+(`src/services/gatewayGoesOn.js`, auch für `peers.switch` von Claude Code). Nach dem
+Löschen steht „Prüfe, wer im Heimnetz Adressen vergibt“ in der Problemliste, wenn
+ein anderes Gateway im Heimnetz bleibt und der Heimrouter es nicht schon tut.
+
+### Nicht doppelt vergeben
+
 Feste Adressen anderer Gateways und die Adresse des eingeschalteten Haus-Failovers
 werden nicht ein zweites Mal vergeben: `409 gateway_in_range`, `house_in_range`
 (Ausnahmen zählen), `reservation_gateway`, `reservation_house`. Verglichen wird,

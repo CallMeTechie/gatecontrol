@@ -484,6 +484,8 @@ router.get('/:id/delete-impact', (req, res) => {
       rdpRoutes,
       // it hands out the addresses at home: what is missing afterwards
       dhcp: require('../../services/homeDhcp').endsWith([id])[0] || null,
+      // what goes on there without GateControl, also when it is only switched off
+      goesOn: require('../../services/gatewayGoesOn').goesOn(id),
       ...require('../../services/emptyLists').without([id]),
     });
   } catch (err) {
