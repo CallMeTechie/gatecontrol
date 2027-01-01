@@ -1250,6 +1250,9 @@ async function restoreBackup(backup) {
       }
     }
 
+    // … and without any people in the file a number is nobody's; a device that stays has hers of today (backupKeep.js done)
+    else for (const p of peers) { const id = peerIdMap.get(p.name); if (id && !kept.sameId(id) && (p.user_id != null || p.last_user_id)) require('./deviceGrants').fromFile(id, null, 0); }
+
     // from before peers.last_user_id: only the present person is known, as in migration 193
     if (peers.length && !peers.some((p) => 'last_user_id' in p)) db.prepare('UPDATE peers SET last_user_id = COALESCE((SELECT id FROM users WHERE id = peers.user_id AND system_account IS NULL), 0)').run();
 
