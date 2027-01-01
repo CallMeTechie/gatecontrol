@@ -254,6 +254,7 @@ function exportTables(db) {
     color: g.color,
     description: g.description,
     created_at: g.created_at,
+    client_policy: g.client_policy,
   }));
 
   // ── peers (all columns; resolve group_id → group_name) ──────
@@ -1213,6 +1214,8 @@ async function putIn(backup, state) {
       );
       for (const g of peerGroups) {
         const result = insertGroup.run(g.name, g.color || '#6b7280', g.description || null, g.created_at || null);
+        // what its devices are told by it; a file from before that says nothing (backupKeep.js)
+        if (typeof g.client_policy === 'string') db.prepare('UPDATE peer_groups SET client_policy = ? WHERE id = ?').run(g.client_policy, result.lastInsertRowid);
         groupIdMap.set(g.name, kept.settle('peer_groups', g, result.lastInsertRowid));
       }
     }
@@ -1270,12 +1273,11 @@ async function putIn(backup, state) {
     // way (backupKeep.js namesOfNumbers); a number nobody can place is nobody's.
     const remapUsers = userRefs ? userIdMap : Array.isArray(users) && users.length ? kept.numbers(userIdByName) : null;
     if (remapUsers) {
-      const own = db.prepare('UPDATE peers SET user_id = ?, last_user_id = ? WHERE id = ?');
       for (const p of peers) {
         const id = peerIdMap.get(p.name);
         if (!id || (p.user_id == null && !p.last_user_id)) continue;
         const now = (n) => (n == null ? null : remapUsers.get(Number(n)) || null);
-        own.run(now(p.user_id), p.last_user_id === undefined ? null : now(p.last_user_id) || 0, id);
+        require('./deviceGrants').fromFile(id, now(p.user_id), p.last_user_id === undefined ? null : now(p.last_user_id) || 0);
       }
     }
 
