@@ -207,8 +207,14 @@ async function snapshotBeforeRestore(db, { logger, now } = {}) {
     await db.backup(tmpPath, { progress: ({ remainingPages }) => { if (remainingPages > last) restarts++; last = remainingPages; return restarts >= 5 ? 0x7fffffff : 1000; } });
     dropPrivateHistory(db, tmpPath);
     fs.chmodSync(tmpPath, PRIVATE_FILE_MODE);
-    fs.linkSync(tmpPath, finalPath); // fails when somebody else has the name by now
-    fs.unlinkSync(tmpPath);
+    try {
+      fs.linkSync(tmpPath, finalPath); // fails when somebody else has the name by now
+      fs.unlinkSync(tmpPath);
+    } catch (err) {
+      // a disk without hard links (exFAT, some network shares): only one restore runs at a time, so a look is enough
+      if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK'].includes(err.code) || fs.existsSync(finalPath)) throw err;
+      fs.renameSync(tmpPath, finalPath);
+    }
   } catch (err) {
     try { fs.unlinkSync(tmpPath); } catch { /* not created */ }
     throw Object.assign(new Error(`copy of the database before the restore failed: ${err.message}`), { code: err.code === 'no_space' || err.code === 'ENOSPC' || err.code === 'SQLITE_FULL' ? 'no_space' : 'copy_failed', cause: err });

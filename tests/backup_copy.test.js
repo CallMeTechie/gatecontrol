@@ -77,6 +77,13 @@ describe('one restore after the other', () => {
     assert.notEqual(a.name, b.name);
   });
 
+  it('a disk without hard links', async (t) => {
+    t.mock.method(fs, 'linkSync', () => { throw Object.assign(new Error('no links here'), { code: 'EPERM' }); });
+    const f = await copies.snapshotBeforeRestore(db);
+    assert.ok(fs.existsSync(f.path));
+    assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.partial')), []);
+  });
+
   it('a restore that fails without a change takes its copy away again and pushes none out; the next one goes', async (t) => {
     for (let i = 1; i < 4; i++) await copies.snapshotBeforeRestore(db, { now: new Date(`2026-02-0${i}T00:00:00Z`) });
     const was = files().map((f) => f.name);
@@ -123,7 +130,7 @@ describe('a restore that fails', () => {
     await assert.rejects(backup.restoreBackup(bad), (e) => e.code === 'invalid' && e.errors.length > 0 && !e.applied);
     const other = await copy(); other.data.peers = [{ name: 'x', public_key: 'k', allowed_ips: '10.8.0.9/32', private_key_encrypted: 'aa:bb:cc' }];
     await assert.rejects(backup.restoreBackup(other), (e) => e.code === 'other_key' && !e.applied);
-    for (const [key, rows] of [['peers', [null]], ['routes', [null]], ['settings', [null]], ['peers', ['k', 'k'].map((k, i) => ({ name: `x${i}`, public_key: k, allowed_ips: `10.8.0.${i + 9}/32` }))]]) { const f = await copy(); f.data[key] = rows; await assert.rejects(backup.restoreBackup(f), (e) => e.code === 'invalid' && !e.applied, key); }
+    for (const [key, rows] of [...['api_tokens', 'tags', 'gateway_meta', 'route_auth', 'rdp_routes', 'service_bundles', 'peer_groups', 'users', 'groups'].map((k) => [k, [null]]), ['peers', [null]], ['routes', [null]], ['settings', [null]], ['peers', ['k', 'k'].map((k, i) => ({ name: `x${i}`, public_key: k, allowed_ips: `10.8.0.${i + 9}/32` }))]]) { const f = await copy(); f.data[key] = rows; await assert.rejects(backup.restoreBackup(f), (e) => e.code === 'invalid' && !e.applied, key); }
     const sealed = await copy(); sealed.data.settings.push({ key: 'smtp_password_encrypted', value: 'aa:bb:cc' });
     await assert.rejects(backup.restoreBackup(sealed), (e) => e.code === 'other_key' && !e.applied);
     const mock = t.mock.method(require('../src/services/caddySync'), 'release', () => { throw new Error('probe'); });

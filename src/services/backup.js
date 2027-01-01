@@ -869,7 +869,8 @@ function validateBackup(backup) {
 
   if (errors.length > 0) return errors;
 
-  for (const [what, rows] of [['Peer', peers], ['Route', routes], ['Setting', settings], ['Webhook', webhooks]]) rows.forEach((r, i) => { if (!r || typeof r !== 'object') errors.push(`${what} #${i + 1}: cannot be read`); });
+  for (const [what, rows] of [['Peer', peers], ['Route', routes], ['Setting', settings], ['Webhook', webhooks],
+    ...['peer_groups', 'users', 'groups', 'api_tokens', 'tags', 'gateway_meta', 'route_auth', 'rdp_routes', 'service_bundles'].map((k) => [k, Array.isArray(backup.data[k]) ? backup.data[k] : []])]) rows.forEach((r, i) => { if (!r || typeof r !== 'object') errors.push(`${what} #${i + 1}: cannot be read`); });
   if (errors.length > 0) return errors;
   const keys = new Set();
 
