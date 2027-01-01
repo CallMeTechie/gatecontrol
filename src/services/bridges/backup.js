@@ -196,6 +196,13 @@ function status() {
 
 // ─── the part of a GateControl backup ──────────────────
 
+/** Should there be a snapshot by now? It is made at night, and only while messengers are on: the first night has to be over. */
+const FIRST_NIGHT_MS = 36 * 3600000;
+function due(rooms) {
+  if (!bridges().wanted().length) return false;
+  const since = Math.min(...rooms.map((r) => Date.parse(/Z|[+-]\d\d:?\d\d$/.test(String(r.created_at)) ? r.created_at : `${String(r.created_at).replace(' ', 'T')}Z`)).filter(Number.isFinite));
+  return Date.now() - since > FIRST_NIGHT_MS;
+}
 /**
  * data.bridges of a backup (async): the master key and the rooms always (once the bridges were ever on), the snapshot
  * when there is one — as a FileBase64Value of a hard link, so a snapshot taken over meanwhile does not mix in. The
@@ -225,7 +232,7 @@ async function exportPart() {
       const { FileBase64Value } = require('../../utils/jsonStream');
       part.snapshot = { id: s.id, at: s.at, bytes: s.bytes, iv: s.iv, tag: s.tag, key_enc: s.key_enc, data: new FileBase64Value(link, s.bytes) };
     } catch (err) { link = null; without = 'the snapshot could not be read'; logger.warn({ err: err.message }, 'bridges backup: snapshot not in this backup'); }
-  } else if (rooms.length) without = 'there is no snapshot yet';
+  } else if (due(rooms)) without = 'there is no snapshot yet';
   Object.defineProperty(part, 'without', { enumerable: false, value: without });
   Object.defineProperty(part, 'release', { enumerable: false, value: async () => { if (link) { const l = link; link = null; await fsp.rm(l, { force: true }); } } });
   return part;

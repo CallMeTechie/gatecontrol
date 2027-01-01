@@ -75,6 +75,34 @@ describe('a part that cannot be read', () => {
     assert.deepEqual(ids(await copy()), ['gc:bridges']);
   });
 
+  it('… and it is missing only once the first night with them is over, and while they are on', async (t) => {
+    const bridges = require('../src/services/bridges');
+    const sql = require('../src/db/connection').getDb();
+    const user = sql.prepare('SELECT id FROM users LIMIT 1').get().id;
+    let on = ['whatsapp'];
+    t.mock.method(bridges, 'masterKey', () => 'k'.repeat(32));
+    t.mock.method(bridges, 'wanted', () => on);
+    const room = (at) => { sql.prepare('DELETE FROM bridge_rooms').run(); sql.prepare("INSERT INTO bridge_rooms (room_id, ref, user_id, network, created_at, updated_at) VALUES ('!a:x', 'r1', ?, 'whatsapp', ?, ?)").run(user, at, at); };
+    room(new Date().toISOString());
+    assert.deepEqual(ids(await copy()), []);
+    room('2026-01-01 00:00:00');
+    assert.deepEqual(ids(await copy()), ['gc:bridges']);
+    on = [];
+    assert.deepEqual(ids(await copy()), []);
+    sql.prepare('DELETE FROM bridge_rooms').run();
+  });
+
+  it('what lies at the off-site targets stays as it is today', async () => {
+    const settings = require('../src/services/settings');
+    require('../src/services/peers').rewriteWgConfig = async () => {};
+    require('../src/services/routes').syncToCaddy = async () => {};
+    settings.set('backup.offsite.complete', '{"1":"gatecontrol-20260101-000000.gcbk"}');
+    const b = JSON.parse(JSON.stringify(await copy()));
+    settings.set('backup.offsite.complete', '{"1":"gatecontrol-20260202-000000.gcbk"}');
+    await backup.restoreBackup(b);
+    assert.equal(settings.get('backup.offsite.complete'), '{"1":"gatecontrol-20260202-000000.gcbk"}');
+  });
+
   it('a file says what it likes: only what there is, in our words', async () => {
     const b = await copy();
     b.plugins_incomplete = [{ id: 'gc:tags', name: '<b>x</b>', parts: 'x' }, { id: 'gc:erfunden', name: 'y' }, null];
