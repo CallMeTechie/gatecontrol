@@ -9,6 +9,7 @@ const { McpError } = require('../../errors');
 const place = require('./place');
 const web = require('../../web');
 const leads = require('./leads');
+const served = require('./served');
 const { same } = require('../../store');
 const { routeState, isPublic, linesOf, nameOf, written, to } = require('./webstate');
 const { mayTouch, inside, then, openWarnings, find, freePort, leadsHere, nameGoes, placeName, asMade, NOTE, ADDRESS } = require('./addresses')._parts;
@@ -143,6 +144,7 @@ module.exports = {
       await leads.notOwn(p.host, ctx);
       const x = newHost(p, ctx);
       const b = await ctx.call('POST /domains/:id/hosts', { params: { id: p.domain }, body: x.body });
+      await served();
       return { id: b.host.id, address: x.fqdn, visible: 'vpn', entries: x.entries.map((e) => ({ type: e.type, port: e.target_port, ...(e.listen_port ? { listen: Number(e.listen_port) } : {}) })) };
     },
   },
@@ -198,6 +200,7 @@ module.exports = {
       if (x.device) await leads.notOwn(p.host, ctx);
       if (anyOpen(x.next)) for (const n of x.after.filter((y) => !x.before.includes(y))) await leadsHere(n);
       await ctx.call('PUT /hosts/:id', { params: { id: p.id }, body: { ...(x.moves ? { subdomain: p.name } : {}), ...(x.device ? { lan_host: p.host } : {}), ...(x.note ? { description: p.note } : {}), ...(x.list ? { aliases: x.others } : {}), ...(x.mode ? { alias_mode: x.serve ? 'serve' : 'redirect' } : {}) } });
+      await served();
       return { id: p.id, changed: true };
     },
   },
@@ -221,7 +224,7 @@ module.exports = {
       };
     },
     reached: (p, now, before) => same(now.entries.map((e) => ({ ...e, sum: 0 })), before.entries.map((e) => ({ ...e, sum: 0, enabled: p.on }))),
-    call: ({ id, on }) => ({ params: { id }, body: { enabled: on } }), out: () => ({ changed: true }),
+    async run({ id, on }, now, ctx) { await ctx.call('PUT /hosts/:id/toggle', { params: { id }, body: { enabled: on } }); await served(); return { changed: true }; },
   },
   'hosts.follow_domain': {
     route: 'PUT /hosts/:id/gateway-override', area: 'outward', effect: 'change',
@@ -242,7 +245,7 @@ module.exports = {
         warnings: anyOf([...warnings(next), ...x.flatMap((y) => y.warnings), ...(anyOpen(next) ? ['open_elsewhere'] : []), 'no_way_back']),
       };
     },
-    call: ({ id }) => ({ params: { id }, body: { override: false } }), out: () => ({ changed: true }),
+    async run({ id }, now, ctx) { await ctx.call('PUT /hosts/:id/gateway-override', { params: { id }, body: { override: false } }); await served(); return { changed: true }; },
   },
   'hosts.add_entry': {
     route: 'POST /hosts/:id/entries', partial: true, area: 'outward', effect: 'change',
@@ -279,8 +282,11 @@ module.exports = {
     },
     isOver: (p) => p.kind !== 'web' && !find({ protocol: p.kind, listen: p.listen }).is,
     reached: (p, { is }) => !!is && asMade({ visible: is.external ? 'internet' : 'vpn' }, whereTo(p, { undo: true, access: {} }), is) && (getDb().prepare('SELECT bundle_id FROM routes WHERE id = ?').get(is.id) || {}).bundle_id === p.id,
-    call: (p) => ({ params: { id: p.id }, body: { type: p.kind === 'web' ? 'http' : p.kind, target_port: p.port, ...(p.kind === 'web' ? { backend_https: p.https === true } : { listen_port: String(p.listen), tls_mode: 'none' }), ...(p.note ? { description: p.note } : {}) } }),
-    out: (b) => ({ id: b.entry.id }),
+    async run(p, now, ctx) {
+      const b = await ctx.call('POST /hosts/:id/entries', { params: { id: p.id }, body: { type: p.kind === 'web' ? 'http' : p.kind, target_port: p.port, ...(p.kind === 'web' ? { backend_https: p.https === true } : { listen_port: String(p.listen), tls_mode: 'none' }), ...(p.note ? { description: p.note } : {}) } });
+      await served();
+      return { id: b.entry.id };
+    },
   },
   'hosts.delete': {
     route: 'DELETE /hosts/:id', area: 'outward', effect: 'hard', deletes: true,
@@ -302,7 +308,7 @@ module.exports = {
         lines: [['host', titleOf(is)], ...(is.domain ? zones().aliasFqdns(is.domain, is.aliases).map((n) => ['also_address', written(n)]) : []), ...everything({ ...is, entries: is.entries.map((e) => ({ ...e, names: [] })) })], warnings: ['all_goes', 'no_way_back'],
       };
     },
-    async run(p, { is }, ctx) { const b = await ctx.call('DELETE /hosts/:id', { params: { id: is.id } }); return { deleted: titleOf(is), ...(b.pending ? { not_finished: true } : {}) }; },
+    async run(p, { is }, ctx) { const b = await ctx.call('DELETE /hosts/:id', { params: { id: is.id } }); if (!b.pending) await served(); return { deleted: titleOf(is), ...(b.pending ? { not_finished: true } : {}) }; },
     reached: (p, now) => !now.is,
   },
 };
