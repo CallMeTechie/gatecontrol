@@ -185,7 +185,7 @@ async function saveAccess(id, body, who) {
   }
   if (!accesses.admin(who.userId)) throw new McpError('not_yours');
   const saved = accesses.save(plan, who.userId);
-  if (!plan.enabled) requests.cancel('off', saved);
+  if (!plan.enabled) { requests.cancel('off', saved); require('./cloudSignIn').sweep(); }
   for (const kind of [...(plan.enabled ? [] : [grants.FULL]), ...(plan.enabled && plan.areas.personal === 'ask' ? [] : KINDS)]) grants.endAll(plan.enabled ? 'area' : 'off', { accessId: saved, kind, who });
   notices.log(id === null ? 'mcp_access_created' : 'mcp_access_changed', `Access for Claude Code ${id === null ? 'created' : 'changed'}`,
     { accessId: saved, peerId: plan.peerId, account: plan.account, enabled: plan.enabled, areas: plan.areas, ...(plan.sees ? { sees: plan.sees } : {}), webDomain: plan.webDomain || null, userId: who.userId, method }, { ip: who.ip, severity: plan.asks ? 'warning' : 'info' });
@@ -197,6 +197,10 @@ async function saveAccess(id, body, who) {
 async function removeAccess(id, who, { close = false } = {}) {
   if (!store.revoke(id, Date.now())) throw new McpError('not_found');
   requests.cancel('off', id);
+  const a = store.access(id);
+  // the address goes as well: the next one is another
+  if (accesses.isCloud(a) && a.owner_user_id !== null) require('./cloudSignIn').close(a.owner_user_id);
+  require('./cloudSignIn').sweep();
   grants.endAll('off', { accessId: id, who });
   notices.log('mcp_access_removed', 'Access for Claude Code removed', { accessId: id, userId: who.userId }, { ip: who.ip });
   return close ? require('./web').closeAll(id) : [];
@@ -308,6 +312,7 @@ function stopAll(who) {
   const person = accesses.admin(who.userId);
   if (!accesses.stopped()) accesses.setStopped({ by: person ? person.name : null, at: Date.now() });
   const canceled = requests.cancel('stopped');
+  require('./cloudSignIn').stop();
   // „Wieder erlauben“ brings back the computers, never this: it begins anew with the sign-in of Claude
   for (const a of store.accesses()) if (accesses.isCloud(a)) store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
   grants.endAll('stopped', { who });
@@ -359,7 +364,7 @@ function start() {
   ends();
   if (!timer) {
     timer = setInterval(require('../../utils/loopStall').task('mcp.requests', () => {
-      try { require('./parts').sweep(); grants.tick(); requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
+      try { require('./parts').sweep(); grants.tick(); requests.tidy(); require('./cloudSignIn').sweep(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
       ends(); // by itself: nothing above may keep an address open
     }), TICK_MS);
     timer.unref();
@@ -380,6 +385,7 @@ function beforeRestore() {
   return () => {
     if (was && !accesses.stopped()) accesses.setStopped(was);
     for (const a of all) store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
+    require('./cloudSignIn').clear();
     requests.dropAll('restored');
     grants.endAll('restored');
     renumbered();

@@ -1,0 +1,83 @@
+'use strict';
+
+// The address of its own for Claude in the cloud (docs/feature-mcp-cloud.md „Anmeldung“): MCP, two documents that say how to
+// sign in, the keys. Whatever else is asked for under this name is not there, GateControl itself least of all. While it is
+// switched off this router does nothing, as if it did not exist. Nothing here has a session or a cookie.
+
+const express = require('express');
+const { mcpCloudLimiter, mcpCloudTokenLimiter } = require('../middleware/rateLimit');
+const signIn = require('../services/mcp/cloudSignIn');
+const protocol = require('../services/mcp/protocol');
+const store = require('../services/mcp/store');
+const logger = require('../utils/logger');
+const config = require('../../config/default');
+
+const router = express.Router({ caseSensitive: true, strict: true });
+const nothing = (res) => res.status(404).end();
+const manages = () => String(config.app.baseUrl).replace(/\/+$/, '');
+
+// issuer and resource are the same address: what is issued there is good for nothing else
+const DOCUMENTS = {
+  resource: (r) => ({ resource: r, authorization_servers: [r], bearer_methods_supported: ['header'], resource_name: 'GateControl' }),
+  server: (r, base) => ({
+    issuer: r, authorization_endpoint: `${manages()}/oauth/authorize`, token_endpoint: `${base}/oauth/token`, revocation_endpoint: `${base}/oauth/revoke`,
+    response_types_supported: ['code'], response_modes_supported: ['query'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'],
+    token_endpoint_auth_methods_supported: ['none'], revocation_endpoint_auth_methods_supported: ['none'], client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true,
+  }),
+};
+const document = (kind) => (req, res) => {
+  const r = signIn.known(req.params.path);
+  return r ? res.json(DOCUMENTS[kind](r, signIn.door().base)) : nothing(res);
+};
+router.use((req, res, next) => { res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); next(); });
+router.use(mcpCloudLimiter);
+router.get('/.well-known/oauth-protected-resource/mcp/:path', document('resource'));
+router.get('/.well-known/oauth-authorization-server/mcp/:path', document('server'));
+
+const form = express.urlencoded({ extended: false, limit: '8kb', parameterLimit: 20 });
+router.post('/oauth/token', mcpCloudTokenLimiter, form, (req, res) => {
+  const r = signIn.token({ ...(req.body || {}) });
+  return r.body ? res.status(r.status).json(r.body) : nothing(res);
+});
+router.post('/oauth/revoke', mcpCloudTokenLimiter, form, (req, res) => { signIn.revoke(req.body && req.body.token); return res.status(200).end(); });
+
+const json = express.json({ limit: '256kb' });
+router.post('/mcp/:path', (req, res, next) => {
+  const r = signIn.known(req.params.path);
+  if (!r) return nothing(res);
+  const m = /^Bearer (\S{1,200})$/i.exec(String(req.headers.authorization || ''));
+  req.cloudAccess = m ? signIn.accessOf(m[1], req.params.path) : null;
+  // the body is read only after this: nobody without a key makes this server read one
+  if (req.cloudAccess) return next();
+  return res.status(401).set('WWW-Authenticate', `Bearer resource_metadata="${signIn.door().base}/.well-known/oauth-protected-resource/mcp/${req.params.path}"${m ? ', error="invalid_token"' : ''}`)
+    .json({ jsonrpc: '2.0', error: { code: -32600, message: 'Unauthorized' } });
+}, json, async (req, res) => {
+  const access = req.cloudAccess;
+  try {
+    store.used(access.id);
+    const lang = require('../services/notify/text').userLang(access.owner_user_id);
+    // whoever closes the connection only stops waiting; what was laid out goes its way
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    const r = await protocol.handle(req.body, req.headers, { accessId: access.id, ip: null, lang, signal: gone.signal });
+    if (gone.signal.aborted) return undefined;
+    return r.body ? res.status(r.status).json(r.body) : res.status(r.status).end();
+  } catch (e) {
+    logger.error({ err: e.message, stack: e.stack }, 'mcp cloud: request failed');
+    return res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' } });
+  }
+});
+router.all('/mcp/:path', (req, res) => (signIn.known(req.params.path) ? res.status(405).set('Allow', 'POST').end() : nothing(res)));
+router.use((req, res) => nothing(res));
+router.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  const theirs = err && err.status >= 400 && err.status < 500;
+  if (!theirs) logger.error({ err: err && err.message }, 'mcp cloud: failed');
+  return res.status(theirs ? err.status : 500).end();
+});
+
+/** Under its own name only, and then nothing behind it is reached any more. */
+module.exports = (req, res, next) => {
+  const d = signIn.door();
+  const names = [req.headers.host, req.headers['x-forwarded-host']].map((h) => String(h || '').toLowerCase().replace(/:\d+$/, ''));
+  return d && names.includes(d.domain) ? router(req, res, next) : next();
+};

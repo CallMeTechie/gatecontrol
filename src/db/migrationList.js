@@ -5484,6 +5484,52 @@ const migrations = [
     sql: 'ALTER TABLE mcp_accesses ADD COLUMN sees TEXT;',
     detect: (db) => hasColumn(db, 'mcp_accesses', 'sees'),
   },
+  {
+    version: 200,
+    name: 'mcp_cloud_sign_in',
+    // How Claude in the cloud gets in (services/mcp/cloudSignIn.js): the one row of the door (its own name, switched on when),
+    // the address of a person while she lets Claude in, codes and pairs of keys, of both only the hash. In no backup.
+    sql: `
+      CREATE TABLE IF NOT EXISTS mcp_cloud (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        domain TEXT NOT NULL,
+        on_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS mcp_cloud_links (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        path TEXT NOT NULL UNIQUE,
+        passkey_id INTEGER NOT NULL,
+        until INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mcp_cloud_codes (
+        hash TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        passkey_id INTEGER NOT NULL,
+        person_basis TEXT NOT NULL,
+        sees TEXT NOT NULL,
+        challenge TEXT NOT NULL,
+        made_at INTEGER NOT NULL,
+        used_at INTEGER,
+        access_id INTEGER REFERENCES mcp_accesses(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS mcp_cloud_tokens (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        prev INTEGER,
+        access_hash TEXT NOT NULL UNIQUE,
+        refresh_hash TEXT NOT NULL UNIQUE,
+        issued_at INTEGER NOT NULL,
+        access_until INTEGER NOT NULL,
+        refresh_until INTEGER NOT NULL,
+        seen_at INTEGER,
+        spent_at INTEGER,
+        dead_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_mcp_cloud_tokens_prev ON mcp_cloud_tokens(prev);
+      ALTER TABLE mcp_accesses ADD COLUMN cloud_path TEXT;`,
+    detect: (db) => hasColumn(db, 'mcp_accesses', 'cloud_path') && ['mcp_cloud', 'mcp_cloud_links', 'mcp_cloud_codes', 'mcp_cloud_tokens'].every((t) => tableExists(db, t)),
+  },
 ];
 
 module.exports = { migrations };

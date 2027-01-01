@@ -6,7 +6,7 @@ Claude in der Claude-App und in Cloud-Sitzungen benutzt den MCP-Zugang über das
 |---|---|---|
 | 1 | Zugang ohne Rechner (`kind = 'cloud'`, Migration 198) und seine Regeln. Noch kein Weg, einen anzulegen, und kein Eingang | **vorhanden** |
 | 2 | „Nachsehen“ je Abschnitt (`services/mcp/cloud.js`, Migration 199) und eigene Werkzeuge | **vorhanden** |
-| 3 | Anmeldung (OAuth 2.1), Schlüssel, Zustimmungsseite, noch nicht erreichbar | geplant |
+| 3 | Anmeldung (OAuth 2.1), Schlüssel, Zustimmungsseite (`cloudSignIn.js`, `routes/mcpCloud.js`, Migration 200), noch nicht erreichbar | **vorhanden** |
 | 4 | Eigener Name im Webserver, Einschalten, Liste der Zugänge | geplant |
 | 5 | Ändern: festgelegter Passkey, Hinweis auf der Seite der Anfrage | geplant |
 
@@ -46,6 +46,32 @@ Der Bereich `read` bleibt für diesen Zugang aus. An seine Stelle treten fünf A
 - Höchstens 200 Abfragen je Stunde (im VPN 600).
 - Ein Abschnitt kommt nur mit dem festgelegten Passkey dazu und geht ohne Bestätigung weg.
 - **Werkzeuge:** ohne `gc_web_address`, mit eigener Anleitung für das Modell. `gc_find` und `gc_describe` nennen nur, was es für diesen Zugang gibt.
+
+## Anmeldung (Teil 3)
+
+Code: `services/mcp/cloudSignIn.js`, `routes/mcpCloud.js`, Seite `/settings/mcp/connect/<Nummer>` (`claude-connect.js`). Solange in `mcp_cloud` nichts eingeschaltet ist, gibt es nichts davon; einschalten lässt es sich noch nicht.
+
+**Eigener Name.** Unter ihm gibt es nur diese Wege, alles andere ist 404, auch GateControl selbst:
+
+| Weg | Inhalt |
+|---|---|
+| `POST /mcp/<Kennung>` | MCP, nur mit Schlüssel. Ohne: 401 mit dem Verweis auf die Auskunft |
+| `GET /.well-known/oauth-protected-resource/mcp/<Kennung>` | Auskunft nach RFC 9728 |
+| `GET /.well-known/oauth-authorization-server/mcp/<Kennung>` | Auskunft nach RFC 8414 |
+| `POST /oauth/token`, `POST /oauth/revoke` | Schlüssel holen, zurückgeben |
+
+`GET /oauth/authorize` liegt auf der Adresse der Verwaltung, denn dort meldet sich die Person an.
+
+**Ablauf.** Die Person öffnet für 30 Minuten (`open`) und legt dabei ihren Passkey fest. Sie bekommt eine Adresse mit zufälliger Kennung (26 Zeichen). Claude schickt ihren Browser zu `/oauth/authorize`, sie sieht die Zustimmungsseite, wählt die Abschnitte und bestätigt mit genau diesem Passkey. Danach ist das Fenster zu.
+
+- **Ein Client:** die Kennung und die Rückadresse, die Anthropic veröffentlicht, fest im Code. Keine Registrierung, nichts wird dafür aus dem Netz geholt. Passt etwas nicht, gibt es dieselbe Seite wie für eine Adresse, die es nicht gibt, und keinen Weg zurück.
+- **Nur für die Person**, der die Adresse gehört. Andere, auch Administratoren, bekommen `not_found`.
+- **Code:** 60 Sekunden, einmal, mit PKCE (`S256`). Auch ein falscher Versuch verbraucht ihn. Kommt ein benutzter wieder, endet der Zugang.
+- **Schlüssel** (`gcc_`): 15 Minuten, nur unter der eigenen Kennung. Die übrige API und `/mcp` im VPN kennen ihn nicht.
+- **Auffrischung** (`gcr_`): bei jeder Benutzung ein neues Paar, 14 Tage ohne Benutzung, nie länger als der Zugang. Kommt ein verbrauchter wieder, geht der Zugang aus, und die Person hört davon (`reused`). Ausnahme: Ging die Antwort verloren, gibt es sie binnen 30 Sekunden einmal neu, solange das neue Paar unbenutzt ist.
+- Gespeichert werden nur Prüfsummen. Keine der Tabellen steht in einer Sicherung.
+
+**Alles ungültig** macht: ausschalten, entfernen (dann ist auch die Kennung weg), „Alles stoppen“, eine geänderte Anmeldung, und eine eingespielte Sicherung. Nach ihr ist auch der Eingang aus.
 
 ## Ende
 

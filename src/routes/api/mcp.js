@@ -24,6 +24,7 @@ const { requireAdminSession, requirePerson } = require('../../middleware/auth');
 const { mcpDecisionLimiter } = require('../../middleware/rateLimit');
 const { personId } = require('../../utils/principal');
 const mcp = require('../../services/mcp');
+const cloudSignIn = require('../../services/mcp/cloudSignIn');
 const logger = require('../../utils/logger');
 
 const router = Router();
@@ -95,6 +96,12 @@ router.post('/requests/:id/reject', answer((req) => { mcp.reject(String(req.para
 
 router.post('/requests/:id/behind-sign-in', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.behindSignIn(String(req.params.id), who(req)) }), 201));
 router.post('/requests/:id/undo', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.undo(String(req.params.id), who(req)) }), 201));
+
+// Claude in the cloud wants to be let in (docs/feature-mcp-cloud.md „Anmeldung“): only the person whose address it is
+router.get('/cloud/connect/:ticket', answer((req) => ({ ask: cloudSignIn.view(String(req.params.ticket), who(req)) })));
+router.post('/cloud/connect/:ticket/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await cloudSignIn.begin(String(req.params.ticket), body(req), who(req)))));
+router.post('/cloud/connect/:ticket/agree', mcpDecisionLimiter, answer(async (req) => cloudSignIn.agree(String(req.params.ticket), body(req), taken(req))));
+router.post('/cloud/connect/:ticket/refuse', answer((req) => cloudSignIn.refuse(String(req.params.ticket), who(req))));
 
 router.post('/stop', answer((req) => { mcp.stopAll(who(req)); return mcp.overview(personId(req)); }));
 router.post('/resume/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginResume(who(req)))));
