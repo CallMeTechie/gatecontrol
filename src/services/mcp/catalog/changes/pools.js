@@ -64,6 +64,8 @@ function fits(mode, spread, had = null) {
 }
 const licensed = () => { if (!license().hasFeature('gateway_pools')) throw new McpError('license_limit'); };
 const offline = (list) => (list.some((id) => !online(id)) ? ['pool_gateway_offline'] : []);
+/** Several of them update themselves right now: that began before they took over for each other. */
+const busy = (list) => (list.filter(require('../../../gatewayUpdateOrder').updating).length > 1 ? ['pool_updating'] : []);
 const made = (p) => ({ name: p.name, mode: p.mode, ...(p.spread ? { spread: p.spread } : {}), back_after: p.back, ...(p.message ? { message: p.message } : {}), ...(p.gateways.length ? { gateways: p.gateways.join(',') } : {}) });
 const like = (a, b) => JSON.stringify(made(a)) === JSON.stringify(made(b));
 const wanted = (p) => ({ name: p.name, mode: p.mode, spread: p.spread || null, back: p.back_after, message: p.message || null, gateways: numbers(p.gateways) });
@@ -101,7 +103,7 @@ module.exports = {
         warnings: list.length > 1 ? ['pool_one_home'] : ['pool_alone'], undo: { function: 'pools.dissolve', params: { name: p.name } },
       };
     },
-    notes: (p) => offline(numbers(p.gateways)),
+    notes: (p) => [...offline(numbers(p.gateways)), ...busy(numbers(p.gateways))],
     async run(p, now, ctx) {
       const b = await ctx.call('POST /gateway-pools', { body: { name: p.name, mode: p.mode, ...(p.spread ? { lb_policy: p.spread } : {}), failback_cooldown_s: p.back_after, outage_message: p.message || null }, bare: true });
       const list = numbers(p.gateways);
@@ -162,7 +164,7 @@ module.exports = {
         undo: { function: 'pools.gateways', params: { pool: p.pool, gateways: now.gateways.join(',') } },
       };
     },
-    notes: (p) => offline(numbers(p.gateways)),
+    notes: (p) => [...offline(numbers(p.gateways)), ...busy(numbers(p.gateways))],
     reached: (p, now) => numbers(p.gateways).join() === now.gateways.join(),
     async run(p, now, ctx) { await told(ctx, 'PUT /gateway-pools/:id/members', { params: { id: p.pool }, body: { members: order(numbers(p.gateways)) } }); return { changed: true }; },
   },

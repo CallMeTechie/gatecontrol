@@ -16,7 +16,7 @@
 //                            { device: names.deviceOf(id) }, so that a name Claude gave it stands beside the old one undo: { function, params } leads back
 //                            claims: ['name:…'] what two steps of one request must not both take
 //                            did: [word of mcp.did.*, { values of its .sum }], for the log; mcp.ask.* is the title it is asked with
-//   call(params, now)        → { params, body, bare? } for the endpoint; bare: it answers with the thing itself or with nothing, without `ok`
+//   call(params, now)        → { params, body, bare? } for the endpoint; bare: it answers with the thing itself, or with nothing (204), without `ok`
 //   run(params, now, ctx)    instead of call, when it takes several steps; ctx.call(route, { params, body }) is an endpoint
 //   clean(params, ctx)       the same in one spelling, throws McpError params. ctx.undo: it leads back, take it as it is
 //   notFrom(params)          numbers of devices nobody may confirm it from: it would cut off their own way back
@@ -145,7 +145,7 @@ function functionOf(id, e) {
           if (x instanceof McpError && ['timeout', 'too_large'].includes(x.code)) x.finished = finished;
           throw x;
         }
-        if (r.status >= 200 && r.status <= 299 && ((r.body && r.body.ok === true) || given.bare)) return r.body;
+        if (r.status >= 200 && r.status <= 299 && ((r.body && r.body.ok === true) || (given.bare && (r.status === 204 || (r.body && typeof r.body === 'object' && r.body.ok !== false))))) return r.body;
         // refused and taken back, but the web server may still run it
         if (r.body && r.body.web_server === 'putting_back') throw new McpError('putting_back');
         // the text of the error stays here: it may quote what is stored

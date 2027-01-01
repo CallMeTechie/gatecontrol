@@ -86,6 +86,12 @@ steht oder du ihm Zugriff auf Zeit gegeben hast.
 - **Verbund auflösen:** Führen Webadressen darüber, hängen sie danach an einem einzigen
   Gateway. Das lässt sich nicht zurücknehmen.
 - **Port eines Gateways:** Ändere ihn nur, wenn er am Gateway selbst genauso eingestellt ist.
+  Alle Webadressen des Gateways landen bei dem Programm, das an diesem Port läuft.
+
+#### „Das Gateway hat nicht geantwortet“
+
+Das Update kann trotzdem laufen. Starte es nicht noch einmal, sondern sieh nach ein paar
+Minuten auf der Seite „Gateways“ nach, welche Version dort steht.
 
 ### Im Heimnetz
 

@@ -5,9 +5,6 @@
 
 const { getDb } = require('../db/connection');
 
-/** Accepted by the endpoint and not written down yet: telling a gateway takes some seconds. */
-const starting = new Set();
-
 /** The gateways that take over for this one → [id], sorted. */
 function partnersOf(id) {
   const n = Number(id);
@@ -17,7 +14,6 @@ function partnersOf(id) {
 
 /** Is an update on there? Also when it says it is done, until it takes over again (at most UPDATE_TIMEOUT_MS). */
 function updating(id) {
-  if (starting.has(Number(id))) return true;
   const g = getDb().prepare('SELECT alive, last_health, update_request_id, update_requested_at, update_target_version FROM gateway_meta WHERE peer_id = ?').get(id);
   if (!g || !g.update_request_id) return false;
   const gateways = require('./gateways');
@@ -33,7 +29,10 @@ function busyPartner(id) {
   return x === undefined ? null : getDb().prepare('SELECT id, name FROM peers WHERE id = ?').get(x);
 }
 
-/** From here on this one counts as updating → function that ends it, once it is written down or did not work. */
-function begin(id) { starting.add(Number(id)); return () => starting.delete(Number(id)); }
+/** Is one of those that take over at work right now? Else nobody does while this one updates itself. */
+function hasReserve(id) {
+  const q = getDb().prepare('SELECT 1 FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id WHERE gm.peer_id = ? AND gm.alive = 1 AND p.enabled = 1');
+  return partnersOf(id).some((x) => !!q.get(x));
+}
 
-module.exports = { partnersOf, updating, busyPartner, begin };
+module.exports = { partnersOf, updating, busyPartner, hasReserve };

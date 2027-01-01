@@ -170,6 +170,7 @@ const STEP = {
   no_certificate: 'There was no certificate for the name in time.',
   login_not_held: 'It could not be made sure that the login holds, so the address was closed again.',
   gateway_silent: 'It is stored, but a gateway did not confirm it in time, so the old state may still hold for the web addresses. Tell the person to look at the group.',
+  gateway_no_answer: 'The gateway did not answer, but the update may be running all the same. Do not start it again; look at gateways.list (update_state) in a few minutes.',
   not_served: 'It is stored, but the web server did not take it over yet, so the old state may still hold. GateControl keeps trying; tell the person.',
   login_not_sure: 'The sign-in is stored, but it could not be made sure that it holds. Tell the person to open the address and look.',
   putting_back: 'The web server did not take it, and GateControl is putting the old state back. Until then the change may still hold; tell the person.',

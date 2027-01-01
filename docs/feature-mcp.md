@@ -378,11 +378,13 @@ Alles fragt immer, auch im Vollzugriff. Bereich „Geräte und Gateways“.
 | `gateways.down_after`, `gateways.port` | alte Werte |
 
 - **Nie zwei zugleich** (`services/gatewayUpdateOrder.js`): Solange ein Gateway desselben Verbunds oder Heimnetzes ein Update macht oder danach noch nicht wieder arbeitet, lehnt `POST /gateways/:id/update` ab (`409 partner_updating`), für Claude und für die Seite. Nach `UPDATE_TIMEOUT_MS` (15 Minuten) zählt es nicht mehr.
-  Geprüft wird beim Vorlegen, direkt vor dem Ausführen und im Endpunkt selbst, auch während er noch auf die Antwort des Gateways wartet.
+  Geprüft wird beim Vorlegen, direkt vor dem Ausführen und im Endpunkt selbst. Vermerkt wird das Update in der Datenbank, bevor das Gateway davon erfährt; es gilt also auch nach einem Neustart.
+- **Keine Antwort:** Stand die Verbindung schon, kann das Update laufen. Dann bleibt es vermerkt, der Endpunkt sagt `reason: 'no_answer'` und die Anfrage endet mit `needs_attention` (`gateway_no_answer`). Hat das Gateway sicher nichts bekommen oder abgelehnt, steht alles wieder wie vorher (`unreachable`, `cooldown`).
 - **Die Seite nennt** Version vorher und nachher, wer einspringt, ob das Gateway die Adressen vergibt und ob das Internet zu Hause fehlen kann (`gatewayGoesOn`). Ob ein Gateway gerade erreichbar ist, steht als Hinweis da und gehört nicht zum Prüfwert.
 - **Verbund mit Mitgliedern** entsteht ganz oder gar nicht. Bestätigt ein Gateway die neuen Einstellungen nicht in 10 Sekunden, ist es gespeichert, aber `needs_attention` (`gateway_silent`); zurücknehmen geht.
 - **Weiterleitungen** kommen einzeln in einen Verbund, mit `addresses.*` und `hosts.*` (`group`). Die Sammelaktion `migrate-routes` und die einzelnen Endpunkte für Mitglieder sind `covered`.
-- **Port:** GateControl stellt ihn nur bei sich um.
+- **Port:** GateControl stellt ihn nur bei sich um. Der Port der Gateway-Verwaltung und Ports bekannter anderer Dienste werden abgelehnt (`services/gatewayPort.js`), auch auf der Seite und beim Anlegen.
+- **`bare`** (Endpunkte ohne `ok`): Als erledigt zählt eine Antwort mit Inhalt ohne `ok: false` oder Status 204.
 
 ### Webadressen und Hosts (F2)
 

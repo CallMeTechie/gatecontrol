@@ -12,7 +12,7 @@ const HOME = '10.8.0.40';
 const DAY = '2026-07-28';
 const META = { 'io.modelcontextprotocol/protocolVersion': DAY, 'io.modelcontextprotocol/clientCapabilities': {} };
 const silent = new Set();
-let w, kim, access, key, pool, gws, a, b, c, told, notify, n = 0, g = 0;
+let w, kim, access, key, pool, gws, a, b, c, told, notify, tell, n = 0, g = 0;
 
 const gc = async (name, args = {}) => {
   const r = await supertest(w.app).post('/mcp').set({ 'X-Forwarded-For': HOME, Authorization: `Bearer ${key}`, 'MCP-Protocol-Version': DAY, 'Mcp-Method': 'tools/call', 'Mcp-Name': name })
@@ -38,6 +38,7 @@ const group = (name) => { const p = pool.listPools().find((x) => x.name === name
 const make = (name, list, mode = 'failover') => { const id = Number(pool.createPool({ name, mode, lb_policy: mode === 'failover' ? null : 'round_robin', failback_cooldown_s: 60 })); list.forEach((x, i) => pool.addMember(id, x, i + 1)); return id; };
 const route = (domain, id) => Number(w.db.prepare("INSERT INTO routes (domain, target_ip, target_port, target_kind, target_pool_id, target_lan_host, target_lan_port, enabled, route_type) VALUES (?, '', 80, 'gateway', ?, '192.0.2.9', 80, 1, 'http')").run(domain, id).lastInsertRowid);
 const says = (id, t = {}, alive = 1) => w.db.prepare('UPDATE gateway_meta SET last_health = ?, alive = ?, last_seen_at = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { gateway_version: '1.0.0', state_dir_writable: true, ...t } }), alive, Date.now(), id);
+const mark = (id) => w.db.prepare('SELECT update_request_id AS r, update_requested_at AS at, update_target_version AS "to", update_failure AS f FROM gateway_meta WHERE peer_id = ?').get(id);
 const logged = (type) => w.db.prepare('SELECT COUNT(*) AS n FROM activity_log WHERE event_type = ?').get(type).n;
 
 before(async () => {
@@ -46,6 +47,7 @@ before(async () => {
   const gateways = require('../src/services/gateways');
   // a gateway that answers says at once which settings it has
   gateways.notifyConfigChanged = async (id) => { if (!silent.has(id)) w.db.prepare('UPDATE gateway_meta SET last_config_hash = ? WHERE peer_id = ?').run(gateways.computeConfigHash(id), id); };
+  tell = gateways.notifySelfUpdate;
   gateways.notifySelfUpdate = (id, x) => notify(id, x);
   require('../src/services/caddyConfig').syncToCaddy = async () => {};
   require('../src/services/gatewayRelease').getLatestVersion = () => '1.2.0';
@@ -76,6 +78,8 @@ describe('groups of gateways', () => {
       assert.equal(stageOf(all.get(f), { ...defaults(), devices: 'alone' }, true), 'ask', f);
       for (const l of ['de', 'en']) assert.ok(all.get(f)[l]);
     }
+    for (const f of ['pools.dissolve', 'gateways.update', 'gateways.port']) assert.equal(all.get(f).effect, 'hard', f);
+    assert.equal(all.get('pools.dissolve').deletes, true);
   });
 
   it('made with its gateways in their order, and dissolved to take it back', async () => {
@@ -245,6 +249,79 @@ describe('the software of a gateway', () => {
     assert.equal(told.length, 1);
   });
 
+  it('written down before the gateway is told, so a restart in between does not forget it', async () => {
+    make('Zuhause', [a, b]);
+    let then;
+    notify = async (id) => { then = mark(id); return { ok: true, queued: true }; };
+    await kim.post(`/api/v1/gateways/${a}/update`).expect(200);
+    assert.ok(then.r);
+    assert.deepEqual(mark(a), then);
+  });
+
+  it('no answer in time: it may be running, so the partner waits and everybody is told', async () => {
+    make('Zuhause', [a, b]);
+    let got = 0;
+    // the real one, to a gateway that takes the request and hangs up
+    const srv = require('node:http').createServer((q) => { q.resume(); q.on('end', () => { got += 1; q.socket.destroy(); }); });
+    await new Promise((r) => { srv.listen(0, '127.0.0.1', r); });
+    w.db.prepare("UPDATE peers SET allowed_ips = '127.0.0.1/32' WHERE id = ?").run(a);
+    w.db.prepare('UPDATE gateway_meta SET api_port = ? WHERE peer_id = ?').run(srv.address().port, a);
+    notify = tell;
+    const d = await yes(await change('gateways.update', { id: a }));
+    assert.deepEqual([got, d.state, d.code || d.steps[0].code], [1, 'needs_attention', 'failed'], JSON.stringify(d));
+    const r = (await kim.get(`/api/v1/mcp/requests/${d.request}`)).body.request;
+    assert.equal(r.steps[0].code, 'gateway_no_answer');
+    for (const l of ['de', 'en']) assert.ok(require(`../src/i18n/${l}.json`)['mcp.ui.reason.gateway_no_answer']);
+    assert.equal((await kim.post(`/api/v1/gateways/${b}/update`)).body.code, 'partner_updating');
+    // the page
+    w.db.prepare('UPDATE gateway_meta SET update_request_id = NULL').run();
+    assert.deepEqual((await kim.post(`/api/v1/gateways/${a}/update`)).body, { ok: true, queued: false, reason: 'no_answer' });
+    assert.equal((await kim.post(`/api/v1/gateways/${b}/update`)).body.code, 'partner_updating');
+    srv.close();
+    // nobody listens there: nothing began, and what was noted before is back
+    w.db.prepare("UPDATE gateway_meta SET update_request_id = NULL, update_requested_at = NULL, update_target_version = NULL, update_failure = 'x' WHERE peer_id = ?").run(a);
+    assert.deepEqual((await kim.post(`/api/v1/gateways/${a}/update`)).body, { ok: true, queued: false, reason: 'unreachable' });
+    assert.deepEqual(mark(a), { r: null, at: null, to: null, f: 'x' });
+  });
+
+  it('what the gateway answers: an error of its own may mean anything, a refusal means no', async () => {
+    let status = 200;
+    const srv = require('node:http').createServer((q, res) => { q.resume(); q.on('end', () => { res.writeHead(status); res.end('{}'); }); });
+    await new Promise((r) => { srv.listen(0, '127.0.0.1', r); });
+    w.db.prepare("UPDATE peers SET allowed_ips = '127.0.0.1/32' WHERE id = ?").run(a);
+    w.db.prepare('UPDATE gateway_meta SET api_port = ? WHERE peer_id = ?').run(srv.address().port, a);
+    for (const [code, ok, unsure] of [[200, true, undefined], [401, false, undefined], [500, false, true]]) { status = code; const x = await tell(a, { request_id: 'x' }); assert.deepEqual([x.ok, x.unsure], [ok, unsure], String(code)); }
+    srv.close();
+  });
+
+  it('the same home without a pool counts too, and it is said when nobody is there to take over', async () => {
+    const home = require('../src/services/homeNetwork');
+    const real = home.homeOf;
+    home.homeOf = (id) => (id === a ? [a, b] : id === b ? [a, b] : [id]);
+    try {
+      assert.ok((await texts(await change('gateways.update', { id: a }))).lines.includes(`update_partner pi-${g - 1}`));
+      await kim.post(`/api/v1/gateways/${a}/update`).expect(200);
+      assert.equal((await kim.post(`/api/v1/gateways/${b}/update`)).body.code, 'partner_updating');
+      assert.ok(JSON.stringify(await change('gateways.update', { id: a })).includes('"updating"'));
+    } finally { home.homeOf = real; }
+    const reserve = async (id) => (await kim.get('/api/v1/gateways')).body.gateways.find((x) => x.peer_id === id).update_reserve;
+    make('Andere', [b, c]);
+    w.db.prepare('UPDATE gateway_meta SET update_request_id = NULL').run();
+    assert.deepEqual([await reserve(a), await reserve(b)], [false, true]);
+    says(c, {}, 0);
+    assert.equal(await reserve(b), false);
+    const r = await change('gateways.update', { id: b });
+    const shown = (await kim.get(`/api/v1/mcp/requests/${r.request}`)).body.request;
+    assert.ok(shown.notes.some((x) => (x.word || x) === 'update_no_reserve'), JSON.stringify(shown.notes));
+  });
+
+  it('a group of gateways that are at it already: it is said', async () => {
+    for (const id of [a, b]) await kim.post(`/api/v1/gateways/${id}/update`).expect(200);
+    const notes = async (r) => (await kim.get(`/api/v1/mcp/requests/${r.request}`)).body.request.notes.map((x) => x.word || x);
+    assert.deepEqual(await notes(await change('pools.create', { name: 'Neu', mode: 'failover', back_after: 60, gateways: `${a},${b}` })), ['pool_updating']);
+    assert.deepEqual(await notes(await change('pools.create', { name: 'Neu', mode: 'failover', back_after: 60, gateways: `${a},${c}` })), []);
+  });
+
   it('it did not reach the gateway: failed, and the partner is free', async () => {
     make('Zuhause', [a, b]);
     notify = async () => ({ ok: false });
@@ -280,5 +357,34 @@ describe('the software of a gateway', () => {
     assert.deepEqual([p.state, port()], ['done', 8181]);
     assert.equal((await yes(await undo(p))).state, 'done');
     assert.equal(port(), was);
+  });
+
+  it('a port that is in use for something else is refused: for Claude, on the page and when a gateway is made', async () => {
+    const { api } = w.db.prepare('SELECT api_port AS api FROM gateway_meta WHERE peer_id = ?').get(a);
+    for (const [port, code] of [[api, 'management_port'], [22, 'system_port']]) {
+      assert.ok(JSON.stringify(await change('gateways.port', { id: a, port })).includes(`"${code}"`), code);
+      const r = await kim.patch(`/api/v1/peers/${a}/proxy-port`, { proxy_port: port });
+      assert.deepEqual([r.status, r.body.code], [400, code]);
+      const made = await kim.post('/api/v1/peers', { name: 'neu-gw', is_gateway: true, api_port: api, proxy_port: port });
+      assert.deepEqual([made.status, made.body.code], [400, code]);
+      for (const l of ['de', 'en']) assert.ok(require(`../src/i18n/${l}.json`)[`error.peers.${code}`]);
+    }
+    assert.deepEqual((await texts(await change('gateways.port', { id: a, port: 18080 }))).warnings, ['port_gets_all', 'port_both']);
+  });
+});
+
+describe('an endpoint without `ok`', () => {
+  it('counts as done only when it says something, or says 204', async () => {
+    const entry = require('../src/services/mcp/catalog/changes').get('pools.gateways');
+    const dispatch = require('../src/services/mcp/dispatch');
+    const real = dispatch.call;
+    const id = make('Zuhause', [a, b]);
+    try {
+      for (const [status, body, good] of [[200, { id: 1 }, true], [204, null, true], [200, { ok: false }, false], [200, null, false], [302, null, false]]) {
+        dispatch.call = async () => ({ status, body });
+        const run = entry.apply({ pool: id, gateways: `${b},${a}` }, { access: { id: access.id }, userId: kim.id });
+        if (good) assert.deepEqual(await run, { changed: true }); else await assert.rejects(run, { code: 'failed' }, `${status} ${JSON.stringify(body)}`);
+      }
+    } finally { dispatch.call = real; }
   });
 });

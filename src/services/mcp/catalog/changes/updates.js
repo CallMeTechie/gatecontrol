@@ -9,7 +9,7 @@ const { no, gateway, is, online } = require('./homekit');
 const served = require('./served');
 
 const ID = { type: 'id', say: 'Number of the gateway (peer_id) from gateways.list' };
-const meta = (id) => getDb().prepare('SELECT kind, last_health, proxy_port, update_failure, update_request_id, update_requested_at, update_target_version FROM gateway_meta WHERE peer_id = ?').get(id);
+const meta = (id) => getDb().prepare('SELECT kind, last_health, proxy_port, api_port, update_failure, update_request_id, update_requested_at, update_target_version FROM gateway_meta WHERE peer_id = ?').get(id);
 const telemetry = (m) => { try { return (JSON.parse(m.last_health || '{}') || {}).telemetry || {}; } catch { return {}; } };
 const gateways = () => require('../../../gateways');
 const latest = () => gateways()._normalizeTargetVersion(require('../../../gatewayRelease').getLatestVersion());
@@ -40,12 +40,15 @@ module.exports = {
         warnings: ['update_away', ...(now.does.includes('dhcp') ? ['update_dhcp'] : []), ...(home ? ['update_internet'] : []), ...(now.partners.length ? ['update_one_by_one'] : ['update_alone'])],
       };
     },
+    // it may be at it all the same, and that is not in state()
+    unseen: (e) => !e || e.code === 'gateway_no_answer',
     notes(p) {
       const others = require('../../../gatewayUpdateOrder').partnersOf(p.id);
       return [...(online(p.id) ? [] : ['update_offline']), ...(others.length && !others.some(online) ? ['update_no_reserve'] : [])];
     },
     async run({ id }, now, ctx) {
       const b = await ctx.call('POST /gateways/:id/update', { params: { id } });
+      if (b.reason === 'no_answer') throw new McpError('gateway_no_answer');
       if (b.queued !== true) throw new McpError('failed', { reason: b.reason === 'cooldown' ? 'cooldown' : 'unreachable' });
       return { started: true, to: now.to, result: 'gateways.list (update_state), in a few minutes. Until it is done, no gateway of the same group or home can be updated.' };
     },
@@ -79,8 +82,10 @@ module.exports = {
     state({ id }) { const g = gateway(id); return { name: g.name, port: meta(id).proxy_port, behind: require('./behind').behind(id).routes }; },
     plan(p, now) {
       if (now.port === p.port) throw new McpError('no_change');
+      const not = require('../../../gatewayPort').refusal(p.port, meta(p.id).api_port);
+      if (not) throw no('port', not);
       const n = now.behind.length;
-      return { target: `gateway_port:${p.id}`, did: ['gateway_port', { device: now.name, n: p.port }], lines: [line(p.id), ['port_was', String(now.port ?? '–')], ['port_is', String(p.port)], ...(n ? [['behind', { word: n === 1 ? 'addresses_1' : 'addresses_n', n }, 'warn']] : [])], warnings: ['port_both'], undo: now.port ? { function: 'gateways.port', params: { id: p.id, port: now.port } } : null };
+      return { target: `gateway_port:${p.id}`, did: ['gateway_port', { device: now.name, n: p.port }], lines: [line(p.id), ['port_was', String(now.port ?? '–')], ['port_is', String(p.port)], ...(n ? [['behind', { word: n === 1 ? 'addresses_1' : 'addresses_n', n }, 'warn']] : [])], warnings: ['port_gets_all', 'port_both'], undo: now.port ? { function: 'gateways.port', params: { id: p.id, port: now.port } } : null };
     },
     reached: (p, now) => now.port === p.port,
     async run(p, now, ctx) { const b = await ctx.call('PATCH /peers/:id/proxy-port', { params: { id: p.id }, body: { proxy_port: p.port } }); if (now.behind.length) await served(); return { port: b.proxy_port }; },

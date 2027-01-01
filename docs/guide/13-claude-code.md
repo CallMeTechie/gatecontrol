@@ -84,7 +84,13 @@ access for a while.
   “Update” yourself.
 - **Dissolving a group:** web addresses that lead through it depend on a single gateway
   afterwards. This cannot be taken back.
-- **Port of a gateway:** only change it when it is set the same way at the gateway itself.
+- **Port of a gateway:** only change it when it is set the same way at the gateway itself. All web
+  addresses of the gateway lead to the program that runs at this port.
+
+#### “The gateway did not answer”
+
+The update may be running all the same. Do not start it again. Look at the page “Gateways” after
+a few minutes to see which version it has.
 
 ### In the home network
 
