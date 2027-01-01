@@ -465,6 +465,30 @@ describe('devices, people and entries that are the same today', () => {
       assert.deepEqual([s.admins.sort(), s.opens], [['eva', 'ute'], ['a.example.com', 'b.example.com', 'c.example.com']]);
     });
 
+    it('an entry that asks for less than today is named', async () => {
+      const ids = ['a', 'b', 'c', 'd', 'e'].map((x) => entry(`${x}.example.com`));
+      db.prepare('UPDATE routes SET external_enabled = 1').run();
+      db.prepare("INSERT INTO route_auth (route_id, auth_type, password_hash) VALUES (?, 'password', 'x')").run(ids[4]);
+      const file = await copy();
+      db.prepare("INSERT INTO route_auth (route_id, auth_type, password_hash) VALUES (?, 'password', 'x')").run(ids[0]);
+      db.prepare('UPDATE routes SET acl_enabled = 1 WHERE id = ?').run(ids[1]);
+      db.prepare('UPDATE routes SET basic_auth_enabled = 1 WHERE id = ?').run(ids[2]);
+      assert.deepEqual([look(file).bares, look(file).opens], [['a.example.com', 'b.example.com', 'c.example.com'], []]);
+      // not from the internet: nobody gets in by it
+      file.data.routes.forEach((r) => { r.external_enabled = 0; });
+      assert.deepEqual(look(file).bares, []);
+    });
+
+    it('an administrator counts who can sign in: a password, no account of the system, or the passkey that stays', async () => {
+      const file = await copy();
+      const with_ = (x) => { const f = JSON.parse(JSON.stringify(file)); f.data.users.forEach((u) => Object.assign(u, x)); return look(f).no_admin; };
+      assert.deepEqual([with_({}), with_({ password_hash: '' }), with_({ password_hash: '!' }), with_({ system_account: 'household' })], [false, true, true, true]);
+      const empty = JSON.parse(JSON.stringify(file)); empty.data.users.forEach((u) => { u.password_hash = ''; });
+      await assert.rejects(backup.restoreBackup(empty), (e) => e.code === 'no_admin');
+      fill('admin_passkeys', { user_id: acc('admin').id });
+      assert.equal(with_({ password_hash: '!' }), false);
+    });
+
     it('a number is nobody: what names a person by it goes, or belongs to nobody, when it is somebody else now', async () => {
       const ben = user('ben');
       const file = await copy();

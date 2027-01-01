@@ -925,7 +925,7 @@ function validateBackup(backup) {
  * Get summary of backup contents
  */
 /** Entries without a target in this file, and those that stay with the gateway that stood in (backupTargets.js) */
-function targetsLook(data) { return { ...require('./backupTargets').look(data, require('./backupKeep').sameId(data)), ways: require('./backupZones').look(data, require('./backupKeep').known(data)) }; }
+function targetsLook(data) { return { ...require('./backupTargets').look(data, require('./backupKeep').known(data)), ways: require('./backupZones').look(data, require('./backupKeep').known(data)) }; }
 function rulesLook(data) {
   const { lost, without } = require('./backupRules').look(data, require('./backupKeep').known(data));
   return { rules_lost: lost, rules_without: without };
@@ -1143,6 +1143,8 @@ async function putIn(backup, state) {
   const restore = db.transaction(() => {
     // the times in which devices and entries may be reached go along to their new numbers (backupRules.js)
     const timeRules = require('./backupRules').keep(db);
+    const known = require('./backupKeep').known(backup.data);
+    const numbers = require('./backupTargets').today(db, backup.data, known);
     zones = require('./backupZones').start(db, backup.data);
     // Plans of the assistant: no open one survives, the emergency stop does (docs/feature-ki-assistent-plaene.md)
     const settlePlans = require('./assistant/plans').beforeRestore();
@@ -1343,7 +1345,7 @@ async function putIn(backup, state) {
     }
 
     // groups of gateways, then the domains, for both are named by what follows
-    const targets = require('./backupTargets').restore(db, backup.data, { peerIdMap, sameId: kept.sameId, insert: (table, row) => dynamicInsert(db, table, [], row) });
+    const targets = require('./backupTargets').restore(db, backup.data, { peerIdMap, sameId: kept.sameId, before: numbers, insert: (table, row) => dynamicInsert(db, table, [], row) });
     zones.domains({ peerIdMap, poolId: targets.poolId });
     // Restore service_bundles, mapping the exported bundle_ref → new id
     const bundleIdMap = new Map();
@@ -1432,7 +1434,7 @@ async function putIn(backup, state) {
       try {
         const row = { ...rr };
         row.gateway_peer_id = rr.gateway_peer_name ? (peerIdMap.get(rr.gateway_peer_name) || null) : null;
-        if (row.gateway_pool_id != null) { row.gateway_peer_id = null; row.gateway_pool_id = targets.pool({ target_pool_id: rr.gateway_pool_id, target_pool_name: rr.target_pool_name }); } // pool wins (migration 159)
+        if (row.gateway_pool_id != null) { row.gateway_peer_id = null; row.gateway_pool_id = targets.rdpPool(rr); } // pool wins (migration 159)
         row.user_ids = remapIdList(row.user_ids, remapUsers);
         dynamicInsert(db, 'rdp_routes', ['gateway_peer_name'], row);
       } catch (e) {

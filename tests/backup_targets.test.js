@@ -61,7 +61,7 @@ const check = () => {
 describe('targets in a backup', () => {
   it('the same server, also with an older backup', async () => {
     for (const file of [await copy(), older(await copy())]) {
-      assert.deepEqual(backup.getBackupSummary(file).targets, { off: [], standing_in: [], ways: [] });
+      assert.deepEqual(backup.getBackupSummary(file).targets, { off: [], fewer: [], standing_in: [], ways: [] });
       await backup.restoreBackup(file);
       check();
       assert.deepEqual([idOf('a'), idOf('b'), idOf('nas')], [a, b, d]);
@@ -71,7 +71,7 @@ describe('targets in a backup', () => {
   it('another server: everything leads to the same devices, whatever their numbers', async () => {
     const file = await copy();
     another();
-    assert.deepEqual(backup.getBackupSummary(file).targets, { off: [], standing_in: [], ways: [] });
+    assert.deepEqual(backup.getBackupSummary(file).targets, { off: [], fewer: [], standing_in: [], ways: [] });
     await backup.restoreBackup(file);
     assert.notEqual(idOf('a'), a);
     check();
@@ -80,7 +80,7 @@ describe('targets in a backup', () => {
   it('another server with an older backup: no number is taken for somebody else; such an entry is off, and named', async () => {
     const file = older(await copy());
     another();
-    const said = { off: ['pool.example.com', 'many.example.com'], standing_in: ['standin.example.com'], ways: [] };
+    const said = { off: ['pool.example.com', 'many.example.com'], fewer: [], standing_in: ['standin.example.com'], ways: [] };
     assert.deepEqual(backup.getBackupSummary(file).targets, said);
     const r = await backup.restoreBackup(file);
     assert.deepEqual(r.targets, said);
@@ -104,6 +104,62 @@ describe('targets in a backup', () => {
     check();
   });
 
+  it('an older backup once more on the new server: a number that fits by chance leads nowhere', async () => {
+    const file = older(await copy());
+    another();
+    await backup.restoreBackup(file);
+    const said = backup.getBackupSummary(file).targets;
+    assert.deepEqual([said.off, said.standing_in], [['pool.example.com', 'many.example.com'], ['standin.example.com']]);
+    await backup.restoreBackup(file);
+    assert.deepEqual([of('many.example.com').enabled, of('many.example.com').backends, of('standin.example.com').original_peer_id, of('pool.example.com').target_pool_id], [0, '[]', null, null]);
+  });
+
+  it('two groups stay two: the other one has its name today', async () => {
+    const p = of('pool.example.com').target_pool_id;
+    const q = pools.createPool({ name: 'Ferien', mode: 'failover', failback_cooldown_s: 5 });
+    pools.addMember(q, b, 1);
+    entry('ferien.example.com', { target_kind: 'gateway', target_pool_id: q });
+    const file = await copy();
+    db.prepare("DELETE FROM routes WHERE domain = 'ferien.example.com'").run();
+    db.prepare('DELETE FROM gateway_pools WHERE id = ?').run(q);
+    db.prepare("UPDATE gateway_pools SET name = 'Ferien' WHERE id = ?").run(p);
+    await backup.restoreBackup(file);
+    assert.equal(of('pool.example.com').target_pool_id, p);
+    const f = row('SELECT * FROM gateway_pools WHERE id = ?', of('ferien.example.com').target_pool_id);
+    assert.deepEqual([f.id === p, f.name, f.failback_cooldown_s], [false, 'Ferien (2)', 5]);
+  });
+
+  it('a device that is missing or there twice is no target: off, or fewer, and named', async () => {
+    entry('nas.example.com', { peer_id: d });
+    entry('gw.example.com', { target_kind: 'gateway', target_peer_id: a });
+    const gone = await copy();
+    gone.data.peers = gone.data.peers.filter((p) => !['nas', 'a'].includes(p.name));
+    const twice = await copy();
+    twice.data.peers.push({ ...twice.data.peers.find((p) => p.name === 'nas'), public_key: 'zweit', allowed_ips: '10.8.0.61/32', hostname: null });
+    for (const [file, off, fewer] of [[gone, ['many.example.com', 'nas.example.com', 'gw.example.com'], []], [twice, ['nas.example.com'], ['many.example.com']]]) {
+      const s = backup.getBackupSummary(file).targets;
+      assert.deepEqual([s.off, s.fewer], [off, fewer]);
+      await backup.restoreBackup(file);
+      for (const x of off) assert.equal(of(x).enabled, 0, x);
+      assert.equal(of('nas.example.com').peer_id, null);
+    }
+    assert.deepEqual(JSON.parse(of('many.example.com').backends).map((x) => x.peer_id), [idOf('a')]);
+  });
+
+  it('names beside the numbers that do not fit are said as well', async () => {
+    for (const bad of ['x', {}, [null, null], ['fremd', 'fremd']]) { const file = await copy(); file.data.routes.find((r) => r.domain === 'many.example.com').backend_peers = bad; assert.deepEqual(backup.getBackupSummary(file).targets.off, ['many.example.com'], JSON.stringify(bad)); }
+  });
+
+  it('targets that are no list: off and named', async () => {
+    for (const bad of [{}, '{}', 'kaputt']) {
+      const file = await copy();
+      file.data.routes.find((r) => r.domain === 'many.example.com').backends = bad;
+      assert.deepEqual(backup.getBackupSummary(file).targets.off, ['many.example.com'], JSON.stringify(bad));
+      await backup.restoreBackup(file);
+      assert.deepEqual([of('many.example.com').enabled, of('many.example.com').backends], [0, null]);
+    }
+  });
+
   it('a gateway that comes back with another number takes its place in the group again', async () => {
     const file = await copy();
     db.prepare('DELETE FROM routes').run();
@@ -118,7 +174,7 @@ describe('targets in a backup', () => {
     const way = () => row("SELECT * FROM egress_routes WHERE name = 'Drucker'");
     beforeEach(() => {
       for (const t of ['domains', 'egress_routes', 'service_bundles']) db.prepare(`DELETE FROM ${t}`).run();
-      db.prepare("INSERT INTO domains (domain, status, gateway_kind, gateway_peer_id, tls_min_version, default_external_enabled) VALUES ('example.com', 'verified', 'gateway', ?, 'tls1.3', 1)").run(a);
+      db.prepare("INSERT INTO domains (domain, status, gateway_kind, gateway_peer_id, tls_min_version, default_external_enabled) VALUES ('example.com', 'verified', 'gateway', ?, '1.3', 1)").run(a);
       const h = Number(db.prepare("INSERT INTO service_bundles (name, domain, domain_id, subdomain, gateway_override) VALUES ('pool', 'pool.example.com', ?, 'pool', 1)").run(zone().id).lastInsertRowid);
       db.prepare("UPDATE routes SET bundle_id = ? WHERE domain = 'pool.example.com'").run(h);
       const r = entry(null, { route_type: 'l4', l4_protocol: 'tcp', l4_listen_port: '9100', target_kind: 'gateway', target_peer_id: a, external_enabled: 0 });
@@ -127,7 +183,7 @@ describe('targets in a backup', () => {
     const whole = () => {
       const r = row("SELECT id FROM routes WHERE l4_listen_port = '9100'").id;
       assert.deepEqual([way().near_peer_id, way().target_route_id, way().enabled, way().allowed_source_ips, way().vip_prefix], [idOf('b'), r, 1, '["192.0.2.0/24"]', 24]);
-      assert.deepEqual([zone().gateway_kind, zone().gateway_peer_id, zone().tls_min_version, zone().default_external_enabled], ['gateway', idOf('a'), 'tls1.3', 1]);
+      assert.deepEqual([zone().gateway_kind, zone().gateway_peer_id, zone().tls_min_version, zone().default_external_enabled], ['gateway', idOf('a'), '1.3', 1]);
       const h = row("SELECT b.* FROM service_bundles b JOIN routes r ON r.bundle_id = b.id WHERE r.domain = 'pool.example.com'");
       assert.deepEqual([h.domain_id, h.subdomain, h.gateway_override], [zone().id, 'pool', 1]);
       assert.equal(require('../src/services/egressRoutes').resolveForPeer(idOf('b')).length, 1);
@@ -150,10 +206,19 @@ describe('targets in a backup', () => {
     });
     it('a gateway with new keys since: they go along to its new number', async () => {
       const file = await copy();
-      for (const g of [a, b]) { db.prepare("UPDATE peers SET public_key = 'neu' || id WHERE id = ?").run(g); db.prepare("UPDATE gateway_meta SET api_token_hash = 'neu' || peer_id WHERE peer_id = ?").run(g); }
+      for (const g of [a, b]) { db.prepare("UPDATE peers SET public_key = 'neu' || id, created_at = '2020-01-01 00:00:00' WHERE id = ?").run(g); db.prepare("UPDATE gateway_meta SET api_token_hash = 'neu' || peer_id WHERE peer_id = ?").run(g); }
       await backup.restoreBackup(file);
       assert.notEqual(idOf('a'), a);
       whole();
+    });
+    it('a scan target never goes over to another gateway that has the address of its own in the file', async () => {
+      const ip = row('SELECT allowed_ips AS i FROM peers WHERE id = ?', b).i;
+      const file = await copy();
+      file.data.peers = file.data.peers.filter((p) => p.name !== 'b');
+      file.data.peers.find((p) => p.name === 'a').allowed_ips = ip;
+      assert.deepEqual(backup.getBackupSummary(file).targets.ways, ['Drucker']);
+      await backup.restoreBackup(file);
+      assert.deepEqual([way().enabled, way().near_peer_id], [0, null]);
     });
     it('its entry or gateway is not in the backup: off, and named before', async () => {
       const file = await copy();
@@ -168,12 +233,12 @@ describe('targets in a backup', () => {
     });
     it('what cannot be read is said before', async () => {
       const file = await copy();
-      for (const [key, bad] of [['domains', 'x'], ['domains', [{ domain: 'a b' }]], ['egress_routes', [null]], ['egress_routes', [{ ...file.data.egress_routes[0], allowed_source_ips: 'x' }]]]) assert.equal(backup.validateBackup({ ...file, data: { ...file.data, [key]: bad } }).length, 1, key);
+      for (const [key, bad] of [['domains', 'x'], ['domains', [{ domain: 'a b' }]], ...[{ tls_min_version: 'quatsch' }, { tls_min_version: {} }, { waf_default: 'x' }, { hsts_default: '{' }, { default_external_enabled: 'ja' }, { gateway_kind: 'quatsch' }].map((x) => ['domains', [{ domain: 'b.example', ...x }]]), ['egress_routes', [null]], ['egress_routes', [{ ...file.data.egress_routes[0], allowed_source_ips: 'x' }]]]) assert.equal(backup.validateBackup({ ...file, data: { ...file.data, [key]: bad } }).length, 1, key);
     });
   });
 
   it('what cannot be read is said before', async () => {
-    for (const bad of ['x', [null], [{ name: 'x' }], [{ name: 'x', mode: 'y', failback_cooldown_s: 1, members: [] }]]) { const file = await copy(); file.data.gateway_pools = bad; assert.equal(backup.validateBackup(file).length, 1, JSON.stringify(bad)); }
-    for (const l of ['de', 'en']) for (const k of ['off', 'standing_in', 'ways']) assert.match(require(`../src/i18n/${l}.json`)[`st.bk.targets_${k}`], /\{\{names\}\}/);
+    for (const bad of ['x', [null], [{ name: 'x' }], [{ name: 'x', mode: 'y', failback_cooldown_s: 1, members: [] }], ...[{ lb_policy: {} }, { lb_policy: 'x' }, { outage_message: {} }, { enabled: 'ja' }].map((x) => [{ name: 'x', mode: 'failover', failback_cooldown_s: 1, members: [], ...x }])]) { const file = await copy(); file.data.gateway_pools = bad; assert.equal(backup.validateBackup(file).length, 1, JSON.stringify(bad)); }
+    for (const l of ['de', 'en']) for (const k of ['off', 'fewer', 'standing_in', 'ways']) assert.match(require(`../src/i18n/${l}.json`)[`st.bk.targets_${k}`], /\{\{names\}\}/);
   });
 });
