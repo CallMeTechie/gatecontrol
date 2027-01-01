@@ -257,6 +257,17 @@ describe('backup button and access', () => {
     assert.equal(activity('dhcp_ha_backup').length, 1);
   });
 
+  it('the gateway that hands out is away: its partners stay as they are, for one of them does it now', async () => {
+    const was = settings(C).ha;
+    db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id = ?').run(Date.now() - 600000, C.peer.id);
+    for (const body of [{ standby: null, backup: null }, { standby: was.standby.id, backup: null }, { standby: was.backup.id, backup: was.standby.id }]) {
+      const r = await adminApi('put', C.peer.id, '/dhcp/ha').send(body);
+      assert.deepEqual([r.status, r.body.code], [409, 'ha_first_offline'], JSON.stringify(body));
+    }
+    assert.deepEqual(settings(C).ha, was);
+    await adminApi('put', C.peer.id, '/dhcp/ha').send({ standby: was.standby.id, backup: was.backup.id }).expect(200);
+  });
+
   it('switching the failover off: the partners get no features.dhcp any more; the primary hands out alone', async () => {
     db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ? WHERE peer_id IN (?, ?, ?)').run(Date.now(), A.peer.id, B.peer.id, C.peer.id);
     await adminApi('put', C.peer.id, '/dhcp/ha').send({ standby: null, backup: null }).expect(200);
@@ -269,6 +280,32 @@ describe('backup button and access', () => {
     // the weak point is back: one gateway
     const v = (await adminApi('get', C.peer.id, '/dhcp').expect(200)).body.dhcp;
     assert.deepEqual([v.ha.configured, v.ha.protected], [false, false]);
+  });
+
+  it('addresses somebody keeps are not handed out a second time: another gateway, and the house failover', async () => {
+    db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ?').run(Date.now());
+    const put = async (body) => { const r = await adminApi('put', C.peer.id, '/dhcp').send(body); return r.status === 200 ? 'ok' : r.body.code; };
+    const { rangeStart, rangeEnd, reservations } = settings(C);
+    assert.equal(await put({ rangeStart: '198.51.100.20', rangeEnd: '198.51.100.21' }), 'gateway_in_range');
+    assert.equal(await put({ rangeStart: '198.51.100.10', rangeEnd: '198.51.100.21', excludes: [{ start: '198.51.100.20', end: '198.51.100.21' }] }), 'ok', 'left out is fine');
+    // one that gets its address by DHCP may have it from there
+    const was = db.prepare('SELECT last_health FROM gateway_meta WHERE peer_id = ?').get(A.peer.id).last_health;
+    setTelemetry(A, tel(IP.A, { platformCheck: {}, dhcp: undefined }));
+    assert.equal(await put({ rangeStart: '198.51.100.20', rangeEnd: '198.51.100.20', excludes: [] }), 'ok');
+    db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(was, A.peer.id);
+    assert.equal(await put({ leaseNewH: 7 }), 'ok', 'what is there already holds nobody up');
+    assert.equal(await put({ rangeStart, rangeEnd }), 'ok');
+    const mac = '00:00:5e:00:53:77';
+    assert.equal(await put({ reservations: [...reservations, { mac, ip: IP.A }] }), 'reservation_gateway');
+    db.prepare("INSERT INTO netwatch_devices (peer_id, mac, ip, status, first_seen, last_seen, created_at) VALUES (?, ?, ?, 'known', 1, 1, 1)").run(A.peer.id, mac, IP.A);
+    assert.equal(await put({ reservations: [...reservations, { mac, ip: IP.A }] }), 'ok', 'the gateway itself');
+    db.prepare('DELETE FROM netwatch_devices WHERE mac = ?').run(mac);
+    const features = require('../src/services/gatewayFeatures');
+    features.writeHouse(C.peer.id, { ...features.get(C.peer.id).house, stage: 'on', vip: '198.51.100.240', members: [C.peer.id] }, {});
+    assert.equal(await put({ reservations: [...reservations, { mac, ip: '198.51.100.240' }] }), 'reservation_house');
+    assert.equal(await put({ rangeEnd: '198.51.100.245' }), 'house_in_range');
+    features.writeHouse(C.peer.id, { ...features.get(C.peer.id).house, stage: 'off', vip: '', members: [] }, {});
+    await adminApi('put', C.peer.id, '/dhcp').send({ reservations, leaseNewH: 12 }).expect(200);
   });
 
   it('only admins: PUT /dhcp/ha and the backup button need an admin session; a gateway token is refused', async () => {

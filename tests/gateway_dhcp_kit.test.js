@@ -199,3 +199,10 @@ describe('gateway-dhcp.js: texts, safety, page', () => {
     assert.ok(HB.url('feat.dhcp', 'en').endsWith('09-address-assignment-dhcp.md'));
   });
 });
+
+describe('a reservation for an address another device has', () => {
+  it('names it; a reservation that was there already does not count', () => {
+    const view = { settings: { reservations: [{ mac: 'a', ip: '192.0.2.5' }] }, leases: { list: [{ ip: '192.0.2.5', mac: 'x' }, { ip: '192.0.2.6', mac: 'y', name: 'Kamera' }, { ip: '192.0.2.7', mac: 'z', expires: '2020-01-01T00:00:00Z' }] } };
+    assert.deepEqual(K.usedByOthers(view, [{ mac: 'a', ip: '192.0.2.5' }, { mac: 'b', ip: '192.0.2.6' }, { mac: 'y', ip: '192.0.2.6' }, { mac: 'c', ip: '192.0.2.7' }]), [{ ip: '192.0.2.6', name: 'Kamera' }]);
+  });
+});

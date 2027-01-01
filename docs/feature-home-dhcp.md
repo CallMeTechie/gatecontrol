@@ -246,6 +246,13 @@ schaltet aus) → `homeDhcp.finalize` → `buildHa`:
 | gleiches Netz **und** gleicher Heimrouter | `409 ha_other_net` |
 | Adresse des Partners nicht im Bereich, nicht reserviert | `409 ha_self_in_range`, `ha_self_reserved` |
 | Partner hat keine eigene DHCP-Rolle | `409 role_taken` |
+| Partner ändern oder streichen, während der primary nicht erreichbar ist: Der Partner vergibt dann die Adressen und hörte sofort auf | `409 ha_first_offline` |
+
+Feste Adressen anderer Gateways und die Adresse des eingeschalteten Haus-Failovers
+werden nicht ein zweites Mal vergeben: `409 gateway_in_range`, `house_in_range`
+(Ausnahmen zählen), `reservation_gateway`, `reservation_house`. Ein Gateway, das
+seine Adresse selbst per DHCP bekommt, darf im Bereich liegen und für sich
+reserviert sein.
 
 Ein schon eingetragener Partner bleibt bei vorübergehenden Gründen
 (`no_service`, `ha_platform`) eingetragen. Rückfall (`stage: 'off'`) löscht
