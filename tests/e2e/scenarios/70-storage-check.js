@@ -62,7 +62,9 @@ module.exports = (ctx) => {
         for (let i = 1; i <= 4; i++) write(`archiv/Rechnung ${i}.pdf`, `rechnung ${i} `.repeat(700));
         const put = (name, b) => api(page, 'PUT', `/api/v1/plugins/${ID}/media/areas/${name}`, b);
         for (const [name, n] of [['werkstatt', 6], ['archiv', 4]]) {
-          await put(name, { targetId: target });
+          // asks about the files that are there already (69-storage-found.js): they are taken over
+          const asked = await put(name, { targetId: target });
+          await put(name, { targetId: target, found: { what: 'take', token: asked.body.found.token } });
           let x = null;
           for (let i = 0; i < 40 && !(x && x.count === n); i++) { await page.waitForTimeout(1000); x = await area(name); }
           await put(name, { form: 'blocks' });
