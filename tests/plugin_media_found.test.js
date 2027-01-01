@@ -278,6 +278,70 @@ describe('an area waits', () => {
     assert.deepEqual([row(id).target_id, paths('fest')], [tid, ['neu.txt']]);
   });
 
+  it('the question stays with the place: changed to another target and back, or that target removed, it is asked again', async () => {
+    const dir = (x) => { const d = path.join(tmp, x); fs.mkdirSync(d); return targets.create('local', { label: x, path: d }).id; };
+    const t2 = dir('umweg');
+    const t3 = dir('umweg-weg');
+    for (const [a, way] of [['umweg-hin', t2], ['umweg-raus', t3]]) {
+      await later(a);
+      write(`${a}/Privat/Steuer.pdf`, 'geheim');
+      await file(a, 'neu.txt');
+      await found.run();
+      assert.equal((await view(a)).found.count, 1);
+      const q = H.db().prepare('SELECT moving, moving_to, target_id FROM plugin_media_areas WHERE area = ?');
+      // the area stands at the target it waits for
+      H.db().prepare('UPDATE plugin_media_areas SET target_id = ?, moving = 0, moving_to = NULL WHERE area = ?').run(tid, a);
+      await put(a, { targetId: way }).expect(200);
+      assert.deepEqual(q.get(a), { moving: 1, moving_to: way, target_id: tid });
+      if (way === t2) {
+        const r = await put(a, { targetId: tid }).expect(409);
+        assert.deepEqual([r.body.code, r.body.found.count], ['found', 1]);
+      } else {
+        fs.rmSync(path.join(tmp, 'umweg-weg'), { recursive: true });
+        await areas.removeForGood(t3, { name: 'umweg-weg', filesGone: true });
+      }
+      await settle(a);
+      assert.ok(!paths(a).includes('Privat/Steuer.pdf'), a);
+    }
+    assert.equal((await view('umweg-raus')).found.count, 1);
+  });
+
+  it('a count that ends early with nothing found is no „nothing there“: nothing goes there before it is known', async () => {
+    const a = await fresh('langsam');
+    write('langsam/alt.txt', 'alt');
+    const id = await file(a, 'eigen.txt');
+    const real = (await targets.driverOf(targets.rowOf(tid)));
+    await withDriver(() => ({ list: async (p, o = {}) => (o.within ? Object.assign([], { more: true }) : real.list(p)) }), async () => { await put(a, { targetId: tid }).expect(200); });
+    assert.equal(areas.rowOf(PID, a).look, found.LOOK.FIRST);
+    await areas.tick();
+    assert.deepEqual([there().filter((x) => x.startsWith('langsam/')), row(id).target_id], [['langsam/alt.txt'], null]);
+    await found.run();
+    assert.equal((await view(a)).found.count, 1);
+  });
+
+  it('a file of ours never gets out of the way for itself; only what was taken over does, and only until the first scan', async () => {
+    const a = await fresh('selbst');
+    const id = await file(a, 'bild.txt', 'mein Bild');
+    await put(a, { targetId: tid }).expect(200);
+    await settle(a);
+    // the same folder by another way, and it cannot be found out that it is the same one
+    const link = path.join(tmp, 'selbst-link');
+    fs.symlinkSync(disk, link);
+    write('selbst/fremd.txt', 'fremd');
+    const t = targets.create('local', { label: 'Zweiter Weg', path: link }).id;
+    areas._blindForTest(true);
+    try {
+      const q = (await put(a, { targetId: t }).expect(409)).body.found;
+      await put(a, { targetId: t, found: { what: 'take', token: q.token } }).expect(200);
+      assert.equal(areas.rowOf(PID, a).look, found.LOOK.TAKEN);
+      await settle(a);
+    } finally { areas._blindForTest(false); }
+    assert.deepEqual(there().filter((x) => x.startsWith('selbst/')), ['selbst/bild.txt', 'selbst/fremd.txt']);
+    areas._resetHealthForTest();
+    await settle(a); await settle(a);
+    assert.deepEqual([paths(a), row(id).target_id, areas.rowOf(PID, a).look], [['bild.txt', 'fremd.txt'], t, 0]);
+  });
+
   it('a disk that shows up only after the change: the first scan asks instead of taking everything in', async () => {
     const a = await fresh('platte');
     await put(a, { targetId: tid }).expect(200);

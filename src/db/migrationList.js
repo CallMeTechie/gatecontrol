@@ -5473,8 +5473,9 @@ const migrations = [
     sql: `ALTER TABLE plugin_media_areas ADD COLUMN look INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE plugin_media_areas ADD COLUMN look_at TEXT;
       ALTER TABLE plugin_media_areas ADD COLUMN found TEXT;
-      ALTER TABLE plugin_media_areas ADD COLUMN aside TEXT;`,
-    detect: (db) => hasColumn(db, 'plugin_media_areas', 'aside'),
+      ALTER TABLE plugin_media_areas ADD COLUMN aside TEXT;
+      ALTER TABLE plugin_media_areas ADD COLUMN origin_ok INTEGER NOT NULL DEFAULT 1;`,
+    detect: (db) => hasColumn(db, 'plugin_media_areas', 'origin_ok'),
   },
   {
     version: 204,

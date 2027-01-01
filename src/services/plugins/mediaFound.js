@@ -10,6 +10,7 @@
 // files stay on this server. Only how many, how large and how new is ever shown, never a name.
 //
 // plugin_media_areas.look: what the area still has to find out about its target (0: nothing, an area from before this is never asked).
+// plugin_media_areas.origin_ok, while it moves: is that settled for the target it comes from? An open question stays when it goes back there.
 
 const logger = require('../../utils/logger');
 
@@ -20,6 +21,7 @@ const LOOK = Object.freeze({
   WAITS: 3,  // found something: the administrator decides
   ASIDE: 4,  // decided, the worker does it
   TAKE: 5,
+  TAKEN: 6,  // decided, not scanned yet: what lies in the way of a file that moves there becomes a conflict copy
 });
 const HELD = Object.freeze([LOOK.FIRST, LOOK.WAITS, LOOK.ASIDE, LOOK.TAKE]);
 /** For statements with the area as `a`: nothing is written to its target now. */
@@ -35,6 +37,10 @@ const A = () => require('./mediaAreas');
 const db = () => require('../../db/connection').getDb();
 const parse = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
 const held = (a) => !!a && HELD.includes(a.look);
+/** Is it settled what lies at the target the area has now? */
+const settled = (a) => [LOOK.NONE, LOOK.TAKEN].includes(a.look);
+/** … at the one it comes from while it moves, else at the one it has. */
+const originSettled = (a) => (a.moving ? a.origin_ok === 1 : settled(a));
 const now = () => new Date().toISOString();
 
 /** The area's own files, whatever target they are noted for. → Map key → sizes */
@@ -86,7 +92,8 @@ async function look(a, tid, d, limits) {
     entries = [];
   }
   const s = await sort(a, tid, entries);
-  return { ...s, facts: s.foreign.length ? facts(s.foreign, entries.more) : null };
+  // stopped before the end and nothing found so far: not known, never „nothing there“
+  return { ...s, facts: s.foreign.length ? facts(s.foreign, entries.more) : null, unknown: !s.foreign.length && !!entries.more };
 }
 
 // ─── Putting aside ──────────────────────────────
@@ -106,7 +113,9 @@ async function freeFolder(a, d) {
   const root = A().rootOf(a.plugin, a.area);
   for (let i = 1; i <= 100; i++) {
     const to = `${root} (${day()}${i > 1 ? ` ${i}` : ''})`;
-    if (!(await d.list(to, { max: 1, within: WITHIN_MS })).length) return to;
+    const there = await d.list(to, { max: 1, within: WITHIN_MS });
+    if (there.more && !there.length) throw A().storageError('unreachable', 'the target is too slow');
+    if (!there.length) return to;
   }
   throw A().storageError('exists', 'no free name');
 }
@@ -144,11 +153,11 @@ async function setTargetAsked(pluginId, area, targetId, { form, found = null } =
       if (found || !(A().isTargetError(e) || e.code === 'not_found')) throw e;
       return set(LOOK.FIRST);
     }
-    if (!x.facts) return set(LOOK.SCAN);
+    if (!x.facts) return set(x.unknown ? LOOK.FIRST : LOOK.SCAN);
     if (!found || found.token !== x.facts.token || !['take', 'aside'].includes(found.what)) {
       throw Object.assign(new (A().AreaError)('found', 'there are files already', 409), { found: { ...x.facts, changed: !!found } });
     }
-    if (found.what === 'take') return set(LOOK.NONE);
+    if (found.what === 'take') return set(LOOK.TAKEN);
     // some of them are the area's own (it was there before): the others one by one, by the worker
     if (x.mine) return set(LOOK.ASIDE, x.facts);
     const name = await rename(a, d);
@@ -222,7 +231,7 @@ async function work(pluginId, area) {
       if (!x.facts) { clear(a, LOOK.SCAN); return; }
       // once it has begun to put aside there are fewer of them than were shown
       if (a.look === LOOK.FIRST || (!was.aside && !was.more && was.token !== x.facts.token)) { wait(a, { ...x.facts, changed: a.look !== LOOK.FIRST }); return; }
-      if (a.look === LOOK.TAKE) { clear(a, LOOK.NONE); return; }
+      if (a.look === LOOK.TAKE) { clear(a, LOOK.TAKEN); return; }
       if (x.mine || was.aside) { if (await single(a, tid, d, x.foreign)) clear(a, LOOK.SCAN); return; }
       const name = await rename(a, d);
       noteAside(a, tid, name);
@@ -265,4 +274,4 @@ function view(a) {
   };
 }
 
-module.exports = { LOOK, HELD_SQL, held, setTargetAsked, decide, work, run, atFirstScan, view, MAX };
+module.exports = { LOOK, HELD_SQL, held, settled, originSettled, setTargetAsked, decide, work, run, atFirstScan, view, MAX };

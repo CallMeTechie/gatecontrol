@@ -338,12 +338,12 @@ function planTarget(pluginId, area, targetId, { form, internal = false } = {}) {
   // nothing new goes to a retired target (calling off a move away from it is fine)
   if (!internal && tid != null && retiredAt(tid) && (tid !== a.target_id || effectiveTarget(a) === tid)) throw new AreaError('retired', 'the storage target is retired', 409);
   // readable files at a place where the area has not been like that: what lies there would appear in it (mediaFound.js)
-  return { a, tid, f, same: false, asks: f === 'files' && !(a.target_id === tid && a.form === 'files') };
+  return { a, tid, f, same: false, asks: f === 'files' && !(a.target_id === tid && a.form === 'files' && found.originSettled(a)) };
 }
 
 /** look, found: what mediaFound.js knows about the place; without it the worker looks before anything goes there. */
 function setTarget(pluginId, area, targetId, { form, internal = false, look = null, found: shown = null } = {}) {
-  const { tid, f, same, asks } = planTarget(pluginId, area, targetId, { form, internal });
+  const { a: was, tid, f, same, asks } = planTarget(pluginId, area, targetId, { form, internal });
   if (same) return info(pluginId, area, { admin: true });
   const empty = !db().prepare('SELECT 1 FROM plugin_media WHERE plugin = ? AND area = ? LIMIT 1').get(pluginId, area);
   if (empty) {
@@ -353,8 +353,8 @@ function setTarget(pluginId, area, targetId, { form, internal = false, look = nu
     // files already where they belong count as moved at once (back to where they were, …)
     db().prepare("UPDATE plugin_media_areas SET moving = 1, moving_to = ?, form = ?, updated_at = datetime('now') WHERE plugin = ? AND area = ?").run(tid, f, pluginId, area);
   }
-  db().prepare('UPDATE plugin_media_areas SET look = ?, look_at = ?, found = ? WHERE plugin = ? AND area = ?')
-    .run(asks ? (look == null ? found.LOOK.FIRST : look) : found.LOOK.NONE, nowIso(), shown ? JSON.stringify(shown) : null, pluginId, area);
+  db().prepare('UPDATE plugin_media_areas SET look = ?, look_at = ?, found = ?, origin_ok = ? WHERE plugin = ? AND area = ?')
+    .run(asks ? (look == null ? found.LOOK.FIRST : look) : found.LOOK.NONE, nowIso(), shown ? JSON.stringify(shown) : null, found.originSettled(was) ? 1 : 0, pluginId, area);
   syncWantKeys(pluginId, area);
   kick();
   return info(pluginId, area, { admin: true });
@@ -1152,7 +1152,12 @@ async function outOfTheWay(r, d, want) {
     db().prepare('UPDATE plugin_media_areas SET look = ? WHERE plugin = ? AND area = ? AND look = ?').run(found.LOOK.FIRST, a.plugin, a.area, found.LOOK.SCAN);
     throw exists();
   }
-  if (db().prepare('SELECT 1 FROM plugin_media WHERE target_id = ? AND remote_key = ? LIMIT 1').get(want, r.want_key)) throw exists();
+  // only what was decided to be taken in, never an area from before this, and never a file of ours: noted at whatever target
+  if (a.look !== found.LOOK.TAKEN) throw exists();
+  const mine = db().prepare('SELECT 1 FROM plugin_media WHERE target_id = ? AND remote_key = ? LIMIT 1');
+  if (db().prepare('SELECT id FROM storage_targets').all().some((t) => mine.get(t.id, r.want_key))) throw exists();
+  const h = await d.head(r.want_key);
+  if (r.target_id != null && r.remote_key === r.want_key && h && h.size === r.bytes) throw exists();
   await d.move(r.want_key, root + conflictPath(r.want_key.slice(root.length)));
 }
 
@@ -1690,6 +1695,7 @@ async function doScan(pluginId, area) {
   if (outage && stats.missing) stats.outage = true;
   setScan(error, stats);
   // it is the right place once a file of the area is there: an empty folder may be the one a disk is still to be mounted on
+  if (a.look === found.LOOK.TAKEN) db().prepare('UPDATE plugin_media_areas SET look = 0 WHERE plugin = ? AND area = ? AND look = ?').run(pluginId, area, found.LOOK.TAKEN);
   if (a.look === found.LOOK.SCAN && (seen.size || stats.added)) db().prepare('UPDATE plugin_media_areas SET look = 0 WHERE plugin = ? AND area = ? AND look = ?').run(pluginId, area, found.LOOK.SCAN);
   db().prepare('DELETE FROM plugin_media_changes WHERE at < ?').run(new Date(Date.now() - CHANGES_KEEP_MS).toISOString());
   if (out.length) {
@@ -1966,7 +1972,7 @@ async function removeForGood(id, { name, to = null, filesGone = false, copiesGon
       const form = a.sealed || !filesCapable(next) ? 'blocks' : a.form;
       db().prepare(`UPDATE plugin_media_areas SET target_id = ?, form = ?, moving = 0, moving_to = NULL, scan_error = NULL, scan_stats = NULL, scanned_at = NULL,
         confirm_removals = 0, look = ?, look_at = ?, found = NULL, updated_at = datetime('now') WHERE plugin = ? AND area = ?`)
-        .run(next, form, form !== 'files' || next === a.target_id ? found.LOOK.NONE : next === a.moving_to ? a.look : found.LOOK.FIRST, a.look_at || nowIso(), a.plugin, a.area);
+        .run(next, form, form !== 'files' || (next === a.target_id && found.originSettled(a)) ? found.LOOK.NONE : next !== a.target_id && next === a.moving_to ? a.look : found.LOOK.FIRST, a.look_at || nowIso(), a.plugin, a.area);
       syncWantKeys(a.plugin, a.area);
     }
     keepParked(row.id);
@@ -2202,8 +2208,8 @@ function importAreas(pluginId, data) {
   if (!data || typeof data !== 'object') return 0;
   const { decrypt } = require('../../utils/crypto');
   const M = media();
-  const insA = db().prepare(`INSERT OR REPLACE INTO plugin_media_areas (plugin, area, label, target_id, form, moving, moving_to, quota_bytes, admin_quota_bytes, look, look_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insA = db().prepare(`INSERT OR REPLACE INTO plugin_media_areas (plugin, area, label, target_id, form, moving, moving_to, quota_bytes, admin_quota_bytes, look, look_at, origin_ok)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`);
   const int = (v) => (Number.isSafeInteger(v) ? v : null);
   const optPath = (v) => { try { return cleanPath(v); } catch { return null; } };
   for (const a of Array.isArray(data.areas) ? data.areas : []) {

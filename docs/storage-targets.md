@@ -178,6 +178,11 @@ from an earlier server). `services/plugins/mediaFound.js`:
   count, bytes, newest, more, token } }`, nothing has changed. Again with
   `found: { what: 'take' | 'aside', token }` it happens — only when the same
   is still there, else `409` once more with `changed: true`. Never a name.
+  Above 20,000 files a change in between is not noticed. Is nothing found in
+  that time and the folder not read to its end, it is not „nothing there“: the
+  area waits for a whole look.
+- **An open question stays with the place:** changed to another target and back,
+  or that target removed, it is asked again (`origin_ok`).
 - **take**: the scan takes them in. One with the name of a file of the area
   becomes a conflict copy.
 - **aside**: the folder gets the name `<area> (<date>)`. Nothing is deleted or
