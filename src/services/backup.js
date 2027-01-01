@@ -1257,6 +1257,8 @@ async function putIn(backup, state) {
     kept.clear('peer_groups');
     // what lies at the off-site targets is what it is today, whatever the file says
     const notes = db.prepare('SELECT key, value FROM settings').all().filter((s) => require('./offsite').NOTES.includes(s.key));
+    // a backup from before it was there: this installation stays what it is (services/installation.js)
+    const own = db.prepare('SELECT key, value FROM settings WHERE key = ?').get(require('./installation').KEY);
     db.prepare('DELETE FROM settings').run();
     db.prepare('DELETE FROM webhooks').run();
     parts.empty('tags', () => db.prepare('DELETE FROM tags').run());
@@ -1603,6 +1605,7 @@ async function putIn(backup, state) {
       }
       insertSetting.run(s.key, s.value);
     }
+    if (own && !settings.some((s) => s.key === own.key && /^[0-9a-f]{64}$/.test(s.value))) insertSetting.run(own.key, own.value);
     // A backup from before the Pi-hole integration was removed: its settings
     // (with the instances' passwords) and token scopes are not taken over.
     try { require('./piholeRemoval').purge(db); }

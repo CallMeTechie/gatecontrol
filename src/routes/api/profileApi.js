@@ -99,8 +99,9 @@ async function refreshOwn(userId) {
  * Handlers for one way of naming the person: `userIdOf(req)` (the caller's guard made sure there is one), `opts(req)`
  * the { ip, source, actorId } of the activity log. `confirmEmail(req, res)` → Promise<boolean>: asked before the main
  * e-mail address changes (web session: middleware/confirmIdentity.js); without it nothing is asked (the apps).
+ * `also(req)`: what the answer of GET has besides (the apps: which installation this is).
  */
-function handlers(userIdOf, opts, { confirmEmail } = {}) {
+function handlers(userIdOf, opts, { confirmEmail, also } = {}) {
   const ctx = (req) => ({ ...opts(req), lang: req.language === 'en' ? 'en' : 'de' });
   const view = (req) => profile.ownView(userIdOf(req));
   return {
@@ -111,7 +112,7 @@ function handlers(userIdOf, opts, { confirmEmail } = {}) {
         await refreshOwn(uid);
         const look = avatars.profileOf(uid);
         if (!look) return sendError(req, res, new profile.ProfileError('ERR_NOT_FOUND'), 'read');
-        return res.json({ ok: true, ...look, profile: profile.ownView(uid) });
+        return res.json({ ok: true, ...look, profile: profile.ownView(uid), ...(also ? also(req) : {}) });
       } catch (err) { return sendError(req, res, err, 'read'); }
     },
     async patch(req, res) {
