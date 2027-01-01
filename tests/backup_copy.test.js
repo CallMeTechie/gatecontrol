@@ -48,8 +48,55 @@ describe('the copy before a restore', () => {
     fs.mkdirSync(dir, { recursive: true });
     for (let i = 1; i < 4; i++) fs.writeFileSync(path.join(dir, `gatecontrol-v1-v2-2026010${i}-000000.db`), 'x');
     for (let i = 1; i < 6; i++) await copies.snapshotBeforeRestore(db, { now: new Date(`2026-02-0${i}T00:00:00Z`) });
+    assert.equal(files().length, 5, 'only after the restore');
+    copies.pruneRestores(db.name);
     assert.deepEqual(files().map((f) => f.created_at.slice(0, 10)), ['2026-02-05', '2026-02-04', '2026-02-03']);
     assert.equal(copies.listSnapshots(db.name).filter((f) => f.kind === 'update').length, 3);
+  });
+});
+
+describe('one restore after the other', () => {
+  it('the second is refused until the first is through with everything; no copy is written over another', async (t) => {
+    const file = await copy();
+    let go;
+    t.mock.method(require('../src/services/caddySync'), 'syncUntilDone', () => new Promise((r) => { go = r; }));
+    const first = backup.restoreBackup(file);
+    while (!go) await new Promise((r) => setTimeout(r, 5));
+    await assert.rejects(backup.restoreBackup(file), (e) => e.code === 'running' && e.applied === false);
+    assert.equal(files().length, 1);
+    go();
+    await first;
+    t.mock.restoreAll();
+    await backup.restoreBackup(file);
+    assert.equal(files().length, 2);
+  });
+
+  it('the same second: another name', async () => {
+    const now = new Date('2026-03-01T00:00:00Z');
+    const [a, b] = [await copies.snapshotBeforeRestore(db, { now }), await copies.snapshotBeforeRestore(db, { now })];
+    assert.notEqual(a.name, b.name);
+  });
+
+  it('a restore that fails without a change takes its copy away again and pushes none out; the next one goes', async (t) => {
+    for (let i = 1; i < 4; i++) await copies.snapshotBeforeRestore(db, { now: new Date(`2026-02-0${i}T00:00:00Z`) });
+    const was = files().map((f) => f.name);
+    const m = t.mock.method(require('../src/services/caddySync'), 'release', () => { throw new Error('probe'); });
+    await assert.rejects(backup.restoreBackup(await copy()), /probe/);
+    assert.deepEqual(files().map((f) => f.name), was);
+    m.mock.restore();
+    const r = await backup.restoreBackup(await copy());
+    assert.deepEqual([files().length, files()[0].name], [3, r.copy]);
+  });
+
+  it('a copy can be deleted, confirmed', async () => {
+    const f = await copies.snapshotBeforeRestore(db);
+    const url = `/api/v1/settings/backup/pre-migration/${f.name}`;
+    const del = (h = {}) => agent.delete(url).set('X-CSRF-Token', csrf).set(h);
+    const no = await del();
+    assert.ok(no.status >= 400 && fs.existsSync(f.path), String(no.status));
+    const ok = { 'X-GC-Confirm': await require('./helpers/confirm').confirmToken(agent, csrf, 'DELETE', url) };
+    assert.equal((await del(ok)).status, 200);
+    assert.deepEqual([fs.existsSync(f.path), copies.removeSnapshot(db.name, '../test.db')], [false, false]);
   });
 });
 
@@ -76,6 +123,9 @@ describe('a restore that fails', () => {
     await assert.rejects(backup.restoreBackup(bad), (e) => e.code === 'invalid' && e.errors.length > 0 && !e.applied);
     const other = await copy(); other.data.peers = [{ name: 'x', public_key: 'k', allowed_ips: '10.8.0.9/32', private_key_encrypted: 'aa:bb:cc' }];
     await assert.rejects(backup.restoreBackup(other), (e) => e.code === 'other_key' && !e.applied);
+    for (const [key, rows] of [['peers', [null]], ['routes', [null]], ['settings', [null]], ['peers', ['k', 'k'].map((k, i) => ({ name: `x${i}`, public_key: k, allowed_ips: `10.8.0.${i + 9}/32` }))]]) { const f = await copy(); f.data[key] = rows; await assert.rejects(backup.restoreBackup(f), (e) => e.code === 'invalid' && !e.applied, key); }
+    const sealed = await copy(); sealed.data.settings.push({ key: 'smtp_password_encrypted', value: 'aa:bb:cc' });
+    await assert.rejects(backup.restoreBackup(sealed), (e) => e.code === 'other_key' && !e.applied);
     const mock = t.mock.method(require('../src/services/caddySync'), 'release', () => { throw new Error('probe'); });
     await assert.rejects(backup.restoreBackup(await copy()), (e) => /probe/.test(e.message) && e.applied === false);
     mock.mock.restore();
@@ -100,6 +150,7 @@ describe('a restore that fails', () => {
   });
 
   it('the page has a sentence for each, and only says nothing was changed when that is so', () => {
+    assert.ok(de['st.bk.fail_running'] && en['st.bk.fail_running']);
     for (const k of ['invalid', 'key', 'space', 'copy', 'other']) { assert.match(de[`st.bk.fail_${k}`], /nichts geändert/); assert.match(en[`st.bk.fail_${k}`], /Nothing was changed/); }
     for (const l of [de, en]) assert.doesNotMatch(l['st.bk.fail_half'], /nichts geändert|Nothing was changed/);
   });

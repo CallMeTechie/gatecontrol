@@ -2991,11 +2991,19 @@
     if (!r.ok) { box.appendChild(empty(O.errorText(r))); return; }
     const files = r.files || [];
     if (!files.length) { box.appendChild(empty(t('premig.empty'))); return; }
-    files.forEach((f) => box.appendChild(el('li', { class: 'st-li', 'data-name': f.name }, [
-      el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: f.kind === 'restore' ? t('premig.restore') : t('premig.versions', { from: f.from_version || '?', to: f.to_version || '?' }) }), el('div', { class: 'st-li-sub st-mono', text: f.name })]),
-      el('span', { class: 'st-li-sub', text: O.fmtBytes(f.size) + ' · ' + O.fmtDateTime(f.created_at, lang) }),
-      downloadButton(BK + '/pre-migration/' + encodeURIComponent(f.name), f.name),
-    ])));
+    files.forEach((f) => {
+      const rm = el('button', { type: 'button', class: 'st-icon-btn', 'aria-label': t('st.bk.delete_label', { name: f.name }), title: t('st.bk.delete_label', { name: f.name }) }, [icon(ICON_TRASH)]);
+      rm.addEventListener('click', async () => {
+        if (!(await D.confirm({ title: t('st.bk.delete_title'), message: t('premig.confirm_delete'), okLabel: t('common.delete'), danger: true }))) return;
+        const res = await del(BK + '/pre-migration/' + encodeURIComponent(f.name));
+        if (res.ok) loadPremig(); else toast(errText(res), 'error');
+      });
+      box.appendChild(el('li', { class: 'st-li', 'data-name': f.name }, [
+        el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: f.kind === 'restore' ? t('premig.restore') : t('premig.versions', { from: f.from_version || '?', to: f.to_version || '?' }) }), el('div', { class: 'st-li-sub st-mono', text: f.name })]),
+        el('span', { class: 'st-li-sub', text: O.fmtBytes(f.size) + ' · ' + O.fmtDateTime(f.created_at, lang) }),
+        el('div', { class: 'st-li-actions' }, [downloadButton(BK + '/pre-migration/' + encodeURIComponent(f.name), f.name), rm]),
+      ]));
+    });
   }
   SECTIONS.backup = {
     async load() {
