@@ -5487,6 +5487,23 @@ const migrations = [
       );`,
     detect: (db) => tableExists(db, 'dns_grants'),
   },
+  {
+    version: 204,
+    name: 'plugin_media_gone_parked',
+    // the name an old copy has while it is looked whether the file is at its new place (services/plugins/mediaAreas.js removeOld)
+    sql: 'ALTER TABLE plugin_media_gone ADD COLUMN parked TEXT;',
+    detect: (db) => hasColumn(db, 'plugin_media_gone', 'parked'),
+  },
+  {
+    version: 205,
+    name: 'plugin_media_check',
+    // is what an area keeps at its storage target really there (services/plugins/mediaCheck.js)
+    sql: `ALTER TABLE plugin_media ADD COLUMN lost_at TEXT;
+      ALTER TABLE plugin_media_areas ADD COLUMN checked_at TEXT;
+      ALTER TABLE plugin_media_areas ADD COLUMN check_result TEXT;
+      ALTER TABLE plugin_media_areas ADD COLUMN check_retry TEXT;`,
+    detect: (db) => hasColumn(db, 'plugin_media_areas', 'check_retry'),
+  },
 ];
 
 module.exports = { migrations };

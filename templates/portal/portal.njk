@@ -383,6 +383,8 @@
           {#- "Wer sieht dein Bild?" (visibility.avatar, public/js/portal.js renderLookVis) — for all of GateControl -#}
           <div class="pt-look-vis" id="pt-look-vis" hidden></div>
         </section>
+        {#- own files that are neither at their storage target nor on the server: only when there are any -#}
+        <section class="pt-card pt-pad" id="pt-pf-missing" aria-labelledby="pt-h-missing" hidden></section>
         <section class="pt-card pt-pad" id="pt-pf-recog" aria-labelledby="pt-h-recog" hidden></section>
         {#- "Meine Orte" (docs/feature-user-profile.md "Meine Orte"): a page of its own, #orte -#}
         <a class="pt-card pt-navcard pt-pl-navcard" href="#orte" data-goto="orte" id="pt-pf-places">

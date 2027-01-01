@@ -1764,7 +1764,8 @@
     if (a.retired) return pill(t('plugins.areas.st_retired'), 'warn', true);
     if (a.state === 'unreachable') return pill(t('plugins.areas.st_unreachable'), 'crit', true);
     if (a.state === 'moving') return pill(t('plugins.areas.st_moving', { done: a.moving.done, total: a.moving.total }), 'blue', true);
-    if (a.state === 'pending') return pill(t('plugins.areas.st_pending', { count: a.pending.count }), 'warn', true);
+    if (a.state === 'pending') return pill(t(a.pending.count === 1 ? 'plugins.areas.st_pending_one' : 'plugins.areas.st_pending', { count: a.pending.count }), 'warn', true);
+    if (a.check && (a.check.none || a.check.lost)) return pill(t('plugins.areas.st_missing'), 'warn', true);
     return pill(t(a.target.id == null ? 'plugins.areas.st_server' : 'plugins.areas.st_ok'), 'good', true);
   }
 
@@ -1798,6 +1799,57 @@
       ]));
     } else if (sc.error) {
       out.push(el('p', { class: 'pgx-stg-err', text: stgErrorText(sc.error) }));
+    }
+    return el('div', { class: 'pgx-area-scanbox' }, out);
+  }
+
+  /** Sealed areas: is everything at the storage target? What was missing, what is nowhere. */
+  function checkLine(p, a, rerender) {
+    const c = a.check;
+    const base = API + '/' + enc(p.id) + '/media/areas/' + enc(a.area);
+    const run = async (e, body) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      const res = await req('POST', base + '/check', body);
+      b.disabled = false;
+      if (!res.ok) { toast(res.error, 'error'); await rerender(); return; }
+      toast(t(res.result.sent ? 'plugins.areas.check_sent' : res.result.missing ? 'plugins.areas.check_missing' : 'plugins.areas.check_fine', { count: res.result.sent }));
+      await rerender();
+    };
+    const out = [el('div', { class: 'pgx-inline pgx-area-scan' }, [
+      el('small', { class: 'pgx-muted', text: c.at ? t('plugins.areas.check_at', { at: fmtDateTime(c.at) }) : t('plugins.areas.check_never') }),
+      btn(t('plugins.areas.check_now'), { small: true, ghost: true, icon: I.refresh, action: 'check', onClick: (e) => run(e, {}) })])];
+    if (c.error) out.push(el('p', { class: 'pgx-stg-err', 'data-check-error': a.area, text: t('plugins.areas.check_failed') + ' ' + stgErrorText(c.error) }));
+    else if (c.unclear) out.push(el('p', { class: 'pgx-hint', text: t(c.unclear === 1 ? 'plugins.areas.check_unclear_one' : 'plugins.areas.check_unclear', { count: c.unclear }) }));
+    if (c.none) {
+      out.push(el('div', { class: 'pgx-area-warn', role: 'alert' }, [
+        el('p', { text: t(c.missing < c.files ? 'plugins.areas.check_most' : 'plugins.areas.check_none', { target: a.target.label, here: c.here, count: c.missing, files: c.files }) }),
+        c.here ? btn(t('plugins.areas.check_send'), { small: true, action: 'check-send', onClick: (e) => run(e, { send: true }) }) : null,
+      ]));
+    } else if (c.lost) {
+      const names = el('div', { class: 'pgx-area-names' });
+      const box = el('div', { class: 'pgx-area-warn', role: 'alert' }, [el('p', { text: t(c.lost === 1 ? 'plugins.areas.check_lost_one' : 'plugins.areas.check_lost', { count: c.lost }) })]);
+      box.appendChild(btn(t('plugins.areas.check_names'), { small: true, action: 'check-names', onClick: async (e) => {
+        const b = e.currentTarget;
+        const res = await req('GET', base + '/missing');
+        if (!res.ok) { toast(res.error, 'error'); return; }
+        b.remove();
+        if (res.files.length) names.appendChild(el('ul', { class: 'pgx-area-lost' }, res.files.map((f) => el('li', { text: f.path + (f.version ? ' · ' + t('plugins.areas.check_version', { at: fmtDateTime(f.version) }) : '') + ' · ' + P.fmtBytes(f.bytes) }))));
+        if (res.more) names.appendChild(el('p', { text: t('plugins.areas.check_more', { count: res.more }) }));
+        const say = (key, n) => { if (n) names.appendChild(el('p', { text: t('plugins.areas.check_' + key + (n === 1 ? '_one' : ''), { count: n }) })); };
+        say(res.sealed ? 'sealed' : 'others', res.others);
+        say('nobody', res.nobody);
+      } }));
+      box.appendChild(names);
+      if (!c.known) {
+        box.appendChild(el('p', { text: t('plugins.areas.check_keeps') }));
+        box.appendChild(btn(t('plugins.areas.check_known'), { small: true, ghost: true, action: 'check-known', onClick: async () => {
+          const res = await req('POST', base + '/check', { known: true });
+          if (!res.ok) { toast(res.error, 'error'); return; }
+          await rerender();
+        } }));
+      }
+      out.push(box);
     }
     return el('div', { class: 'pgx-area-scanbox' }, out);
   }
@@ -1849,7 +1901,7 @@
         }
         await put(a.area, { form: form.value }, t(a.count ? 'plugins.areas.moving_started' : 'plugins.areas.saved'));
       });
-      const scanBox = a.scan && !a.retired ? scanLine(p, a, rerender) : null;
+      const scanBox = a.retired ? null : a.scan ? scanLine(p, a, rerender) : a.check ? checkLine(p, a, rerender) : null;
       list.appendChild(el('div', { class: 'pgx-area', 'data-area': a.area, 'data-state': a.state }, [
         el('div', { class: 'pgx-area-head' }, [
           el('span', { class: 'pgx-t pgx-grow' }, [el('b', { text: a.label }), el('small', { class: 'pgx-muted', text: used })]),
@@ -1858,6 +1910,7 @@
         a.retired ? el('p', { class: 'pgx-hint', 'data-retired': a.area, text: t('plugins.areas.retired_hint', { at: fmtDateTime(a.retired.at) })
           + (a.retired.only.count ? ' ' + t('plugins.areas.retired_only', { count: a.retired.only.count, size: P.fmtBytes(a.retired.only.bytes) }) : '') }) : null,
         a.state === 'unreachable' && a.error && !a.retired ? el('p', { class: 'pgx-stg-err', text: stgErrorText(a.error) }) : null,
+        a.state === 'moving' && a.error === 'no_room' ? el('p', { class: 'pgx-hint', 'data-no-room': a.area, text: t('plugins.areas.no_room') }) : null,
         a.sealed ? el('p', { class: 'pgx-hint', 'data-sealed': a.area, text: t('plugins.areas.sealed_hint') }) : null,
         scanBox,
         el('div', { class: 'pgx-inline pgx-area-ctl' }, [

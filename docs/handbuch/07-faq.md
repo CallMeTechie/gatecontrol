@@ -537,6 +537,24 @@ sieh danach die Passkeys und verbundenen Konten deiner Benutzer durch.
 **Prüfen:** Unter „Lokale Backup-Dateien“ steht beim neuesten Backup kein ⚠;
 beim Ziel außer Haus meldet „Wiederherstellung testen“ keine Warnung.
 
+### „Dateien fehlen“ bei einem Speicherziel
+
+GateControl sieht einmal in der Woche nach, ob alle verschlüsselten Dateien
+noch auf dem Speicherziel liegen. Was dort fehlt und noch auf dem Server ist,
+lädt es neu hoch. Gelöscht wird dabei nichts.
+
+- **„… liegen weder auf dem Speicherziel noch auf diesem Server“:** Klicke auf
+  **Namen ansehen**. Auf der NAS haben sie verschlüsselte Namen. Hole deshalb
+  den ganzen Ordner des Plugins aus einer Sicherung deiner NAS zurück, ohne
+  Vorhandenes zu überschreiben, und klicke auf **Jetzt prüfen**. Namen siehst
+  du nur von deinen eigenen Dateien. Andere Personen finden ihre im Portal
+  unter **Mein Profil**.
+- **„Ist mir bekannt“:** Bis du das anklickst, behält der Server alle Kopien
+  dieses Bereichs, auch wenn der Zwischenspeicher voll ist.
+- **„Ist das richtige Laufwerk eingehängt?“:** GateControl findet dort keine
+  einzige Datei. Prüfe zuerst das Laufwerk. Klicke erst dann auf **Laufwerk ist
+  richtig, neu hochladen**, wenn es wirklich das richtige ist.
+
 ### Offsite-Backup auf eine NAS hinter dem VPN
 
 Meldung beim Testen eines Ziels „Backups außer Haus“, z. B. `WebDAV PROPFIND
@@ -895,6 +913,22 @@ Der Edge-Container läuft, kommt aber nicht zum Server. Steht vor GateControl
 ein weiterer Reverse Proxy (nginx, Traefik, CDN), muss er WebSocket-Verbindungen
 zu `/api/v1/gateway/edge/ws` durchlassen. Mehr:
 [Kapitel 4](04-edge-und-smart-home.md#edge-erreicht-gatecontrol-nicht).
+
+### Eigener Proxy oder Tunnel vor GateControl
+
+Nginx, Traefik, ein CDN oder cloudflared können vor GateControl stehen. Leite
+sie an `https://<Server>:443` weiter, nicht an Port 3000.
+
+- **Was weiter geht:** Anmelden, Webadressen und die Apps.
+- **Was über den Proxy nicht geht:** alles, was eine Adresse im VPN verlangt.
+  Dazu gehören das Portal und der Zugang für Claude
+  Code. GateControl sieht dort nur den Proxy und glaubt einer Adresse, die er
+  nennt, nur für Protokoll, Sperren und das Heimnetz. Öffne GateControl dafür
+  über das VPN.
+- **Port 3000** ist nur auf dem Server selbst offen, etwa für eine
+  Überwachung mit `/health`. Zeigt dein Tunnel noch dorthin, läuft er weiter.
+  Fehlversuche beim Anmelden zählen dort aber für alle zusammen.
+- Die Verwaltung des Webservers ist nur im Container erreichbar.
 
 ### Zwischenspeicher: „Ordner nicht beschreibbar“
 

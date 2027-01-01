@@ -166,6 +166,69 @@ required and server doesn't support SMB3 encryption") fails with
 Bei Synology: Systemsteuerung › Dateidienste › SMB › Erweitert →
 SMB3-Verschlüsselung.“ and that the switch can be turned off.
 
+## Two targets, one place
+
+The same folder can be set up twice: by SMB and by WebDAV, or under two paths.
+The key of a file is the same at both then. `mediaAreas.samePlace(a, b, { plugin,
+area })` finds out by a small file in the area's `.gcdrive`, put there by one
+target and seen by the other, both ways round.
+
+- **Moving an area between them:** the file lies there already, only the target
+  is noted (and the name changed, if it is another one).
+- **Deleting an old copy** (`plugin_media_gone`) while the same key is a file at
+  another target never relies on that. The old one is renamed below `.gcdrive`
+  first (`gone-…`, noted in `plugin_media_gone.parked` before). Is the file
+  still at the other target then, in its full size and readable, it goes; else
+  it gets its name back. Not clear, or a target does not answer: later again.
+  After a crash the noted names are given back first. Found nowhere, a name is
+  only forgotten when the file is surely at its new place: the disk may not be
+  mounted yet.
+- Is it gone with the other name and there again with its own, the two are one
+  place: nothing with the same key is deleted between them any more.
+- Cloud storage cannot rename: a mark beside the file is looked for at the other
+  target right before each deletion. The same account and folder are one place
+  at once.
+- Another disk mounted at a folder of this server during a run ends the run.
+
+**Room on this server:** files that lie only at the old target come through the
+cache, 25 at a time, never over its limit and never into the last 512 MB of the
+disk; what has arrived leaves before the next ones. Is there no room, the move
+waits, and the page says so (`no_room`). One file larger than the whole cache comes alone.
+
+## Is everything there?
+
+`services/plugins/mediaCheck.js` compares what an area in `blocks` keeps at its
+target with what is there: once after the update, then every week (by one list;
+S3 and cloud storage every month, file by file), and with "Jetzt prüfen".
+Readable areas have their scan. It never deletes anything, no file and no entry.
+
+- **Missing there, still on this server:** the file goes there again.
+- **Missing there and here:** `plugin_media.lost_at`, the entry stays. Found
+  again later, the mark goes.
+- **Maybe the wrong disk:** more than half of what was there at the last good
+  look is missing, and no other area is found there either. Files that came
+  after that look do not count: they may lie in the empty folder of a disk that
+  is not mounted. Then nothing is uploaded and nobody told before the
+  administrator answers. What is missing is looked at twice; a folder target
+  with another disk at the end than at the beginning ends the look.
+- **It did not work:** tried again after 15 minutes, then with growing pauses up
+  to a day (`check_retry`), and the page says why. One file or folder that may
+  not be read does not end it: each such file counts as "could not be looked
+  at". With an open finding the next look is after a day, else after a week.
+- **Names** are for whoever owns the file: an administrator sees their own
+  (`GET …/media/areas/<area>/missing`), else only how many; of a sealed area
+  nobody sees one. Each person is told how many are missing and finds the names
+  in the portal under "Mein Profil" (`GET …/me/profile/missing-files`). None is
+  in the log or in a notice, and Claude Code cannot ask for them.
+- **The cache keeps** every copy of an area nobody has looked at yet, of one with
+  the question about the disk open, and of one with missing files until the
+  administrator says "Ist mir bekannt" (`POST …/check { known: true }`).
+- **Not one file of the target is found:** it may be the wrong disk or one that
+  is not mounted. Nothing goes there before the administrator says so (`POST
+  …/check { send: true }`).
+- The target does not answer, or only half: nothing is said, nothing changes.
+- The administrators get `storage_files_missing`, once for the same finding.
+
 ## Driver interface
 
 Every driver (`drivers/<kind>.js`, `create(config, secret)`) offers the same

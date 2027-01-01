@@ -3030,6 +3030,8 @@ async function handle(plugin, api, args, ctx) {
     case 'remote.enrollment.create': case 'remote.enrollment.status': case 'remote.enrollment.revoke':
     // version 12 (the one line for a Linux computer)
     case 'remote.enrollment.installer':
+    // version 17 (the version of the agent and the line that updates it)
+    case 'remote.enrollment.agent':
     // version 11 (the GateControl SSH key of the core, gateways with „Fernwartung per SSH“)
     case 'remote.coreKey.info': case 'remote.coreKey.lineFor': case 'remote.coreKey.adopt': case 'remote.coreKey.update':
     case 'remote.coreKey.agentKeys': case 'remote.coreKey.report': case 'remote.coreKey.forget':

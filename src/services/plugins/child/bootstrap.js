@@ -856,7 +856,7 @@ function makeRemote() {
   /** listener.remove(key) → { removed } — a shared route (of an old RDP route) stays */
   listener.remove = (key) => hostCall('remote.listener.remove', { key }, 60000);
   return Object.freeze({
-    version: 16, // 16: session({ device }), files in the apps; 15: engine files, files beside a terminal, end({ files }); 14: gatewaySsh.end; 13: end({ user, target, reason }); 12: enrollment.installer; 11: the GateControl SSH key (gc:server, coreKey.*), gatewaySsh.*, no-user-rc (src/services/remote/index.js)
+    version: 17, // 17: enrollment.agent; 16: session({ device }), files in the apps; 15: engine files, files beside a terminal, end({ files }); 14: gatewaySsh.end; 13: end({ user, target, reason }); 12: enrollment.installer; 11: the GateControl SSH key (gc:server, coreKey.*), gatewaySsh.*, no-user-rc (src/services/remote/index.js)
     /** session({ user, target, protocol: rdp|vnc|ssh|telnet, engine?: guac|term, mode?: view|control, record?, credential?, options?: { …, tmux? }, ttlS? }) → { ref, url, expiresAt, mode, protocol, engine, record, from } */
     session: (opts) => hostCall('remote.session', o(opts), 30000),
     /** screen({ viewer, sender: { user, device }, target: { id, name? }, mode?: 'view'|'control' (control: version 5), ttlS? }) → { ref, url, expiresAt, senderRef, senderExpiresAt, mode, protocol: 'screen', engine: 'screen', record } (version 4) */
@@ -937,6 +937,8 @@ function makeRemote() {
       revoke: (ticket) => hostCall('remote.enrollment.revoke', { ticket }),
       /** installer({ code, account?, name?, ssh?, tmux?, desktop?, open? }) → { url, wget, curl } | null — the one line that sets a Linux computer up (version 12) */
       installer: (opts) => hostCall('remote.enrollment.installer', o(opts)),
+      /** agent() → { version, url, wget, curl } | null — the agent /agent.sh installs, and the line without a code: it updates a connected computer (version 17) */
+      agent: () => hostCall('remote.enrollment.agent', {}),
     }),
     /** probe(target) → { online, responseTime, via: direct|gateway } */
     probe: (target) => hostCall('remote.probe', { target: o(target) }, 30000),
@@ -1330,7 +1332,8 @@ function makeGc(info) {
     }),
     /**
      * permissions.ai (since 1.214.0, docs/plugins.md "AI requests"): the AI provider set up in GateControl.
-     * available({ capability }) → boolean (asks no provider); status() → { available, mediaAllowed, capabilities, budgetLeftCents };
+     * available({ capability }) → boolean (asks no provider); status() → { available, mediaAllowed, capabilities, budgetLeftCents,
+     * recipients: [{ name, local }] };
      * extract({ task, user, instructions, input: [{ type: 'text', label, text } | { type: 'media', mediaId }], schema,
      * maxOutputTokens, timeoutMs }) → { ok, data, provider, model, usage: { inputTokens, outputTokens, costCents }, fallback };
      * generate({ task, user, instructions, input, maxOutputTokens, timeoutMs }) → { ok, text, provider, model, usage, fallback }

@@ -14,10 +14,10 @@ const N = require('../src/services/notifications');
 const TPL = fs.readFileSync(path.join(__dirname, '..', 'templates', 'aurora', 'pages', 'settings.njk'), 'utf8');
 
 describe('sections and the address', () => {
-  it('the 27 sections: the start page, 25 pages of the template and the plugin area, in menu order', () => {
+  it('the 28 sections: the start page, 26 pages of the template and the plugin area, in menu order', () => {
     const inTpl = [...TPL.matchAll(/<section class="st-section(?: [a-z-]+)?"\{\{ secAttrs\('([a-z-]+)'\) \}\}>/g)].map((m) => m[1]);
     assert.deepEqual(inTpl, U.SECTIONS.filter((s) => s !== 'plugins'));
-    assert.equal(U.SECTIONS.length, 27);
+    assert.equal(U.SECTIONS.length, 28);
     assert.equal(U.SECTIONS[0], 'start');
   });
   it('one address per section: sectionPath / sectionFromPath', () => {

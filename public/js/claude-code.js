@@ -1,9 +1,9 @@
 'use strict';
 
-// Access for Claude Code on one computer (/peers/<id>/claude, templates/aurora/pages/claude-code.njk, docs/feature-mcp.md
-// „Oberfläche“): connect, what Claude may do, the log, stop everything. And one request (/claude-code/<id>): what is going to
+// Access for Claude Code on one computer (/settings/mcp/computers/<id>, templates/aurora/pages/claude-code.njk, docs/feature-mcp.md
+// „Oberfläche“): connect, what Claude may do, the log, stop everything. And one request (/settings/mcp/requests/<id>): what is going to
 // change, confirm or refuse, what became of it. Everything comes from /api/v1/mcp and stands here
-// as text only. Also access for a while (/claude-code/access/<n>/start, …/changes): switching it on, and what it left. The server decides what needs „Bist du es?“ (confirm_required), this page only asks then.
+// as text only. Also access for a while (/settings/mcp/access/<n>/start, …/changes): switching it on, and what it left. The server decides what needs „Bist du es?“ (confirm_required), this page only asks then.
 (function () {
   const box = document.getElementById('clc');
   const D = window.GCDialog;
@@ -178,7 +178,7 @@
       all.forEach((b) => { b.disabled = false; });
       await show();
     }
-    const home = () => (r.access && r.access.peerId ? `/peers/${r.access.peerId}/claude` : '/claude-code');
+    const home = () => (r.access && r.access.peerId ? `/settings/mcp/computers/${r.access.peerId}` : '/settings/mcp');
     const logOf = () => (r.access && r.access.peerId ? `${home()}#log-${r.access.id}` : home());
 
     /** What became of it, and what can still be done. */
@@ -201,7 +201,7 @@
       const now = (r.notes || []).map((x) => el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', { text: T(`mcp.warn.${x.word || x}`, x.params) })]));
       if (!r.can.approve) return [...now, note(T(`mcp.ui.why.${r.whyNot}`, { computer: (r.access && r.access.computer) || '' })), el('div', { class: 'clc-askbuttons' }, [no]), el('p', { class: 'clc-muted center', text: left })];
       const yes = factor && factor.ready ? button(T(factor.method === 'passkey' ? 'mcp.ui.with_passkey' : 'mcp.ui.with_code'), 'lock', (e) => press(e, approve), 'btn-primary') : null;
-      const login = yes && r.behindSignIn ? button(T('mcp.ui.behind_sign_in'), null, (e) => press(e, async () => { const x = await call('POST', `/requests/${id}/behind-sign-in`, {}); window.location.replace(`/claude-code/${x.request.id}`); })) : null;
+      const login = yes && r.behindSignIn ? button(T('mcp.ui.behind_sign_in'), null, (e) => press(e, async () => { const x = await call('POST', `/requests/${id}/behind-sign-in`, {}); window.location.replace(`/settings/mcp/requests/${x.request.id}`); })) : null;
       return [...now, r.braked ? note(T('mcp.ui.braked')) : null, yes ? null : factorNote(factor), el('div', { class: 'clc-askbuttons' }, [yes, login, no]), el('p', { class: 'clc-muted center', text: left })];
     }
 
@@ -299,7 +299,7 @@
         if (trying && e.silent) { drawTrial(true); later(show, 2000); return; }
         clearInterval(beat);
         body.removeAttribute('aria-busy');
-        body.replaceChildren(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [e.code === 'not_found' ? link(T('mcp.ui.to_claude'), '/claude-code') : button(T('mcp.ui.retry'), null, show)])));
+        body.replaceChildren(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [e.code === 'not_found' ? link(T('mcp.ui.to_claude'), '/settings/mcp') : button(T('mcp.ui.retry'), null, show)])));
         return;
       }
       const focused = body.contains(document.activeElement);
@@ -344,7 +344,7 @@
   /** Taking back is a request of its own: its page shows where it leads and asks. */
   async function undo(id) {
     const r = await call('POST', `/requests/${id}/undo`, {});
-    window.location.assign(`/claude-code/${r.request.id}`);
+    window.location.assign(`/settings/mcp/requests/${r.request.id}`);
   }
 
   // ─── The page ───
@@ -357,7 +357,7 @@
     if (!state) return;
     // it has just ended: what is left of it
     const over = mine().find((a) => ran.includes(a.id) && !a.full);
-    if (over) { window.location.assign(`/claude-code/access/${over.id}/changes`); return; }
+    if (over) { window.location.assign(`/settings/mcp/access/${over.id}/changes`); return; }
     draw();
     goOn();
   }
@@ -386,7 +386,7 @@
     const out = [];
     if (!state.licensed) { const hint = el('div', { class: 'clc-card' }); hint.append(window.GCLicenseHint ? window.GCLicenseHint.render('api_tokens', { title: T('mcp.ui.license') }) : el('p', { text: T('mcp.ui.license') })); out.push(hint); }
     if (state.stopped) out.push(stopped());
-    state.open.forEach((r) => out.push(card(two(h(T(r.state === 'open' ? 'mcp.ui.ask' : 'mcp.ui.trial.title'), 'amber'), r.steps.map((s) => phrase(s.texts.title)).join(', '), link(T('mcp.ui.look'), `/claude-code/${r.id}`)))));
+    state.open.forEach((r) => out.push(card(two(h(T(r.state === 'open' ? 'mcp.ui.ask' : 'mcp.ui.trial.title'), 'amber'), r.steps.map((s) => phrase(s.texts.title)).join(', '), link(T('mcp.ui.look'), `/settings/mcp/requests/${r.id}`)))));
     if (!all.length) { if (state.licensed) out.push(first()); } else {
       all.forEach((a) => out.push(...accessCards(a, all.length > 1)));
       if (!state.computer.ready) out.push(agentOld());
@@ -413,10 +413,24 @@
     return card(h(T('mcp.ui.first')), el('p', { class: 'clc-muted', text: T('mcp.ui.first_sub', { computer }) }), el('div', {}, [button(T('mcp.ui.connect'), null, () => connect(), 'btn-primary')]));
   }
 
+  /** Copies text; where the clipboard is closed the text is selected instead. */
+  function copyButton(text, code) {
+    const copy = button(T('mcp.ui.copy'), 'copy', async () => {
+      try { await navigator.clipboard.writeText(text); copy.lastChild.textContent = T('mcp.ui.copied'); } catch (_) { const r = document.createRange(); r.selectNodeContents(code); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }
+    });
+    return copy;
+  }
+
   /** Its agent does not know Claude Code: said at once, instead of waiting for a call that cannot come. */
   function agentOld() {
     // new enough, it has only not said so yet
     if (state.computer.agent && !state.computer.old) return card(h(T('mcp.ui.agent_waits')), el('p', { class: 'clc-muted', role: 'status', text: T('mcp.ui.agent_waits_sub', { computer, v: state.computer.agent }) }));
+    const line = state.computer.update;
+    if (line) {
+      const code = el('code', { text: line });
+      return card(h(T('mcp.ui.agent_old')), el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_line', { computer, v: state.computer.agent || '–' }) }), el('div', { class: 'clc-code' }, [code, copyButton(line, code)]),
+        el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_more') }), el('div', { class: 'clc-buttons' }, [button(T('mcp.ui.again'), null, load)]));
+    }
     return card(h(T('mcp.ui.agent_old')), el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_sub', { computer, v: state.computer.agent || '–' }) }), el('div', { class: 'clc-buttons' }, [el('a', { class: 'btn', href: AGENT, target: '_blank', rel: 'noopener noreferrer', text: T('mcp.ui.agent_get') }), button(T('mcp.ui.again'), null, load)]));
   }
 
@@ -451,7 +465,7 @@
       a.renewed.forEach((x) => out.push(note([T('mcp.ui.renewed', { area: L[`mcp.area.${x}`] }), T('mcp.ui.renewed_new', { what: a.added[x].map((f) => L[`mcp.fn.${f}`]).filter(Boolean).join(', ') })].join(' '))));
       if (a.braked) out.push(note(T('mcp.ui.braked')));
       out.push(note(T(areas.some((x) => x.id !== 'read' && a.areas[x.id] !== 'off') ? 'mcp.ui.asks_for' : 'mcp.ui.only_looks')));
-      if (works && own && !a.full) out.push(card(two(h(T('mcp.ui.time')), T('mcp.ui.time_sub'), link(T('mcp.ui.time_start'), `/claude-code/access/${a.id}/start`, 'btn'))));
+      if (works && own && !a.full) out.push(card(two(h(T('mcp.ui.time')), T('mcp.ui.time_sub'), link(T('mcp.ui.time_start'), `/settings/mcp/access/${a.id}/start`, 'btn'))));
     }
     if (!a.enabled) out[0].append(el('div', {}, [button(T('mcp.ui.remove'), null, () => remove(a), 'clc-red')]));
     return out;
@@ -460,7 +474,7 @@
   function forAWhile(a) {
     const out = [];
     const rest = (g) => Math.max(0, g.secondsLeft - (performance.now() - state.at) / 1000);
-    if (a.full) out.push(...running(a, a.full, rest(a.full)), el('div', { class: 'clc-askbuttons' }, [el('a', { class: 'btn', href: `/claude-code/access/${a.id}/changes` }, [icon(...IC.log), T('mcp.ui.changes')])]));
+    if (a.full) out.push(...running(a, a.full, rest(a.full)), el('div', { class: 'clc-askbuttons' }, [el('a', { class: 'btn', href: `/settings/mcp/access/${a.id}/changes` }, [icon(...IC.log), T('mcp.ui.changes')])]));
     if (a.personal.length) {
       out.push(card(h(T('mcp.ui.sees_now'), 'amber'), ...a.personal.map((g) => two(el('b', { text: L[`mcp.word.personal.${g.kind}`] }), T('mcp.ui.left_until', { left: left(rest(g)), time: timeOf(Date.parse(g.endsAt)) }),
         button(T('mcp.ui.end_it'), null, async () => { await once(() => call('DELETE', `/accesses/${a.id}/personal/${g.kind}`)); load(); }, 'clc-red')))));
@@ -549,9 +563,7 @@
     function rest(access) {
       submit = () => {};
       const code = el('code', { text: COMMAND });
-      const copy = button(T('mcp.ui.copy'), 'copy', async () => {
-        try { await navigator.clipboard.writeText(COMMAND); copy.lastChild.textContent = T('mcp.ui.copied'); } catch (_) { const r = document.createRange(); r.selectNodeContents(code); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }
-      });
+      const copy = copyButton(COMMAND, code);
       const waits = el('div', { class: 'clc-note', role: 'status' }, [icon(...IC.wait), el('span', { text: T('mcp.ui.waits') })]);
       list.replaceChildren(
         step(1, T('mcp.ui.step1'), el('p', { class: 'clc-field', text: T('mcp.ui.place', { account: access.account, computer }) })),
@@ -605,9 +617,9 @@
     const title = document.getElementById('clc-asktitle');
     const at = document.getElementById('clc-time');
     let timer = null;
-    const home = (x) => (x && x.peerId ? `/peers/${x.peerId}/claude` : '/claude-code');
+    const home = (x) => (x && x.peerId ? `/settings/mcp/computers/${x.peerId}` : '/settings/mcp');
     const shown = (...kids) => { body.removeAttribute('aria-busy'); body.replaceChildren(...kids.filter(Boolean)); };
-    const wrong = (e) => shown(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [e.code === 'not_found' ? link(T('mcp.ui.to_claude'), '/claude-code') : button(T('mcp.ui.retry'), null, show)])));
+    const wrong = (e) => shown(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [e.code === 'not_found' ? link(T('mcp.ui.to_claude'), '/settings/mcp') : button(T('mcp.ui.retry'), null, show)])));
 
     function start(a) {
       const facts = factsOf([['without', 'without_what'], ['vpn', 'vpn_what'], ['still', 'still_what'], ['off', 'off_what']].map((x) => x.map((k) => T(`mcp.ui.time.${k}`))));
@@ -690,7 +702,7 @@
         document.getElementById('clc-x').href = home(r.access);
         if (which === 'start') {
           const a = s.accesses.find((x) => x.id === id);
-          if (!a || a.full) { window.location.replace(a ? home(a) : '/claude-code'); return; }
+          if (!a || a.full) { window.location.replace(a ? home(a) : '/settings/mcp'); return; }
           start(a);
           return;
         }
@@ -722,12 +734,12 @@
     const did = one ? phrase(x.did[0].did) : T('mcp.ui.steps', { n: x.did.length });
     const list = one ? null : el('ul', {}, x.did.map((d) => el('li', { text: [phrase(d.did), phrase(d.sum)].filter(Boolean).join(': ') + (d.done || x.state === 'open' ? '' : ` (${T('mcp.ui.not_done')})`) })));
     let right = null;
-    if (x.state === 'open') right = link(T('mcp.ui.look'), `/claude-code/${x.id}`, 'btn');
+    if (x.state === 'open') right = link(T('mcp.ui.look'), `/settings/mcp/requests/${x.id}`, 'btn');
     else if (x.undone) right = el('span', { class: 'clc-muted', text: T('mcp.ui.undone') });
     else if (x.undo) right = button(T('mcp.ui.undo'), 'back', async (e) => { e.currentTarget.disabled = true; const b = e.currentTarget; try { await undo(x.id); } catch (err) { await failed(err); b.disabled = false; draw(); } });
     else if (x.final) right = el('span', { class: 'clc-muted', text: T('mcp.ui.final') });
     return el('li', { class: 'clc-asked' }, [el('time', { datetime: x.at, text: time }),
-      el('div', { class: 'clc-text' }, [el('b', { text: x.back ? T('mcp.ui.back_of', { what: did }) : did }), one && x.did[0].sum ? el('p', { class: 'clc-muted', text: phrase(x.did[0].sum) }) : null, list, !one && x.done && x.done < x.did.length ? el('p', { class: 'clc-muted', text: T('mcp.ui.part', { n: x.done, of: x.did.length }) }) : null, x.state !== 'open' ? el('a', { class: 'clc-more', href: `/claude-code/${x.id}`, text: T('mcp.ui.details') }) : null]),
+      el('div', { class: 'clc-text' }, [el('b', { text: x.back ? T('mcp.ui.back_of', { what: did }) : did }), one && x.did[0].sum ? el('p', { class: 'clc-muted', text: phrase(x.did[0].sum) }) : null, list, !one && x.done && x.done < x.did.length ? el('p', { class: 'clc-muted', text: T('mcp.ui.part', { n: x.done, of: x.did.length }) }) : null, x.state !== 'open' ? el('a', { class: 'clc-more', href: `/settings/mcp/requests/${x.id}`, text: T('mcp.ui.details') }) : null]),
       chipOf(x), right ? el('div', { class: 'clc-act' }, [right]) : null]);
   }
 
@@ -757,7 +769,7 @@
           el('time', { datetime: x.at, text: reads ? T('mcp.ui.from', { time }) : time }),
           el('div', { class: 'clc-text' }, [el('b', { text: T(`mcp.ui.log.${x.kind}`) }), sub ? el('p', { class: 'clc-muted', text: sub }) : null,
             reads ? el('details', {}, [el('summary', { text: T('mcp.ui.log_what') }), el('ul', {}, x.functions.map((f) => el('li', { text: f.n > 1 ? `${f.title} (${f.n})` : f.title })))]) : null,
-            x.grant === 'full' && x.latest ? el('a', { class: 'clc-more', href: `/claude-code/access/${a.id}/changes`, text: T('mcp.ui.changes') }) : null]),
+            x.grant === 'full' && x.latest ? el('a', { class: 'clc-more', href: `/settings/mcp/access/${a.id}/changes`, text: T('mcp.ui.changes') }) : null]),
           reads ? el('span', { class: 'clc-chip', text: T('mcp.ui.mode.alone') }) : null,
         ]));
       });

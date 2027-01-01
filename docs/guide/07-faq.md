@@ -433,6 +433,23 @@ connected accounts of your users afterwards.
 **Check:** under “Local backup files” the newest backup has no ⚠; for the
 off-site target “Test restore” reports no warning.
 
+### “Files are missing” at a storage target
+
+Once a week GateControl checks whether all encrypted files are still on the
+storage target. What is missing there and still on the server is uploaded
+again. Nothing is deleted.
+
+- **“… are neither on the storage target nor on this server”:** click **Show
+  the names**. On the NAS they have encrypted names. So bring back the whole
+  folder of the plugin from a backup of your NAS, without writing over what is
+  there, and click **Check now**. You only see the names of your own files.
+  Other people find theirs in the portal under **My profile**.
+- **“I know about it”:** until you click this, the server keeps all copies of
+  this area, even when the cache is full.
+- **“Is the right disk mounted?”:** GateControl does not find a single file
+  there. Check the disk first. Only click **The disk is right, upload again**
+  when it really is the right one.
+
 ### Off-site backup to a NAS behind the VPN
 
 Message when testing an off-site backup target, e.g. `WebDAV PROPFIND failed:
@@ -724,6 +741,23 @@ The edge container runs but cannot get to the server. If there is another
 reverse proxy in front of GateControl (nginx, Traefik, CDN), it has to pass
 WebSocket connections to `/api/v1/gateway/edge/ws`. More:
 [chapter 4](04-edge-and-smart-home.md#edge-cannot-reach-gatecontrol).
+
+### Your own proxy or tunnel in front of GateControl
+
+Nginx, Traefik, a CDN or cloudflared can stand in front of GateControl. Let
+them forward to `https://<server>:443`, not to port 3000.
+
+- **What goes on working:** signing in, web addresses and the apps.
+- **What does not work through the proxy:** everything that needs an address
+  in the VPN. That is the portal and the
+  access for Claude Code. GateControl only sees the proxy there, and takes an
+  address the proxy names only for logs, blocks and the home network. Open
+  GateControl through the VPN for these.
+- **Port 3000** is open on the server itself only, for example for monitoring
+  with `/health`. A tunnel that still points there goes on working. Failed
+  sign-ins count for everybody together on that way.
+- The administration of the web server can only be reached inside the
+  container.
 
 ### Home cache: “folder not writable”
 

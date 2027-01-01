@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.412.0] — 2027-01-01
+
+### Features
+- die eine Zeile aktualisiert den Agenten auf verbundenen Rechnern (#809)
+
+---
+
+## [1.411.0] — 2027-01-01
+
+### Features
+- Plugins erfahren, wer ihre KI-Anfragen bekommt (#814)
+
+---
+
+## [1.410.2] — 2027-01-01
+
+### Fixes
+- Umzug zwischen zwei Wegen zum selben Speicherort (#817)
+
+---
+
+## [1.410.1] — 2027-01-01
+
+### Änderungen
+- Verwaltung des Webservers nur noch intern erreichbar (#813)
+
+---
+
+## [1.410.0] — 2027-01-01
+
+### Features
+- „MCP-Zugang“ steht jetzt in den Einstellungen statt als „Claude Code“ im Menü (#810)
+
+---
+
 ## [1.409.4] — 2027-01-01
 
 ### Fixes

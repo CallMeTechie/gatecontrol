@@ -435,7 +435,7 @@ All configuration is done through environment variables in the `.env` file.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GC_CADDY_ADMIN_URL` | `http://127.0.0.1:2019` | Caddy admin API URL |
+| `GC_CADDY_ADMIN_URL` | – | Not used any more: Caddy is administrated over a socket inside the container |
 | `GC_CADDY_DATA_DIR` | `/data/caddy` | Caddy data directory (certs, cache) |
 | `GC_CADDY_EMAIL` | (empty) | Email for Let's Encrypt registration |
 | `GC_CADDY_ACME_CA` | (empty) | Custom ACME CA URL (for internal PKI) |

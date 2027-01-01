@@ -27,6 +27,16 @@ after(() => { config.app.baseUrl = before0; teardown(); });
 
 const get = (p, host = HOST) => supertest(app).get(p).set('Host', host);
 
+describe('agent()', () => {
+  it('the version of the script and the line without a code, or nothing without an https address', () => {
+    const a = agentScript.agent();
+    const pinned = /^version='([^']+)'$/m.exec(fs.readFileSync(agentScript.FILE, 'utf8'))[1];
+    assert.deepEqual(a, { version: pinned, url: `https://${HOST}/agent.sh`, wget: `wget -qO- https://${HOST}/agent.sh | sh`, curl: `curl -fsSL https://${HOST}/agent.sh | sh` });
+    config.app.baseUrl = 'http://gate.example.test';
+    assert.equal(agentScript.agent(), null);
+  });
+});
+
 describe('GET /agent.sh', () => {
   it('is the file with the address of the settings, without a session, briefly cached', async () => {
     const r = await get('/agent.sh').expect(200);
@@ -191,6 +201,26 @@ confirm_in_gatecontrol
     const old = hand('1.4.0', 'sudo gatecontrol-agent setup', '');
     assert.deepEqual([old.status, old.stdout], [1, '']);
     assert.match(old.stderr, /Der installierte gatecontrol-agent 1\.4\.0 kann das noch nicht, nötig ist \d+\.\d+\.\d+\. .*Fernzugriff einen Code/);
+  });
+
+  it('connected already: an older agent is updated, a new one looks for itself, and nothing else is touched', () => {
+    const connected = (version, help, set) => run([], { text: agentScript.script().body.replace('\nmain "$@"\n', () => `
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+printf '%s\\n' '#!/bin/sh' 'case $1 in help) echo "${help}" ;; *) printf "<%s>" "$@"; printf "<%s>" "$LC_ALL" ;; esac' >"$tmp/gatecontrol-agent"; chmod 755 "$tmp/gatecontrol-agent"; PATH=$tmp:$PATH
+systemctl() { :; }
+install_packages() { printf '<install %s>' "$*"; }
+package='' installed=${version} lang=de tmux=yes user='' name='' desktop=''; ${set}
+update_connected
+`) });
+    const pin = agentScript.agent().version;
+    const old = connected('1.5.1', 'setup <server>', 'package=/x.deb');
+    assert.equal(old.status, 0, old.stderr);
+    assert.match(old.stdout, /<install \/x\.deb>/);
+    assert.ok(old.stdout.includes(`gatecontrol-agent wurde von 1.5.1 auf ${pin} aktualisiert. Anmeldung und Freigaben sind wie vorher.`), old.stdout);
+    assert.equal(old.stderr, '');
+    assert.equal(connected(pin, 'sudo gatecontrol-agent update [--check]', '').stdout, '<update><de>');
+    assert.match(connected('9.0.0', 'setup <server>', '').stdout, /^==> gatecontrol-agent 9\.0\.0 ist aktuell/);
+    assert.match(connected(pin, 'x update x', "user=kim").stderr, /schon verbunden\. Konto, Name und Desktop bleiben/);
   });
 
   it('no program the script starts finds the code in its environment, not even through a variable of the person', () => {

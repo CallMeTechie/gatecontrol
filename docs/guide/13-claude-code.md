@@ -1,4 +1,4 @@
-# 13. Claude Code
+# 13. MCP access for Claude Code
 
 [← AI assistant](12-ai-assistant.md) · [Contents](README.md)
 
@@ -6,6 +6,9 @@
 look things up in GateControl and to propose changes. Then you ask it, for
 example: “Why is the gateway gone?” or say: “Switch on the preview for the
 customer.”
+
+**MCP** is the interface through which such AI tools talk to GateControl. That is
+why the page for it is called **“MCP access”**.
 
 > **Good to know:** What reaches the internet you **always confirm yourself**,
 > with a passkey or 2FA code. Claude never gets fields with keys or passwords.
@@ -21,9 +24,9 @@ customer.”
 
 ## Connecting
 
-1. Click **“Claude Code”** in the menu. With several Linux computers, choose the
-   right one. You also get there from **Peers / Clients**: “⋯” of the computer,
-   then **“Claude Code”**.
+1. Open **Settings → MCP access** and click **“Open”** at the Linux computer.
+   You also get there from **Peers / Clients**: “⋯” of the computer, then
+   **“MCP access”**.
 2. Click **“Connect Claude Code”**.
 3. Type the account under which Claude Code runs on the computer. `root` does not work.
 4. Confirm with your passkey or the code of your 2FA app. This does not work on
@@ -238,7 +241,7 @@ once more.
 ## When Claude asks for permission
 
 1. Your phone says “Claude asks for permission”. Tap **“View”** and sign in. You
-   also find the request on the page “Claude Code”.
+   also find the request under **Settings → MCP access**.
 2. Read what changes. GateControl writes these facts. What Claude writes stands
    apart below them.
 3. Tap **“Confirm with passkey”** or **“Reject”**.

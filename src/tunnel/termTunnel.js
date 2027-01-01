@@ -33,7 +33,7 @@ function attachTermTunnel(httpServer) {
     const adm = sessions.admitTerm(entry);
     if (!adm.ok) return refuse(socket, adm.reason === 'plugin_unavailable' ? 503 : 401);
     wss.handleUpgrade(req, socket, head, (ws) => {
-      term.run(ws, adm.ticket, { via: entry.via, clientIp: req.socket.remoteAddress || null }).catch((e) => {
+      term.run(ws, adm.ticket, { via: entry.via, clientIp: require('../utils/doors').claimed(req) }).catch((e) => {
         logger.warn({ err: e && e.message }, 'remote terminal session failed');
       });
     });
