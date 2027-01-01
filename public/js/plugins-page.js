@@ -1761,6 +1761,8 @@
   // ── Speicherorte (plugin.json media.areas): where each area of the plugin keeps its files ──
   const GB = 1024 * 1024 * 1024;
   function areaState(a) {
+    if (a.found) return pill(t('plugins.areas.st_found'), 'warn', true);
+    if (a.deciding) return pill(t('plugins.areas.st_deciding'), 'blue', true);
     if (a.retired) return pill(t('plugins.areas.st_retired'), 'warn', true);
     if (a.state === 'unreachable') return pill(t('plugins.areas.st_unreachable'), 'crit', true);
     if (a.state === 'moving') return pill(t('plugins.areas.st_moving', { done: a.moving.done, total: a.moving.total }), 'blue', true);
@@ -1802,6 +1804,45 @@
     return el('div', { class: 'pgx-area-scanbox' }, out);
   }
 
+  // ── Files that are in an area's folder on the target already (services/plugins/mediaFound.js): how many, how large, how new — no names ──
+  const fmtSize = (n) => (lang === 'en' ? P.fmtBytes(n) : P.fmtBytes(n).replace('.', ','));
+  function foundFacts(f) {
+    const more = (v) => (f.more ? t('plugins.areas.found_more', { n: v }) : v);
+    const rows = [['files', more(f.count.toLocaleString(lang === 'en' ? 'en-GB' : 'de-DE'))], ['size', more(fmtSize(f.bytes))], ['newest', P.fmtDate(f.newest, lang) || '–']];
+    return el('dl', { class: 'pgx-found' }, rows.map(([k, v]) => el('div', {}, [el('dt', { text: t('plugins.areas.found_' + k) }), el('dd', { text: v })])));
+  }
+  /** Asked before the place changes. → 'take' | 'aside' | null (nothing happens) */
+  function foundDialog(a, target, f) {
+    const d = D.dialog({ title: t('plugins.areas.found_title', { target }) });
+    let what = null;
+    const ok = btn(t('plugins.areas.found_go'), { primary: true, disabled: true, action: 'found-go', onClick: () => d.close(what) });
+    const choice = (k) => el('label', {}, [
+      el('input', { type: 'radio', name: 'pg-found', value: k, on: { change: () => { what = k; ok.disabled = false; } } }),
+      el('span', {}, [el('b', { text: t('plugins.areas.found_' + k) }), el('small', { text: t('plugins.areas.found_' + k + '_sub', { name: a.label, target }) })])]);
+    d.body.append(...[f.changed ? el('p', { class: 'pgx-hint', role: 'status', text: t('plugins.areas.found_changed') }) : null,
+      el('p', { class: 'zn-dialog-msg gcd-msg', text: t('plugins.areas.found_text', { name: a.label }) }), foundFacts(f),
+      el('div', { class: 'pgx-found-opts', role: 'radiogroup', 'aria-label': t('plugins.areas.found_ask') }, ['take', 'aside'].map(choice))].filter(Boolean));
+    d.foot.append(btn(t('common.cancel'), { onClick: () => d.close(null) }), ok);
+    document.body.appendChild(d.overlay);
+    return d.promise;
+  }
+  /** An area that waits for the decision. */
+  function foundBox(p, a, target, rerender) {
+    const f = a.found;
+    const decide = (what) => btn(t('plugins.areas.found_' + what), { small: true, action: 'found-' + what, onClick: async () => {
+      if (!(await D.confirm({ title: t('plugins.areas.found_' + what) + '?', message: t('plugins.areas.found_' + what + '_sub', { name: a.label, target }), okLabel: t('plugins.areas.found_' + what) }))) return;
+      const res = await req('POST', API + '/' + enc(p.id) + '/media/areas/' + enc(a.area) + '/found', { what, token: f.token });
+      if (!res.ok && res.code !== 'found') toast(res.error, 'error');
+      await rerender();
+    } });
+    return el('div', { class: 'pgx-area-warn', role: 'alert', 'data-found': a.area }, [
+      el('p', {}, [el('b', { text: t('plugins.areas.found_title', { target }) })]),
+      f.error ? el('p', { class: 'pgx-stg-err', text: t('plugins.areas.found_failed') + ' ' + stgErrorText(f.error) }) : (f.changed ? el('p', { text: t('plugins.areas.found_changed') }) : null),
+      el('p', { text: t('plugins.areas.found_waits', { name: a.label }) }), foundFacts(f),
+      el('div', { class: 'pgx-inline' }, [decide('take'), decide('aside')]),
+    ]);
+  }
+
   async function renderAreas(p, panel) {
     const r = await req('GET', API + '/' + enc(p.id) + '/media/areas');
     if (!r.ok) return;
@@ -1811,8 +1852,16 @@
     box.appendChild(el('p', { class: 'pgx-muted', text: t('plugins.areas.intro') }));
     const rerender = () => renderAreas(p, panel);
     const put = async (area, body, okText) => {
-      const res = await req('PUT', API + '/' + enc(p.id) + '/media/areas/' + enc(area), body);
-      if (!res.ok) { toast(res.error, 'error'); return; }
+      let res = await req('PUT', API + '/' + enc(p.id) + '/media/areas/' + enc(area), body);
+      const a = r.areas.find((x) => x.area === area);
+      const to = body.targetId !== undefined ? body.targetId : (a.moving ? a.moving.to.id : a.target.id);
+      const target = (r.targets.find((x) => x.id === to) || {}).label || '';
+      while (!res.ok && res.code === 'found' && res.found) {
+        const what = await foundDialog(a, target, res.found);
+        if (!what) { await rerender(); return; }
+        res = await req('PUT', API + '/' + enc(p.id) + '/media/areas/' + enc(area), { ...body, found: { what, token: res.found.token } });
+      }
+      if (!res.ok) { toast(res.error, 'error'); await rerender(); return; }
       toast(okText);
       await rerender();
     };
@@ -1859,7 +1908,9 @@
           + (a.retired.only.count ? ' ' + t('plugins.areas.retired_only', { count: a.retired.only.count, size: P.fmtBytes(a.retired.only.bytes) }) : '') }) : null,
         a.state === 'unreachable' && a.error && !a.retired ? el('p', { class: 'pgx-stg-err', text: stgErrorText(a.error) }) : null,
         a.sealed ? el('p', { class: 'pgx-hint', 'data-sealed': a.area, text: t('plugins.areas.sealed_hint') }) : null,
-        scanBox,
+        a.found ? foundBox(p, a, (curTarget && curTarget.label) || '', rerender) : null,
+        ...(a.aside || []).map((x) => el('p', { class: 'pgx-hint', 'data-aside': a.area, text: t('plugins.areas.aside', { target: (curTarget && curTarget.label) || '', name: x.name, at: P.fmtDate(x.at, lang) }) })),
+        a.found || a.deciding ? null : scanBox,
         el('div', { class: 'pgx-inline pgx-area-ctl' }, [
           el('label', { class: 'st-label', text: t('plugins.areas.where') }), sel, form,
           el('label', { class: 'st-label', text: t('plugins.areas.quota') }), quota,

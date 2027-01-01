@@ -666,6 +666,7 @@
   "POST /plugins/:id/legacy/import": "+abcdcccccccccccccce",
   "POST /plugins/:id/license/check": "+abcdcccccccccccccce",
   "POST /plugins/:id/media/areas/:area/confirm-removals": "+abcdcccccccccccccce",
+  "POST /plugins/:id/media/areas/:area/found": "+abcdcccccccccccccce",
   "POST /plugins/:id/media/areas/:area/scan": "+abcdcccccccccccccce",
   "POST /plugins/:id/notices/:notice/ack": "+abcdcccccccccccccce",
   "POST /plugins/:id/restart": "+abcdcccccccccccccce",

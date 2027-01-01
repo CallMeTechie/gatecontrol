@@ -300,6 +300,7 @@ describe('changes made on the NAS', () => {
   it('many files gone at once need the administrator: mass_missing, then confirm-removals', async () => {
     await gc('media.areas.ensure', 'bulk');
     await setArea('bulk', { targetId: tN }).expect(200);
+    await areas.scanArea(PID, 'bulk'); // begun: what comes from now on is taken in
     for (let i = 0; i < 60; i++) write(`bulk/f${i}.txt`, `x${i}`);
     assert.equal((await areas.scanArea(PID, 'bulk')).added, 60);
     fs.rmSync(onNas('bulk'), { recursive: true });
@@ -319,6 +320,7 @@ describe('changes made on the NAS', () => {
   it('no list, nothing missing: an error of the list marks no file; the only file, and its folder gone as well: asked', async () => {
     await gc('media.areas.ensure', 'einzeln');
     await setArea('einzeln', { targetId: tN }).expect(200);
+    await areas.scanArea(PID, 'einzeln');
     write('einzeln/a.txt', 'x');
     await areas.scanArea(PID, 'einzeln');
     const row = () => H.db().prepare("SELECT missing_since FROM plugin_media WHERE plugin = ? AND area = 'einzeln'").get(PID);

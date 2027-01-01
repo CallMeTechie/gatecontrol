@@ -540,7 +540,9 @@ router.put('/:id/media/settings', (req, res) => {
 
 // ─── Media areas (plugin.json media.areas, services/plugins/mediaAreas.js) ─────
 
-const AREA_STATUS = { not_found: 404, invalid: 400, no_areas: 404, retired: 409 };
+/** The word for an error about an area; what the target says in one. */
+const areaWord = (code) => `plugins.areas.err_${AREA_STATUS[code] === 502 && code !== 'denied' ? 'target' : code || 'invalid'}`;
+const AREA_STATUS = { not_found: 404, invalid: 400, no_areas: 404, retired: 409, found: 409, busy: 409, ...Object.fromEntries(['unreachable', 'auth', 'denied', 'tls', 'full', 'failed', 'exists', 'protocol', 'blocked_address'].map((c) => [c, 502])) };
 
 router.get('/:id/media/areas', async (req, res) => {
   const p = pluginParam(req, res);
@@ -582,7 +584,7 @@ router.put('/:id/media/areas/:area', async (req, res) => {
     }
   } catch (e) {
     const code = e && e.code;
-    return res.status(AREA_STATUS[code] || 400).json({ ok: false, code: code || 'invalid', error: tr(req, 'plugins.areas.err_' + (code || 'invalid'), tr(req, 'plugins.err.invalid', 'Invalid request')), ...(code === 'found' ? { found: e.found } : {}) });
+    return res.status(AREA_STATUS[code] || 400).json({ ok: false, code: code || 'invalid', error: tr(req, areaWord(code), tr(req, 'plugins.err.invalid', 'Invalid request')), ...(code === 'found' ? { found: e.found } : {}) });
   }
   res.json({ ok: true, area: view || areas.info(p.id, area, { admin: true }) });
 });
@@ -607,7 +609,7 @@ router.post('/:id/media/areas/:area/found', async (req, res) => {
   if (!x) return;
   const f = foundArg(req.body) || {};
   try { require('../../services/plugins/mediaFound').decide(x.p.id, x.area, f); } catch (e) {
-    return res.status(AREA_STATUS[e.code] || 400).json({ ok: false, code: e.code || 'invalid', error: tr(req, 'plugins.areas.err_' + (e.code || 'invalid'), e.message), ...(e.found ? { found: e.found } : {}) });
+    return res.status(AREA_STATUS[e.code] || 400).json({ ok: false, code: e.code || 'invalid', error: tr(req, areaWord(e.code), e.message), ...(e.found ? { found: e.found } : {}) });
   }
   require('../../services/activity').log('plugin_media_area_found_decided', `Plugin "${x.p.name}": files found for area "${x.area}" ${f.what === 'take' ? 'are taken in' : 'are put aside'}`, {
     source: 'admin', ipAddress: req.ip, severity: 'info', details: { plugin: x.p.id, area: x.area, what: f.what },
@@ -628,7 +630,7 @@ router.post('/:id/media/areas/:area/confirm-removals', async (req, res) => {
   const x = areaParam(req, res);
   if (!x) return;
   try { x.areas.confirmRemovals(x.p.id, x.area); } catch (e) {
-    return res.status(AREA_STATUS[e.code] || 400).json({ ok: false, code: e.code || 'invalid', error: tr(req, 'plugins.areas.err_' + (e.code || 'invalid'), e.message) });
+    return res.status(AREA_STATUS[e.code] || 400).json({ ok: false, code: e.code || 'invalid', error: tr(req, areaWord(e.code), e.message) });
   }
   require('../../services/activity').log('plugin_media_area_removals', `Plugin "${x.p.name}": removals in area "${x.area}" confirmed`, {
     source: 'admin', ipAddress: req.ip, severity: 'warning', details: { plugin: x.p.id, area: x.area },

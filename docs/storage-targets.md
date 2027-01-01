@@ -166,6 +166,35 @@ required and server doesn't support SMB3 encryption") fails with
 Bei Synology: Systemsteuerung › Dateidienste › SMB › Erweitert →
 SMB3-Verschlüsselung.“ and that the switch can be turned off.
 
+## Files that are there already
+
+An area of readable files takes in what lies in its folder on the target, and
+everybody with access to the area sees it. So the administrator is asked before
+an area begins at a place with files GateControl does not know (their own, or
+from an earlier server). `services/plugins/mediaFound.js`:
+
+- **Changing the place** (`PUT …/media/areas/<area>`) looks first, at most
+  20,000 files and 15 seconds. Files there: `409 { code: 'found', found: {
+  count, bytes, newest, more, token } }`, nothing has changed. Again with
+  `found: { what: 'take' | 'aside', token }` it happens — only when the same
+  is still there, else `409` once more with `changed: true`. Never a name.
+- **take**: the scan takes them in. One with the name of a file of the area
+  becomes a conflict copy.
+- **aside**: the folder gets the name `<area> (<date>)`. Nothing is deleted or
+  written over. When files of the area are in it too, only the others move,
+  one by one. The name stays in the area's `aside`.
+- **The area waits** when it turns out later: the target did not answer, a
+  backup was put in, the target was removed for another one, or the first scan
+  finds files that are older than the change (a disk that was not mounted).
+  Nothing of it appears, nothing is written to the target or deleted there,
+  new files stay on this server (uploads end with `server_full` when it has
+  less than 512 MB left). `GET …/media/areas` has `found`, and
+  `POST …/media/areas/<area>/found { what, token }` decides. The activity log
+  says `plugin_media_area_found` once.
+- **No question**: sealed blocks, an area that is at the target already (also
+  after the update to this version), its own files, versions of an earlier
+  server in `.gcdrive`, empty files.
+
 ## Driver interface
 
 Every driver (`drivers/<kind>.js`, `create(config, secret)`) offers the same

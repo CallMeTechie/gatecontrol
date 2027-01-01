@@ -537,6 +537,23 @@ sieh danach die Passkeys und verbundenen Konten deiner Benutzer durch.
 **Prüfen:** Unter „Lokale Backup-Dateien“ steht beim neuesten Backup kein ⚠;
 beim Ziel außer Haus meldet „Wiederherstellung testen“ keine Warnung.
 
+### „Auf dem Speicherziel liegen schon Dateien“
+
+Liegen im Ordner eines Bereichs Dateien, die GateControl nicht kennt, fragt es
+dich, bevor sie jemand sieht. Du erfährst nur Anzahl, Größe und das Datum der
+neuesten Datei.
+
+- **Dateien übernehmen:** Sie erscheinen im Bereich. Alle, die Zugriff darauf
+  haben, sehen sie.
+- **Beiseitelegen und leer beginnen:** Der Ordner bekommt auf dem Speicherziel
+  einen anderen Namen mit dem heutigen Datum. Gelöscht wird nichts. Den Namen
+  findest du danach unter dem Bereich.
+
+Zeigt ein Bereich „Wartet auf deine Entscheidung“, hat GateControl die Dateien
+erst später gefunden, etwa nach dem Einspielen eines älteren Backups oder weil
+die NAS aus war. Bis du entscheidest, bleiben neue Dateien auf dem Server.
+Achte so lange auf dessen freien Platz.
+
 ### Offsite-Backup auf eine NAS hinter dem VPN
 
 Meldung beim Testen eines Ziels „Backups außer Haus“, z. B. `WebDAV PROPFIND

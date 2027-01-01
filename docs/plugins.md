@@ -2110,6 +2110,8 @@ running catches up from its last `seq`.
 `gc.media.areas.info` also answers `form` and `scan: { at, error, stats: {
 files, added, changed, removed, missing } }` (form `files`). Admin API:
 `PUT /api/v1/plugins/<id>/media/areas/<area>` also takes `form`;
+`409 found` when files lie there already (storage-targets.md "Files that are
+there already"); `POST …/media/areas/<area>/found`,
 `POST …/media/areas/<area>/scan`, `POST …/media/areas/<area>/confirm-removals`
 (activity `plugin_media_area_removals`). Migration 116 (`plugin_media_areas.form,
 scanned_at, scan_error, scan_stats, confirm_removals`, the columns

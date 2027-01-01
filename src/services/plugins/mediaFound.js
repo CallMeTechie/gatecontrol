@@ -79,7 +79,12 @@ function facts(foreign, more) {
 }
 
 async function look(a, tid, d, limits) {
-  const entries = await d.list(A().rootOf(a.plugin, a.area), limits);
+  let entries;
+  try { entries = await d.list(A().rootOf(a.plugin, a.area), limits); } catch (e) {
+    // the target's own folder: on a NAS the first upload makes it; a folder of this server that is not there is a disk that is missing
+    if (e.code !== 'not_found' || d.kind === 'local') throw e;
+    entries = [];
+  }
   const s = await sort(a, tid, entries);
   return { ...s, facts: s.foreign.length ? facts(s.foreign, entries.more) : null };
 }
@@ -136,7 +141,7 @@ async function setTargetAsked(pluginId, area, targetId, { form, found = null } =
       x = await look(a, tid, d, { max: MAX, within: WITHIN_MS });
     } catch (e) {
       // decided for what was shown: without seeing it again nothing happens
-      if (found || !A().isTargetError(e)) throw e;
+      if (found || !(A().isTargetError(e) || e.code === 'not_found')) throw e;
       return set(LOOK.FIRST);
     }
     if (!x.facts) return set(LOOK.SCAN);
@@ -224,8 +229,12 @@ async function work(pluginId, area) {
       clear(a, LOOK.SCAN);
     } catch (e) {
       if (A().isTargetError(e) && e.code !== 'denied') { A().noteFailure(tid, e); return; } // decided stays decided, tried again
+      if (e.code === 'not_found') return;
       logger.warn({ plugin: pluginId, area, err: e.message }, 'plugin media areas: the folder on the target could not be dealt with');
-      if (a.look !== LOOK.FIRST && x && x.facts) wait(a, { ...x.facts, error: String(e.code || 'failed') });
+      if (a.look === LOOK.FIRST || !x || !x.facts) return;
+      // some may be aside already: what is left
+      try { x = await look(a, tid, d); } catch { /* as it was seen before */ }
+      if (x.facts) wait(a, { ...x.facts, error: String(e.code || 'failed') }); else clear(a, LOOK.SCAN);
     }
   } finally { busy.delete(k); }
 }
