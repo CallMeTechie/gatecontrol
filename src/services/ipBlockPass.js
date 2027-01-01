@@ -17,7 +17,7 @@ const MAX = 5000;
 const PATHS = ['/api/v1/gateway/*', '/api/v1/client/*'];
 
 const wrong = new Map(); // ip → Map(hash of a wrong token → at); the same one again is an app with an old token, no guess
-const known = new Set(); // hashes of tokens that were valid
+const known = new Set(); // hashes of tokens that were valid: always looked at, never let through by that alone
 
 /** Does this request of a blocked address come from an own device? Never throws. */
 function own(req, ip, now = Date.now()) {
@@ -40,7 +40,7 @@ function own(req, ip, now = Date.now()) {
       known.add(hash);
       return true;
     }
-    known.delete(hash);
+    if (known.has(hash)) return false; // of a switched-off device: no guess, and heard at once when it is back
     tried.set(hash, now);
     if (wrong.size >= MAX && !wrong.has(ip)) wrong.delete(wrong.keys().next().value);
     wrong.set(ip, tried);

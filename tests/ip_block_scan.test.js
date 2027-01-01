@@ -84,6 +84,30 @@ test('behind a login, what mail programs and browsers ask by themselves, and wha
   assert.equal(scan.top(IP).length, 0);
 });
 
+test('no way around: words in well-known folders, scripts among pictures, long paths, probe paths deeper down', () => {
+  const w = (i) => String.fromCharCode(97 + (i % 26)) + String.fromCharCode(97 + Math.floor(i / 26));
+  const ways = { a: (i) => `/.well-known/${w(i)}`, b: (i) => `/icons/${w(i)}.php`, c: (i) => `/${'ordner/'.repeat(20)}${w(i)}`, d: (i) => `/autodiscover/${w(i)}` };
+  for (const [k, f] of Object.entries(ways)) {
+    const ip = `185.220.101.${k.charCodeAt(0)}`;
+    ipBlock.noteAccessLines(many(100, (i) => line('example.com', f(i), { ip })));
+    assert.ok(ipBlock.check(ip), k);
+  }
+  ipBlock.setConfig({ threshold: 3 });
+  ipBlock.noteAccessLines(['/app/.env', '/x/.git/config', '/blog/wp-login.php'].map((p) => line('medien.example.com', p)));
+  assert.ok(ipBlock.check(IP));
+});
+
+test('memory: many addresses with many long paths stay within one limit', () => {
+  const at = Date.now();
+  for (let a = 0; a < 800; a++) {
+    for (let i = 0; i < 99; i++) scan.own404(`2a01:4f8::${a.toString(16)}`, 'example.com', `/${a}-${i}${'x/'.repeat(400)}`, { now: at, windowMs: 600e3 });
+  }
+  const s = scan.size();
+  assert.ok(s.paths <= scan.MAX_ALL && s.paths > scan.MAX_ALL / 2, String(s.paths));
+  scan.sweep(at + 601e3, 600e3);
+  assert.deepEqual(scan.size(), { ips: 0, paths: 0 });
+});
+
 test('different paths count within the window only', () => {
   const at = Date.now();
   ipBlock.noteAccessLines(many(9, (i) => line('example.com', `/a${i}`)), at);
@@ -103,6 +127,9 @@ test('the ban and the log say what was asked: five at most, without query and se
   assert.deepEqual(JSON.parse(act.details).top, b.top);
   assert.equal(scan.shown('/s/Zx81kQpLm0aa91TTbcdEfGh/datei?k=1'), '/s/…/datei');
   assert.equal(scan.shown('/wer@example.com/x/4711'), '/…/x/…');
+  for (const x of ['ABCD2345', 'K7P2-9QXM', 'token=abc', 'user:pass', 'qwertzuiopasdfgh', 'aBcDEfGhijKL', '12345678', '%41bc', 'a1b2c3']) assert.equal(scan.shown(`/wort/${x}`), '/wort/…', x);
+  for (const x of ['/s/abc', '/share/kurz', '/reset/hallo']) assert.match(scan.shown(x), /\/…$/);
+  for (const x of ['/api/v1/client/push', '/Sessions/Playing', '/PlaybackInfo', '/.env', '/.git/config', '/wp-login.php', '/remote.php/dav', '/index.html']) assert.equal(scan.shown(x), x);
   const all = JSON.stringify(db.prepare('SELECT * FROM ip_blocks').all()) + JSON.stringify(db.prepare('SELECT * FROM activity_log').all()) + JSON.stringify(db.prepare('SELECT * FROM ip_block_failures').all());
   assert.doesNotMatch(all, /GEHEIM|Zx81|wer@/);
   const r = await getAgent().get('/api/v1/settings/ip-block');
@@ -164,6 +191,11 @@ test('wrong tokens from a blocked address are braked, a device known before is n
   for (let i = 0; i < pass.GUESSES; i++) ask(`gc_falsch${i}`, IP, at);
   assert.equal(ask(appToken, IP, at), false, 'braked');
   assert.equal(gw(at), true, 'known before');
+  // a switched-off gateway is refused, and heard at once when it is back
+  db.prepare("UPDATE peers SET enabled = 0 WHERE name = 'gw'").run();
+  assert.equal(gw(at), false);
+  db.prepare("UPDATE peers SET enabled = 1 WHERE name = 'gw'").run();
+  assert.equal(gw(at), true, 'back');
   assert.equal(ask(appToken, '185.220.100.42', at), true, 'another address');
   assert.equal(ask(appToken, IP, at + 11 * 60e3), true);
 });
