@@ -51,7 +51,7 @@ describe('the list', () => {
   });
   it('a new function is not in it: who gets in, people, the smart home, the own computer and the server are out', () => {
     for (const id of ['routes.set_sign_in', 'routes.remove_sign_in', 'routes.allow_devices', 'routes.add_times', 'routes.new_defaults', 'routes.refusal', 'routes.accept_risk', 'routes.end_guest_link', 'routes.create', 'routes.close', 'home.pair_zigbee', 'home.remove_zigbee',
-      'home.plan_channel', 'home.cancel_channel', 'home.open_for_alexa', 'home.connect_smarthome', 'home.scan', 'home.find_printers', 'home.forget_sensor', 'home.tv_rule', 'home.tv_to_household', 'home.profile_change', 'locations.change', 'gateways.locate', 'network.dns', 'server.update', 'backups.run', 'nothing.like_it']) assert.equal(cloud.mayChange(id), false, id);
+      'home.plan_channel', 'home.cancel_channel', 'home.dns_page', 'home.dns_page_end', 'home.open_for_alexa', 'home.connect_smarthome', 'home.scan', 'home.find_printers', 'home.forget_sensor', 'home.tv_rule', 'home.tv_to_household', 'home.profile_change', 'locations.change', 'gateways.locate', 'network.dns', 'server.update', 'backups.run', 'nothing.like_it']) assert.equal(cloud.mayChange(id), false, id);
   });
   it('whatever it does can be taken back by it as well', () => {
     const dir = path.join(__dirname, '../src/services/mcp/catalog/changes');
