@@ -294,7 +294,8 @@ function problemsOf(s, net) {
   if (!hostIn(s.rangeStart, n) || !hostIn(s.rangeEnd, n)) out.push({ code: 'range_outside' });
   else if (v4Int(s.rangeStart) > v4Int(s.rangeEnd)) out.push({ code: 'range_order' });
   else {
-    const inRange = (ip) => v4Int(ip) >= v4Int(s.rangeStart) && v4Int(ip) <= v4Int(s.rangeEnd);
+    // left out is not handed out: a partner whose place was left out may be the one that hands out now
+    const inRange = (ip) => v4Int(ip) >= v4Int(s.rangeStart) && v4Int(ip) <= v4Int(s.rangeEnd) && !s.excludes.some((x) => v4Int(ip) >= v4Int(x.start) && v4Int(ip) <= v4Int(x.end));
     if (inRange(net.self)) out.push({ code: 'self_in_range' });
     if (inRange(net.router)) out.push({ code: 'router_in_range' });
   }
