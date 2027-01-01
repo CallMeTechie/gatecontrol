@@ -1565,7 +1565,8 @@ async function putIn(backup, state) {
         for (const k of Object.keys(row)) if (k.startsWith('rekey_')) delete row[k];
         dynamicInsert(db, 'gateway_meta', ['peer_name', 'location_name'], row);
       } catch (e) {
-        parts.must('gateway_meta', e, gm.peer_name);
+        // one that stays gets its row of today (backupKeep.js done)
+        if (!kept.sameId(peerIdMap.get(gm.peer_name))) parts.must('gateway_meta', e, gm.peer_name);
       }
     }
 
