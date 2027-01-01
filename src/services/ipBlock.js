@@ -944,6 +944,9 @@ function noteAccessLines(lines, at = now()) {
   const cfg = getConfig();
   const counts = new Map();
   let blocked = 0;
+  // everybody who uses Claude comes from the same few addresses there: what one of them does wrong must not shut out the others. It
+  // has limits of its own (routes/mcpCloud.js)
+  const cloud = require('./mcp/cloudDoor').name();
   for (const line of lines) {
     let e;
     try { e = JSON.parse(line); } catch { continue; }
@@ -952,6 +955,7 @@ function noteAccessLines(lines, at = now()) {
     const ip = req.client_ip || req.remote_ip;
     if (status === 403 && e.resp_headers && e.resp_headers['X-Gc-Block']) { blocked++; continue; }
     if (!ip || !cfg.enabled) continue;
+    if (cloud && String(req.host || '').split(':')[0].toLowerCase() === cloud) continue;
     if (status === 404 && cfg.sources.scan) {
       const uri = String(req.uri || '').split('?')[0];
       const host = String(req.host || '').split(':')[0].toLowerCase();

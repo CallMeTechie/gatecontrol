@@ -25,6 +25,7 @@ const { mcpDecisionLimiter } = require('../../middleware/rateLimit');
 const { personId } = require('../../utils/principal');
 const mcp = require('../../services/mcp');
 const cloudSignIn = require('../../services/mcp/cloudSignIn');
+const cloudDoor = require('../../services/mcp/cloudDoor');
 const logger = require('../../utils/logger');
 
 const router = Router();
@@ -51,6 +52,7 @@ function taken(req) {
 function textOf(req, e) {
   if (e.code === 'invalid' && e.extra.field === 'webDomain') return req.t(`mcp.err.webdomain_${e.extra.reason}`);
   if (e.code === 'invalid' && e.extra.field === 'minutes') return req.t('mcp.err.minutes');
+  if (e.code === 'name') return req.t(`mcp.cloud.name.${e.extra.reason}`, { like: cloudDoor.check.like() || '' });
   if (e.code !== 'factor_new') return req.t(`mcp.err.${e.code}`);
   return req.t(e.extra.older ? 'mcp.err.factor_new_older' : 'mcp.err.factor_new', { when: require('../../services/mcp/factors').when(Date.parse(e.extra.from), req.language) });
 }
@@ -96,6 +98,14 @@ router.post('/requests/:id/reject', answer((req) => { mcp.reject(String(req.para
 
 router.post('/requests/:id/behind-sign-in', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.behindSignIn(String(req.params.id), who(req)) }), 201));
 router.post('/requests/:id/undo', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.undo(String(req.params.id), who(req)) }), 201));
+
+// The way in for Claude in the cloud (docs/feature-mcp-cloud.md „Eingang“): a person opens it with her passkey, every administrator can close it
+router.get('/cloud', answer((req) => cloudDoor.view(personId(req))));
+router.post('/cloud/name', mcpDecisionLimiter, answer(async (req) => ({ name: await cloudDoor.check(body(req).domain) })));
+router.post('/cloud/open/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await cloudDoor.begin(body(req), who(req)))));
+router.post('/cloud/open', mcpDecisionLimiter, answer(async (req) => cloudDoor.open(body(req), taken(req)), 201));
+router.delete('/cloud/open', answer((req) => cloudDoor.cancel(who(req))));
+router.delete('/cloud', answer((req) => cloudDoor.off(who(req))));
 
 // Claude in the cloud wants to be let in (docs/feature-mcp-cloud.md „Anmeldung“): only the person whose address it is
 router.get('/cloud/connect/:ticket', answer((req) => ({ ask: cloudSignIn.view(String(req.params.ticket), who(req)) })));

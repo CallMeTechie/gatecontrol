@@ -67,6 +67,8 @@ function close(userId) {
   for (const t of ['mcp_cloud_links', 'mcp_cloud_codes']) db().prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
   forget(userId);
 }
+/** The window closes, the address stays: for somebody who is connected. */
+function shut(userId) { db().prepare('UPDATE mcp_cloud_links SET until = 0 WHERE user_id = ?').run(userId); forget(userId); }
 const isOpen = (link, now) => !!link && link.until > now && link.until <= now + LINK_MS;
 
 // ─── Claude asks (authorize) ───
@@ -249,4 +251,4 @@ function stop() {
 /** A backup was put in: nothing from before gets in any more, and the door is shut. */
 function clear() { stop(); for (const t of ['mcp_cloud_links', 'mcp_cloud']) db().prepare(`DELETE FROM ${t}`).run(); }
 
-module.exports = { CLIENT, CALLBACK, PATH_RE, TICKET_RE, door, known, linkOf, open, close, authorize, view, begin, agree, refuse, token, accessOf, revoke, sweep, stop, clear };
+module.exports = { CLIENT, CALLBACK, PATH_RE, TICKET_RE, door, known, linkOf, open, close, shut, authorize, view, begin, agree, refuse, token, accessOf, revoke, sweep, stop, clear };

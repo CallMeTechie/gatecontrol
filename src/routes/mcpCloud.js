@@ -9,6 +9,8 @@ const { mcpCloudLimiter, mcpCloudTokenLimiter } = require('../middleware/rateLim
 const signIn = require('../services/mcp/cloudSignIn');
 const protocol = require('../services/mcp/protocol');
 const store = require('../services/mcp/store');
+const { fromClaude } = require('../services/mcp/cloudDoor');
+const { sender } = require('../utils/doors');
 const logger = require('../utils/logger');
 const config = require('../../config/default');
 
@@ -75,9 +77,13 @@ router.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   return res.status(theirs ? err.status : 500).end();
 });
 
-/** Under its own name only, and then nothing behind it is reached any more. */
+/**
+ * Under its own name only, and then nothing behind it is reached any more. Only who is really connected from one of the addresses
+ * of Claude gets an answer (services/mcp/cloudDoor.js RANGES, Caddy asks the same): one barrier more, the keys are what protects.
+ */
 module.exports = (req, res, next) => {
   const d = signIn.door();
   const names = [req.headers.host, req.headers['x-forwarded-host']].map((h) => String(h || '').toLowerCase().replace(/:\d+$/, ''));
-  return d && names.includes(d.domain) ? router(req, res, next) : next();
+  if (!d || !names.includes(d.domain)) return next();
+  return fromClaude(sender(req)) ? router(req, res, next) : nothing(res);
 };
