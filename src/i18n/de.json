@@ -5545,6 +5545,8 @@
   "st.bk.restore_pick": "Datei auswählen…",
   "st.bk.restore_summary": "{{peers}} Peers · {{routes}} Weiterleitungen · {{settings}} Einstellungen · {{webhooks}} Webhooks · Stand {{date}}",
   "st.bk.restore_incomplete": "In diesem Backup fehlen Teile von Plugins – diese Daten kommen nicht zurück:",
+  "st.bk.rules_lost": "Die Zeitregeln von {{names}} passen zu nichts in der Sicherung und fallen weg. Kommt das Gerät oder der Eintrag unter anderem Namen zurück, gelten dort keine Zeiten. Lege sie danach neu an.",
+  "st.bk.rules_done": "Ohne Zeitregeln zurückgekommen oder entfernt, bitte prüfen: {{names}}.",
   "st.ot.add": "Backup-Ziel hinzufügen",
   "st.ot.sub": "Nach jedem automatischen Backup lädt GateControl eine verschlüsselte Kopie hierhin.",
   "st.ot.type": "Art des Ziels",

@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.395.4] — 2027-01-01
+
+### Fixes
+- Zeitregeln werden beim Einspielen einer Sicherung zugeordnet (#784)
+
+---
+
+## [1.395.3] — 2027-01-01
+
+### Fixes
+- Beim Ersetzen als Administrator stammen Besitzer und Rechte immer von der ersetzten Datei (#782)
+
+---
+
 ## [1.395.2] — 2027-01-01
 
 ### Fixes
