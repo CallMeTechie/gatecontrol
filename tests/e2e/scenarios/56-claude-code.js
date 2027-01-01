@@ -47,10 +47,15 @@ module.exports = (ctx) => {
         await Promise.all([page.waitForNavigation(), page.click('button[type="submit"]')]);
 
         // ── The way there ──
-        await page.click('#nav-claude');
-        await page.waitForURL(`**/peers/${claude.id}/claude`);
-        step('claude: from the menu straight to the only computer', true);
-        const head = (await page.goto(`${B}/peers/${claude.id}/claude`)).headers();
+        step('claude: it is not in the menu', !(await page.$('#nav-claude')) && !(await page.textContent('#sidebar')).includes('Claude Code'));
+        await page.goto(`${B}/settings`);
+        await page.click('#st-nav a[data-section="mcp"]');
+        step('claude: a section of the settings: what MCP is, the computer and its state', await has('MCP ist eine Schnittstelle', '#st-status-mcp') && await has('debian-werkstatt', '#st-mcp-list') && await has('Nicht eingerichtet', '#st-mcp-list'));
+        await pics('0-einstellungen');
+        await page.click('#st-mcp-list a');
+        await page.waitForURL(`**/settings/mcp/computers/${claude.id}`);
+        step('claude: and back', await visible(page, 'a.clc-back[href="/settings/mcp"]'));
+        const head = (await page.goto(`${B}/settings/mcp/computers/${claude.id}`)).headers();
         step('claude: no page may show it inside itself', /frame-ancestors 'none'/.test(head['content-security-policy']) && head['x-frame-options'] === 'DENY');
         step('claude: name and state of the computer', await has('Online · Agent 1.3.0', '#clc-state') && await has('debian-werkstatt', '.clc-name'));
 
@@ -129,8 +134,12 @@ module.exports = (ctx) => {
         const { ids } = await world({ claude: { ids: true } });
         const first1 = await change('routes.switch', { id: ids.open, on: true }, 'Der Kunde soll sich den Entwurf der Seite ansehen.');
         await page.reload();
-        step('claude: the page of the computer says that it asks', await has('Claude bittet um Erlaubnis') && await visible(page, `#clc-body a[href="/claude-code/${first1.request}"]`));
-        await page.click(`#clc-body a[href="/claude-code/${first1.request}"]`);
+        step('claude: the page of the computer says that it asks', await has('Claude bittet um Erlaubnis') && await visible(page, `#clc-body a[href="/settings/mcp/requests/${first1.request}"]`));
+        await page.goto(`${B}/settings/mcp`);
+        step('claude: the settings and the menu say that it asks, one click from there', await visible(page, `#st-mcp-requests a[href="/settings/mcp/requests/${first1.request}"]`) && await has('1', '#mcp-nav-badge') && await has('Verbunden', '#st-mcp-list'));
+        await pics('7-einstellungen-wartet');
+        await page.goto(`${B}/claude-code/${first1.request}`);
+        step('claude: a link from before leads to it', page.url().endsWith(`/settings/mcp/requests/${first1.request}`));
         await visible(page, '.clc-askbuttons .btn-primary');
         const words = await page.textContent('#clc-body');
         step('claude: what is going to happen, in the words of GateControl', ['vorschau.example.com', 'debian-werkstatt, 10.8.0.41:3000', 'Alle im Internet', 'Keine', 'Jeder kann diese Seite öffnen', '„Der Kunde soll'].every((x) => words.includes(x)), words);
@@ -140,11 +149,11 @@ module.exports = (ctx) => {
         await pics('9-erledigt');
 
         const second = await change('peers.rename', { id: ids.printer, name: 'drucker-werkstatt' }, 'Er steht jetzt in der Werkstatt.');
-        await page.goto(`${B}/claude-code/${second.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${second.request}`);
         await page.click('.clc-askbuttons .btn-primary');
         await has('Erledigt');
         const named = await change('routes.switch', { id: ids.print, on: true }, 'Damit alle „drucken“ können.');
-        await page.goto(`${B}/claude-code/${named.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${named.request}`);
         await visible(page, '.clc-askbuttons .btn-primary');
         const both = await page.textContent('#clc-body');
         step('claude: a device it renamed stands there with its old name, and who gets a copy', both.includes('drucker-werkstatt, 10.8.0.43:631') && /Hieß bis .* „drucker-alt“\. Claude hat es umbenannt/.test(both) && both.includes('Kopie geht an') && both.includes("„Damit alle 'drucken' können.“"), both);
@@ -154,17 +163,17 @@ module.exports = (ctx) => {
         // two steps; somebody changes the second place in between
         const half = await use('gc_change', { steps: [{ function: 'routes.switch', params: { id: ids.inner, on: false } }, { function: 'peers.rename', params: { id: ids.phone, name: 'telefon-kim' } }], request_key: 'e2e-halb-0001' });
         await world({ claude: { moved: true } });
-        await page.goto(`${B}/claude-code/${half.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${half.request}`);
         await page.click('.clc-askbuttons .btn-primary');
         step('claude: half carried out: says so and offers the way back', await has('1 von 2 ausgeführt') && await has('Nur zum Teil ausgeführt') && await visible(page, '.clc-askbuttons button:has-text("Rückgängig")'));
         await pics('12-halb');
         const third = await change('routes.switch', { id: ids.inner, on: true });
-        await page.goto(`${B}/claude-code/${third.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${third.request}`);
         await page.click('.clc-askbuttons .clc-red');
         step('claude: rejected, nothing changed', await has('Abgelehnt. Es wurde nichts geändert.') && (await use('gc_wait', { request: third.request })).state === 'rejected');
-        await page.goto(`${B}/claude-code/req_${'0'.repeat(24)}`);
+        await page.goto(`${B}/settings/mcp/requests/req_${'0'.repeat(24)}`);
         step('claude: a request that is not there', await has('Das gibt es nicht mehr'));
-        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.goto(`${B}/settings/mcp/computers/${claude.id}`);
         await has('Claude ist verbunden');
 
         // ── Web addresses of its own ──
@@ -198,7 +207,7 @@ module.exports = (ctx) => {
         await address('bleibt.werkstatt.example.com', 'vpn');
         await world({ claude: { mail: true } });
         const open1 = await address('kunde.werkstatt.example.com', 'internet', { reason: 'Der Kunde soll sich den Entwurf der Seite ansehen.' });
-        await page.goto(`${B}/claude-code/${open1.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${open1.request}`);
         step('claude: the internet always asks, with its end', await has('Neue Webadresse ins Internet stellen') && await has('Von selbst nach 24 Stunden') && await has('dauerhaft in öffentlichen Listen') && await visible(page, 'button:has-text("Lieber mit Anmeldung davor")'));
         await pics('15-neue-adresse');
         await page.click('button:has-text("Lieber mit Anmeldung davor")');
@@ -211,7 +220,7 @@ module.exports = (ctx) => {
         // ── On trial: the network of the VPN ──
         await world({ claude: { trial: 'allowed' } });
         const dns = await change('network.dns', { servers: '10.8.0.53' }, 'Der neue Filter läuft auf 10.8.0.53.');
-        await page.goto(`${B}/claude-code/${dns.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${dns.request}`);
         step('claude: trial: says before that it counts for three minutes, and from where it can be kept', await has('Gilt zuerst 3 Minuten auf Probe.', '.clc-note b') && await has('mit dem VPN verbunden', '.clc-note b') && await has('10.8.0.1 (GateControl)') && await has('Alle anderen Geräte und solche mit eigenen DNS-Servern behalten ihre') && await has('VPN dort einmal aus- und wieder einzuschalten'), dns.error || '');
         await pics('30-probe-vorher');
         await page.click('.clc-askbuttons .btn-primary');
@@ -230,7 +239,7 @@ module.exports = (ctx) => {
         await page.click(`[data-action="menu"][data-id="${ids.printer}"]:visible`);
         step('claude: trial: a file downloaded now keeps the DNS servers: the menu says so', await has('sind neue DNS-Server auf Probe', '#pl-menu'));
         await pics('38-probe-datei');
-        await page.goto(`${B}/claude-code/${dns.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${dns.request}`);
         await has('Verbinde das VPN einmal neu', '.clc-clock h3');
         await context.setOffline(true);
         step('claude: trial: no connection: says that nothing has to be done, and the time goes on', await has('Keine Verbindung zu GateControl', '.clc-clock h3') && await has('Diese Seite versucht es weiter') && !(await page.$('.clc-askbuttons')));
@@ -248,7 +257,7 @@ module.exports = (ctx) => {
         step('claude: trial: kept', await has('Erledigt') && await visible(page, '.clc-askbuttons button:has-text("Rückgängig")') && (await use('gc_wait', { request: dns.request })).state === 'done');
         const dns2 = await change('network.dns', { servers: '10.8.0.54' });
         await page.setExtraHTTPHeaders({});
-        await page.goto(`${B}/claude-code/${dns2.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${dns2.request}`);
         await page.click('.clc-askbuttons .btn-primary');
         await has('Verbinde dich mit dem VPN', '.clc-clock h3');
         await world({ claude: { trial: 'over' } });
@@ -256,25 +265,25 @@ module.exports = (ctx) => {
         await pics('35-probe-zurueck');
         // what a trial does not show stands there before
         const dns3 = await change('network.dns', { servers: '10.8.0.1, 9.9.9.9' });
-        await page.goto(`${B}/claude-code/${dns3.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${dns3.request}`);
         step('claude: trial: says who sees what the devices look up', await has('Der Server 9.9.9.9 sieht, welche Seiten alle deine Geräte aufrufen, und kann falsche Antworten geben.'), dns3.error || '');
         await pics('36-warnung-dns');
         // ── A device off: whose it is, what lies behind it ──
         const off = await use('gc_change', { steps: [{ function: 'peers.switch', params: { id: ids.printer, on: false } }], reason: 'Er antwortet seit Tagen nicht mehr.', request_key: 'e2e-drucker-aus' });
-        await page.goto(`${B}/claude-code/${off.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${off.request}`);
         step('claude: switching a device off says what happens', await has('Gerät ausschalten') && await has('kommt danach weder in die App noch ins VPN'));
         await pics('20-geraet-aus');
         step('claude: … and that it belongs to nobody', await has('Keiner Person zugeordnet') && await has('Prüfe, ob es dein eigenes ist'));
         await page.click('.clc-askbuttons button:has-text("Ablehnen")');
         await has('Abgelehnt');
         const gone = await use('gc_change', { steps: [{ function: 'peers.switch', params: { id: ids.lost, on: true } }], request_key: 'e2e-verloren-an' });
-        await page.goto(`${B}/claude-code/${gone.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${gone.request}`);
         step('claude: switching one on says since when, why and by whom it was off', await has('Von Kim Beispiel ausgeschaltet') && await has('Aus seit') && await has('Jemand hat es ausgeschaltet') && await has('seine App funktioniert wieder, ohne neue Einrichtung'));
         await pics('21-geraet-ein');
         await page.click('.clc-askbuttons button:has-text("Ablehnen")');
         await has('Abgelehnt');
         const house = await use('gc_change', { steps: [{ function: 'peers.switch', params: { id: ids.gateway, on: false } }], request_key: 'e2e-gateway-aus' });
-        await page.goto(`${B}/claude-code/${house.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${house.request}`);
         step('claude: a gateway: says that nobody can tell who needs it', await has('GateControl kann nicht feststellen'));
         await pics('22-gateway-aus');
         await page.click('.clc-askbuttons button:has-text("Ablehnen")');
@@ -283,7 +292,7 @@ module.exports = (ctx) => {
         const look = async (fn, params, reason, texts, name) => {
           await world({ claude: { calm: true } });
           const r = await change(fn, params, reason);
-          await page.goto(`${B}/claude-code/${r.request}`);
+          await page.goto(`${B}/settings/mcp/requests/${r.request}`);
           await visible(page, '.clc-askbuttons .btn-primary');
           const all = await page.textContent('#clc-body');
           step(`claude: ${fn}: says what the person has to know`, texts.every((x) => all.includes(x)), all);
@@ -347,7 +356,7 @@ module.exports = (ctx) => {
         await look('server.update', {}, 'Die neue Version behebt den Fehler mit der Pinnwand.', ['GateControl aktualisieren', '1.406.0', '1.407.0', 'Geprüft, lesbar und vollständig', 'Das VPN wird getrennt', 'auch außerhalb des Wartungsfensters'], '71-update');
         await world({ claude: { calm: true } });
         const verify = await change('backups.verify', { target: 1 }, 'Die Sicherung wurde seit dem Umzug des NAS nicht geprüft.');
-        await page.goto(`${B}/claude-code/${verify.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${verify.request}`);
         await visible(page, '.clc-askbuttons .btn-primary');
         await pics('72-sicherung-pruefen');
         await page.click('.clc-askbuttons .btn-primary');
@@ -356,7 +365,7 @@ module.exports = (ctx) => {
         await world({ claude: { backup: 'old' } });
         await look('server.update', {}, 'Die neue Version behebt den Fehler mit der Pinnwand.', ['23 Tage alt', 'Starte vor dem Update zuerst eine neue', 'Liegt nur auf diesem Server'], '74-update-alte-sicherung');
         await world({ claude: { more: true } });
-        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.goto(`${B}/settings/mcp/computers/${claude.id}`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));
         await pics('17-fragt-wieder');
         await page.click('.clc-seg >> nth=1 >> button >> nth=0');
@@ -384,7 +393,7 @@ module.exports = (ctx) => {
         // a gateway on trial: it is away, comes back and has the change, and goes back
         await world({ claude: { calm: true } });
         const filter = await change('home.dns_switch', { gateway: ids.gateway, on: false }, 'Eine Seite geht nicht auf.');
-        await page.goto(`${B}/claude-code/${filter.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${filter.request}`);
         await page.click('.clc-askbuttons .btn-primary');
         step('claude: gateway on trial: away, so it has not begun', await has('Die Probe hat noch nicht begonnen', '.clc-clock h3') && await has('pi-keller ist offline') && await until(() => document.querySelector('.clc-askbuttons .btn-primary').disabled));
         await pics('50-gateway-offline');
@@ -395,7 +404,7 @@ module.exports = (ctx) => {
         await pics('51-gateway-zurueck');
         // the backup line jumps in while it is on trial: nothing goes back by itself
         const emergency = await change('home.backup_line', { gateway: ids.gateway, on: true, router: '192.168.9.1' }, 'Damit die Alarme auch ohne Anschluss ankommen.');
-        await page.goto(`${B}/claude-code/${emergency.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${emergency.request}`);
         await page.click('.clc-askbuttons .btn-primary');
         await has('Funktioniert alles?', '.clc-clock h3') || await has('Das Gateway übernimmt die Änderung', '.clc-clock h3');
         await world({ claude: { trial: 'line' } });
@@ -404,7 +413,7 @@ module.exports = (ctx) => {
         await world({ claude: { trial: 'line_over' } });
         await world({ claude: { trial: 'over' } });
         step('claude: gateway on trial: the main line is back, so is the old state', await has('Der alte Stand gilt wieder'));
-        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.goto(`${B}/settings/mcp/computers/${claude.id}`);
 
         // ── Stopping ──
         await page.click('#clc-body .clc-red:has-text("Stoppen")');
@@ -415,7 +424,7 @@ module.exports = (ctx) => {
         step('claude: stopped, and the person takes back all the same', await has('Rückgängig machen?', '#clc-asktitle') && await visible(page, '.clc-askbuttons .btn-primary'));
         await page.click('.clc-askbuttons .btn-primary');
         step('claude: … the web address is off again', await has('Erledigt') && (await world({ claude: { ids: true } })).ids.on === 0);
-        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.goto(`${B}/settings/mcp/computers/${claude.id}`);
         await page.click('#clc-body .btn-primary');
         await answer();
         step('claude: allowed again only with the passkey', await has('Claude ist verbunden') && await read('peers.list'));
@@ -424,7 +433,7 @@ module.exports = (ctx) => {
         const see = (fn, params, reason) => use('gc_read', { function: fn, ...(params ? { params } : {}), ...(reason ? { reason } : {}) });
         await world({ claude: { clear: true, calls: true } });
         const wants = await see('logs.activity', null, 'Ich suche, wann das Gateway gestern ausgefallen ist.');
-        await page.goto(`${B}/claude-code/${wants.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${wants.request}`);
         await visible(page, '.clc-askbuttons .btn-primary');
         const said = await page.textContent('#clc');
         step('claude: personal: what Claude would see, what not, and for how long', ['Claude möchte Persönliches sehen', 'Aktivitätsprotokoll', 'Claude sieht', 'Dazu', 'Nicht dabei', 'Einträge anderer Personen', 'auch deine nicht', 'zur Verarbeitung an Anthropic', 'weitergeben', 'Ich suche, wann', 'Wie lange?', 'Endet von selbst um', 'Gilt nur für diese Art'].every((x) => said.includes(x)) && (await page.$$eval('.clc-seg.wide button', (l) => l.map((n) => n.textContent + n.getAttribute('aria-pressed')).join())) === '15 Minfalse,1 Stdtrue,8 Stdfalse,24 Stdfalse', said);
@@ -436,13 +445,13 @@ module.exports = (ctx) => {
         await page.click('.clc-askbuttons .btn-primary');
         step('claude: personal: allowed, says until when, and Claude can read', await has('Erledigt') && await has('Claude sieht das bis') && Array.isArray(((await see('logs.activity')).result || {}).entries));
         const wants2 = await see('home.devices', { id: ids.gateway }, 'Ich möchte den Geräten verständliche Namen geben.');
-        await page.goto(`${B}/claude-code/${wants2.request}`);
+        await page.goto(`${B}/settings/mcp/requests/${wants2.request}`);
         step('claude: personal: the home network, whose devices tell what', await has('Geräte im Heimnetz') && await has('Bei deinen Geräten') && await has('Wann Geräte anderer Personen da sind'));
         await pics('61-persoenlich-heimnetz');
         await page.click('.clc-seg.wide button >> nth=2');
         await page.click('.clc-askbuttons .btn-primary');
         await has('Erledigt');
-        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.goto(`${B}/settings/mcp/computers/${claude.id}`);
         step('claude: personal: the page says what runs and until when', await has('Claude sieht gerade Persönliches') && await has('Noch 15 Minuten, bis') && await has('Noch 8 Stunden, bis'));
         await pics('62-persoenlich-laeuft');
         await page.click('.clc-row:has-text("Aktivitätsprotokoll") button');
@@ -466,7 +475,7 @@ module.exports = (ctx) => {
         await pics('68-zeit-sicherung-fehlt');
         await world({ claude: { lacks: false } });
         await page.click('.clc-askbuttons .btn-primary');
-        await page.waitForURL(`**/peers/${claude.id}/claude`, { timeout: 30000 });
+        await page.waitForURL(`**/settings/mcp/computers/${claude.id}`, { timeout: 30000 });
         step('claude: for a while: on, with the band and the time', await has('Claude arbeitet ohne Rückfrage', '.clc-clock') && await has('auf debian-werkstatt, noch 60 Minuten', '#claude-band'));
         const tries = [await change('peers.rename', { id: ids.printer, name: 'drucker-eg' }), await change('peers.rename', { id: ids.phone, name: 'telefon-kim' }), await address('probe.werkstatt.example.com', 'vpn')];
         step('claude: for a while: everyday changes run at once', tries.every((x) => x.state === 'done'), JSON.stringify(tries).slice(0, 400));
@@ -480,27 +489,27 @@ module.exports = (ctx) => {
         await page.goto(`${B}/dashboard`);
         step('claude: for a while: the band is on every page', await visible(page, '#claude-band button'));
         await pics('65-zeit-band');
-        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.goto(`${B}/settings/mcp/computers/${claude.id}`);
         await has('Bisher 3 Änderungen');
         await world({ claude: { timeUp: true } });
-        await page.waitForURL(`**/claude-code/access/*/changes`, { timeout: 20000 });
+        await page.waitForURL(`**/settings/mcp/access/*/changes`, { timeout: 20000 });
         step('claude: for a while: over: says so by itself, and what stays', await has('Claude fragt jetzt wieder') && await has('Zeit abgelaufen um') && await has('Das bleibt') && await has('2 × Name eines Geräts geändert') && await has('probe.werkstatt.example.com') && await until(() => document.getElementById('claude-band').hidden) && (await change('peers.rename', { id: ids.printer, name: 'drucker-og' })).state === 'waiting');
         await pics('66-zeit-beendet');
         await page.click('button:has-text("Alles zurücknehmen")');
         step('claude: for a while: everything taken back with one passkey', await has('nichts geändert, was noch gilt') && !(await page.$('button:has-text("zurücknehmen")')));
         await pics('67-zeit-zurueckgenommen');
         // ended from any page, without a question
-        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.goto(`${B}/settings/mcp/computers/${claude.id}`);
         await page.click('#clc-body a:has-text("Einschalten")');
         await visible(page, '.clc-askbuttons .btn-primary');
         await page.click('.clc-seg.wide button >> nth=0');
         await page.click('.clc-askbuttons .btn-primary');
-        await page.waitForURL(`**/peers/${claude.id}/claude`, { timeout: 30000 });
+        await page.waitForURL(`**/settings/mcp/computers/${claude.id}`, { timeout: 30000 });
         await page.goto(`${B}/dashboard`);
         await page.click('#claude-band button');
         step('claude: for a while: ended at once from another page', await until(() => document.getElementById('claude-band').hidden) && !(await page.$('.gcd-dialog')) && (await change('peers.rename', { id: ids.phone, name: 'telefon-x' })).state === 'waiting');
         await world({ claude: { clear: true } });
-        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.goto(`${B}/settings/mcp/computers/${claude.id}`);
         await has('Claude ist verbunden');
         await page.click('.clc-switch');
         step('claude: switched off', await has('ausgeschaltet') && !(await read('peers.list')));
@@ -513,7 +522,7 @@ module.exports = (ctx) => {
         step('claude: in the menu of the Linux computer, not of a phone', !phone && await menu(claude.id));
 
         // ── Removing the access ──
-        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.goto(`${B}/settings/mcp/computers/${claude.id}`);
         await page.click('#clc-body .clc-red:has-text("Zugang entfernen")');
         step('claude: removing says which addresses stay', await has('bleibt.werkstatt.example.com', '.clc-stay') && await visible(page, '#clc-closeall'));
         await pics('19-entfernen');
