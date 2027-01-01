@@ -126,6 +126,22 @@ function sendArchiveError(res, err) {
   return res.status(500).json({ ok: false, error: 'could not open the encrypted backup', code: 'DECRYPT_FAILED' });
 }
 
+/** What there is to choose for the home networks, in sentences (services/backupHome.js) */
+function homeChoice(req, data) {
+  const { sentence } = require('../../../services/homeChoiceText');
+  const c = require('../../../services/backupHome').look(data.data);
+  // what opens, and whose a device is then, is to be seen
+  const QUIET = ['allow', 'provider', 'log_on', 'log_off', 'names_on', 'names_off', 'on'];
+  const lines = (l) => l.map((x) => ({ text: sentence(x, req.t), warn: !QUIET.includes(x.key) }));
+  return { ...c, homes: c.homes.map((h) => ({ ...h, filter: lines(h.filter), devices: lines(h.devices) })) };
+}
+/** The homes a person chose the backup for: field `homes`, a list of keys of the preview. null: not a list */
+function homesOf(req) {
+  const raw = (req.body || {}).homes;
+  if (raw === undefined || raw === '') return [];
+  try { const l = JSON.parse(String(raw)); return Array.isArray(l) && l.length <= 64 && l.every((x) => typeof x === 'string' && x.length <= 4000) ? l : null; } catch { return null; }
+}
+
 /**
  * POST /api/settings/restore/preview — Validate and preview backup
  */
@@ -149,6 +165,7 @@ router.post('/restore/preview', uploadLimiter, upload.single('backup'), async (r
     }
 
     const summary = backup.getBackupSummary(data);
+    summary.home_choice = homeChoice(req, data);
     res.json({ ok: true, summary, ...(archive ? { encrypted: true, include_key: !!archive.payload.encryption_key, gc_version: archive.header.gc_version || null } : {}) });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to preview backup');
@@ -194,6 +211,8 @@ router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation(
       return res.status(400).json({ ok: false, error: req.t('error.backup.no_file') });
     }
 
+    const homes = homesOf(req);
+    if (!homes) return res.status(400).json({ ok: false, code: 'invalid', error: req.t('error.settings.invalid_input') });
     let up;
     try {
       up = await readUpload(req.file.filename, passphraseOf(req));
@@ -223,7 +242,7 @@ router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation(
 
     // without_backup: the person was told that the whole backup before it is not possible, and goes on with the copy of the database
     const autobackup = require('../../../services/autobackup');
-    const result = await backup.restoreBackup(data, { file: String(req.file.originalname || ''), before: String((req.body || {}).without_backup || '') === '1' ? null : autobackup.runBeforeRestore });
+    const result = await backup.restoreBackup(data, { homes, file: String(req.file.originalname || ''), before: String((req.body || {}).without_backup || '') === '1' ? null : autobackup.runBeforeRestore });
 
     // A backup with users replaces the users table and the rows get new ids.
     // Sessions only store the numeric userId, so every other session could now
@@ -252,6 +271,7 @@ router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation(
   } catch (err) {
     if (err.code === 'trial_running') return res.status(409).json({ ok: false, code: err.code, error: req.t('net_trial.err.restore') });
     if (err.code === 'backup_before' && !err.applied) return res.status(409).json({ ok: false, code: err.code, reason: err.reason, error: req.t(`st.bk.before_${err.reason}`), ...(err.incomplete ? { incomplete: err.incomplete } : {}) });
+    if (err.code === 'home_changed' && !err.applied) return res.status(409).json({ ok: false, code: err.code, error: req.t('st.bk.hm.changed') });
     if (err.code === 'no_admin') return res.status(409).json({ ok: false, code: err.code, error: req.t('st.bk.no_admin') });
     logger.error({ error: err.message, applied: !!err.applied }, 'Failed to restore backup');
     if (err.code === 'part' && !err.applied) return res.status(409).json({ ok: false, code: 'part', part: err.part, error: req.t('st.bk.fail_part', { part: `${req.t('st.bk.part.' + err.part)}${err.name ? ` (${err.name})` : ''}` }) });

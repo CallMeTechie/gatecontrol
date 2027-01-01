@@ -557,4 +557,9 @@ function known(data) {
 /** Columns of a row that stays which the restore makes itself: a file that does not have them says it another way */
 const MADE = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, v.made || []]));
 
-module.exports = { look, sameId, keep, known, TABLES, PEOPLE, MADE };
+/** Gateways that keep their row → Map(name in the file → number) */
+function stayingGateways(data) { return new Map([...same(getDb(), 'peers', data || {}).same].filter(([, t]) => t.peer_type === 'gateway').map(([f, t]) => [f.name, t.id])); }
+/** People of the file who are surely somebody of today → Map(user name in the file → number) */
+function samePeople(data) { return new Map([...same(getDb(), 'users', data || {}).same].map(([f, t]) => [f.username, t.id])); }
+
+module.exports = { stayingGateways, samePeople, look, sameId, keep, known, TABLES, PEOPLE, MADE };

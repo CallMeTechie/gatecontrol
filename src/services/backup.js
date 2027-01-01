@@ -564,7 +564,7 @@ function exportTables(db, miss) {
       gateway_pools: gatewayPools,
       domains: require('./backupZones').domains(db, ...byNumber),
       egress_routes: require('./backupZones').ways(db, ...byNumber),
-      // what is set up at home on the gateways (backupHome.js); a restore does not use it yet
+      // what is set up at home on the gateways (backupHome.js)
       home: part('home', () => require('./backupHome').exportHome(db)),
       settings,
       webhooks,
@@ -1011,8 +1011,6 @@ function getBackupSummary(backup) {
     // what stays as it is today, and what does not come back (backupKeep.js)
     ...require('./backupKeep').look(d),
     targets: targetsLook(d),
-    // gateways whose settings at home are in this file (backupHome.js); the rest of `home` says what becomes of those of today
-    home_saved: require('./backupHome').savedFor(d),
     // devices and entries whose time rules may find nobody in this file, and a file that has none (backupRules.js)
     ...rulesLook(d),
   };
@@ -1110,10 +1108,10 @@ let running = false;
  *   It fails or is not complete: { code: 'backup_before', reason: 'space' | 'failed' | 'incomplete' }, nothing is put in
  * file: the name of the file that is put in; never cleaned away
  */
-async function restoreBackup(backup, { before = null, file = null } = {}) {
+async function restoreBackup(backup, { before = null, file = null, homes = [] } = {}) {
   if (running) throw Object.assign(new Error('a backup is being restored already'), { code: 'running', applied: false });
   running = true;
-  const state = { applied: false, copy: null, before, backup: null };
+  const state = { applied: false, copy: null, before, backup: null, homes };
   const auto = require('./autobackup');
   const copies = require('../db/preMigrationBackup');
   const dbPath = getDb().name;
@@ -1197,6 +1195,9 @@ async function putIn(backup, state) {
   // nobody could sign in to put it right
   const refuse = (x) => { if (x.no_admin) throw Object.assign(new Error('Backup restore refused: no active administrator would be left'), { code: 'no_admin' }); };
   refuse(require('./backupKeep').look(backup.data));
+  // homes for which a person chose the settings of the backup (backupHome.js); not there any more: nothing is done
+  const atHome = require('./backupHome');
+  atHome.choose(backup.data, state.homes);
   // the way back: a whole backup, when it is wanted …
   if (state.before) {
     const no = (reason, err) => Object.assign(new Error(`backup before the restore: ${reason}${err ? `: ${err.message}` : ''}`), { code: 'backup_before', reason, cause: err });
@@ -1216,6 +1217,7 @@ async function putIn(backup, state) {
   const targetsLooked = targetsLook(backup.data);
   let zones = null;
   refuse(looked);
+  const chosen = atHome.choose(backup.data, state.homes);
   const restore = db.transaction(() => {
     // the times in which devices and entries may be reached go along to their new numbers (backupRules.js)
     const timeRules = require('./backupRules').keep(db);
@@ -1752,6 +1754,10 @@ async function putIn(backup, state) {
     } catch (err) { parts.lost('bridges', err); bridgesResult = { state: 'failed' }; }
   }
 
+  // The home network, as a step of its own: it is like something a person changes there (backupHome.js)
+  let home = null;
+  try { home = atHome.apply(backup.data, chosen, backup.created_at); } catch (err) { parts.lost('home', err); }
+
   // Everything a device fetches may differ now — tell the open app streams.
   try {
     const control = require('./notify/control');
@@ -1783,6 +1789,7 @@ async function putIn(backup, state) {
     ...looked,
     ...rulesLooked,
     targets: targetsLooked,
+    home_put: home,
     copy: safety && safety.name,
     backup: state.backup,
     missing: [...parts.list(), ...(pluginResult.skipped.length ? [{ what: 'plugins', names: pluginResult.skipped.map((p) => p.id), count: pluginResult.skipped.length }] : [])],

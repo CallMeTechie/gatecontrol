@@ -259,6 +259,37 @@ function restore(peerId, sideId, at, actor = {}) {
   return { home: r.home };
 }
 
+// ─── A backup in place of what a home has today (backupHome.js) ─────────
+
+/** Rows of the home for these devices, whoever decided last first → [row | null] */
+const rowsOf = (home, macs) => macs.map((m) => db().prepare(`SELECT * FROM netwatch_devices WHERE mac = ? AND peer_id IN (${marks(home)}) ORDER BY decided_at IS NULL, decided_at DESC, id LIMIT 1`).get(m, ...home) || null);
+/**
+ * What changes in a home when other settings take the place of its own, as in losses(). to: { settings | null, devices: [{ mac, owner_user_id,
+ * guest, name? }] }; more: names of people by number, for those who are nobody today
+ */
+function compare(home, to, more = new Map()) {
+  const macs = to.devices.map((d) => d.mac);
+  const now = filterOf(home);
+  const here = { ids: home, filter: to.settings && { settings: now ? now.settings : dns().get(home[0]) }, devices: rowsOf(home, macs).map((x, i) => x || { mac: macs[i], owner_user_id: null, guest: 0 }) };
+  const then = { ids: home, filter: to.settings && { settings: to.settings }, devices: to.devices };
+  const q = { devices: macs, sides: [here, then] };
+  const [names, dev] = lookup(q);
+  for (const [id, n] of more) names.set(id, n);
+  for (const d of to.devices) if (!dev.has(d.mac) && d.name) dev.set(d.mac, d.name);
+  return losses(q, here, then, names, dev);
+}
+/** Other settings take their place in a moment: what the home has now is kept for a week. filter: that as well; by, was: how the page names the two. */
+function keepNow(home, macs, { filter, by, was }) {
+  const ids = home.slice().sort((a, b) => a - b);
+  const s = stored();
+  const now = Date.now();
+  const f = filter ? filterOf(ids) : null;
+  s.replaced = [...s.replaced.filter((x) => !x.home.some((id) => ids.includes(id))), { home: ids, at: now, until: now + KEEP_MS, by: { ids, name: by },
+    sides: [{ ids, name: was, settings: f && f.settings, devices: rowsOf(ids, macs).map(keepDevice).filter(Boolean) }] }];
+  agree(s, ids);
+  store(s);
+}
+
 // ─── For the page ───────────────────────────────────────────────────────
 
 function people(ids) { const l = [...new Set(ids)]; return new Map(l.length ? db().prepare(`SELECT id, username, display_name FROM users WHERE id IN (${marks(l)})`).all(...l).map((u) => [u.id, u.display_name || u.username]) : []); }
@@ -399,4 +430,4 @@ function replacedView(peerId) {
   }) };
 }
 
-module.exports = { ChoiceError, open, need, noTrial, alike, renumber, together, resting, refresh, settle, choose, restore, view, viewAfter, replacedView, KEEP_MS };
+module.exports = { ChoiceError, open, need, noTrial, alike, renumber, together, resting, refresh, settle, compare, keepNow, choose, restore, view, viewAfter, replacedView, KEEP_MS };

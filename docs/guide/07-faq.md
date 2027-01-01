@@ -373,10 +373,21 @@ GateControl has five kinds of backup. You find them all under “Settings” →
 
 The **settings of the home network** are in it as well: DNS filter with profiles and times, devices
 with names and people, address assignment, house failover and backup line, without passwords. In
-the local files this can be read; the off-site copies are encrypted. **GateControl cannot put them
-in yet:** on the same server every gateway keeps what is set up today, on a new server you set it
-up again. Before it goes in, the page names the gateways this is about. If one of them hands out
-the addresses, switch the address assignment (DHCP) on in the home router first.
+the local files this can be read; the off-site copies are encrypted.
+
+When you restore, you choose for every home network what holds afterwards:
+
+- **“Leave it as it is today”** is chosen already. Nothing changes.
+- **“From the backup”:** profiles of the DNS filter and devices are at once as they were then. The
+  preview names before what goes, what opens and which device belongs to somebody else then.
+  Whether the DNS filter is on stays as today. What was there before can be brought back for a
+  week: “Gateways” → your gateway → “DNS filter”.
+
+A gateway that does not exist today gets DNS filter and devices from the backup. The filter stays
+off there until you switch it on. GateControl does not take over **address assignment, house
+failover and backup line** yet: gateways of today keep theirs, on new ones you set them up again.
+If a gateway that is new hands out the addresses, switch the address assignment (DHCP) on in the
+home router first.
 
 **Not in it:**
 

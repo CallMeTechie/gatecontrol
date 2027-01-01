@@ -477,10 +477,20 @@ GateControl kennt fünf Sicherungen. Du findest alle unter „Einstellungen“ �
 
 Auch die **Einstellungen im Heimnetz** stehen drin: Werbefilter mit Profilen und Zeiten, Geräte
 mit Namen und Personen, Adressvergabe, Haus-Failover und Notleitung, ohne Passwörter. In den
-lokalen Dateien ist das lesbar, die Kopien außer Haus sind verschlüsselt. **Einspielen kann
-GateControl sie noch nicht:** Auf demselben Server behält jedes Gateway, was heute eingestellt
-ist, auf einem neuen Server richtest du es neu ein. Die Seite nennt vorher, welche Gateways es
-betrifft.
+lokalen Dateien ist das lesbar, die Kopien außer Haus sind verschlüsselt.
+
+Beim Einspielen wählst du für jedes Heimnetz, was danach gilt:
+
+- **„So lassen, wie es heute ist“** ist vorgewählt. Nichts ändert sich.
+- **„Aus der Sicherung“:** Profile des Werbefilters und Geräte gelten sofort wieder wie damals.
+  Die Vorschau nennt vorher, was wegfällt, was lockerer wird und welches Gerät dann jemand
+  anderem gehört. Ob der Werbefilter an ist, bleibt wie heute. Der Stand von vorher lässt sich
+  eine Woche lang zurückholen: „Gateways“ → dein Gateway → „DNS-Filter“.
+
+Ein Gateway, das es heute nicht gibt, bekommt Werbefilter und Geräte aus der Sicherung. Der
+Werbefilter bleibt dort aus, bis du ihn einschaltest. **Adressvergabe, Haus-Failover und
+Notleitung** übernimmt GateControl noch nicht: Heutige Gateways behalten ihre Einstellungen, an
+neuen richtest du sie neu ein.
 
 **Nicht drin** sind:
 
