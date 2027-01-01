@@ -20,7 +20,8 @@
 //   POST   /:id/cache/clear                "Zwischenspeicher leeren" (gateway management API)
 
 const { Router } = require('express');
-const { requireAdminSession } = require('../../middleware/auth');
+const { requireAdminSession, requirePerson } = require('../../middleware/auth');
+const { personId } = require('../../utils/principal');
 const logger = require('../../utils/logger');
 
 const router = Router();
@@ -45,7 +46,7 @@ function actor(req) {
   let user = null;
   try { const u = require('../../services/users').getById(req.session.userId); user = u ? u.username : null; } catch { user = null; }
   // ?home=<digest>: the person was told what the other gateways of the home lose (services/homeChoice.js)
-  return { ip: req.ip, user, home: typeof req.query.home === 'string' ? req.query.home : undefined };
+  return { ip: req.ip, user, home: personId(req) && typeof req.query.home === 'string' ? req.query.home : undefined };
 }
 
 const handle = (fn) => async (req, res) => {
@@ -64,8 +65,8 @@ router.put('/:id/dns', requireAdminSession, handle((req) => ({ settings: dns().s
 router.post('/:id/dns/profiles', requireAdminSession, handle((req) => ({ profile: dns().createProfile(req.params.id, req.body, actor(req)) })));
 router.put('/:id/dns/profiles/:pid', requireAdminSession, handle((req) => ({ profile: dns().updateProfile(req.params.id, String(req.params.pid), req.body, actor(req)) })));
 router.delete('/:id/dns/profiles/:pid', requireAdminSession, handle((req) => dns().deleteProfile(req.params.id, String(req.params.pid), actor(req))));
-router.post('/:id/dns/home-choice', requireAdminSession, handle((req) => require('../../services/homeChoice').choose(dns().needGateway(req.params.id).id, req.body && req.body.digest, actor(req))));
-router.post('/:id/dns/home-choice/restore', requireAdminSession, handle((req) => require('../../services/homeChoice').restore(dns().needGateway(req.params.id).id, req.body && req.body.side, req.body && req.body.at, actor(req))));
+router.post('/:id/dns/home-choice', requireAdminSession, requirePerson, handle((req) => require('../../services/homeChoice').choose(dns().needGateway(req.params.id).id, req.body && req.body.digest, actor(req))));
+router.post('/:id/dns/home-choice/restore', requireAdminSession, requirePerson, handle((req) => require('../../services/homeChoice').restore(dns().needGateway(req.params.id).id, req.body && req.body.side, req.body && req.body.at, actor(req))));
 router.post('/:id/dns/test', requireAdminSession, handle(async (req) => ({ result: await dns().test(req.params.id, req.body) })));
 
 router.get('/:id/cache', requireAdminSession, handle((req) => cache().view(req.params.id)));
