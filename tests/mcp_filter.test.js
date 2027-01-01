@@ -324,7 +324,7 @@ describe('profiles', () => {
       assert.equal(got[0], got[1], f);
     }
     drop();
-    assert.ok((await lines(await change('home.dns_exceptions', { remove: 'b.example.com' }))).includes('stays mcp.word.like_that_already'));
+    assert.ok((await lines(await change('home.dns_exceptions', { remove: 'b.example.com' }))).includes('filter_stays mcp.word.like_that_already'));
   });
 });
 
