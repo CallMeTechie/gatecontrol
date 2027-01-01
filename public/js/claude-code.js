@@ -895,7 +895,7 @@
     function sections(a) {
       const set = async (s, on) => {
         const sees = c.sections.filter((x) => (x === s ? on : a.sees.includes(x)));
-        try { if (await confirmed('PUT', `/accesses/${a.id}`, `/accesses/${a.id}/confirm`, { sees }, P('confirm_sees'))) say(T('mcp.ui.saved')); } catch (e) { await failed(e); }
+        try { if (await confirmed('PUT', `/accesses/${a.id}`, `/accesses/${a.id}/confirm`, { sees }, P('confirm_sees', { section: T(`mcp.cloud.sees.${s}`) }))) say(T('mcp.ui.saved')); } catch (e) { await failed(e); }
         look();
       };
       return card(h(P('may_see')), ...c.sections.map((s) => two(el('b', { text: T(`mcp.cloud.sees.${s}`) }), T(`mcp.cloud.sees.${s}.sub`),
@@ -904,7 +904,7 @@
 
     /** What it may propose, only where it may look as well. Each change is asked, whatever stands here. */
     function changes(a) {
-      const set = async (x, m) => { try { if (await confirmed('PUT', `/accesses/${a.id}`, `/accesses/${a.id}/confirm`, { areas: { [x]: m } }, P('confirm_changes'))) say(T('mcp.ui.saved')); } catch (e) { await failed(e); } look(); };
+      const set = async (x, m) => { try { if (await confirmed('PUT', `/accesses/${a.id}`, `/accesses/${a.id}/confirm`, { areas: { [x]: m } }, P('confirm_changes', { area: T(`mcp.cloud.area.${x}`) }))) say(T('mcp.ui.saved')); } catch (e) { await failed(e); } look(); };
       return card(h(P('may_change')), ...['web', 'outward', 'devices', 'home'].map((x) => {
         const shut = !a.sees.includes(c.needs[x]) ? P('needs', { section: T(`mcp.cloud.sees.${c.needs[x]}`) }) : x === 'outward' && a.areas.web === 'off' ? P('needs_web', { area: T('mcp.cloud.area.web') }) : null;
         return two(el('b', { text: T(`mcp.cloud.area.${x}`) }), shut || T(`mcp.cloud.area.${x}.sub`),
