@@ -249,7 +249,8 @@ describe('looking something up', () => {
     // what is personal answers with what is hers
     w.db.prepare("UPDATE notifications SET source = 'system', event_type = 'system_start' WHERE id = 1").run();
     w.db.prepare("INSERT OR REPLACE INTO notification_deliveries (notification_id, token_id, user_id, state, queued_at) VALUES (1, 1, ?, 'sent', ?)").run(kim.id, new Date().toISOString());
-    const own = { 'GET /gateways/:id': gateway, 'GET /edge/gateways/:id': gateway, 'GET /routes/:id': route, 'GET /users/:id': kim.id };
+    const hers = w.peer('handy-kim-eigen', '10.8.0.93', kim.id);
+    const own = { 'GET /peers/:id/traffic': hers, 'GET /gateways/:id': gateway, 'GET /edge/gateways/:id': gateway, 'GET /routes/:id': route, 'GET /users/:id': kim.id };
     const idFor = (r) => (Object.entries(own).find(([p]) => r.startsWith(p)) || [null, 1])[1];
     // what lies outside: the answers of a gateway, a directory, a backup target and the catalogue, with baits of their own
     const RUN = 'https://a.example.com/x?token=KOEDER-out password=KOEDER-out2';
@@ -336,11 +337,11 @@ describe('looking something up', () => {
     const mona = await w.person('mona');
     const who = { accessId: 1, userId: mona.id };
     w.db.prepare("INSERT INTO plugin_logs (plugin_id, level, message, created_at) VALUES ('gatecontrol-x', 'warn', 'GET /reset?code=5f3a9c kaputt token=Zp55qq', ?)").run(Date.now());
-    require('../src/services/activity').log('x_test', 'reset https://a.example.com/r?code=5f3a9c', { details: { password: 'inDetails9', userId: mona.id } });
+    require('../src/services/activity').log('logs_exported', 'reset https://a.example.com/r?code=5f3a9c', { details: { password: 'inDetails9', userId: mona.id } });
     const found = async (id, q) => { const { result } = await read.run(catalog.get(id), { q }, who); return result[catalog.get(id).find].length; };
     assert.equal(await found('logs.all', 'PROVIDER said'), 1);
     assert.equal(await found('logs.all', 'kaputt'), 0, 'the text of a plugin is not in it');
-    assert.equal(await found('logs.activity', 'X_TEST'), 1);
+    assert.equal(await found('logs.activity', 'LOGS_EXPORTED'), 1);
     for (const id of ['logs.all', 'logs.activity', 'logs.server']) for (const q of ['code=5', '5f3a9c', 'Zp55', 'inDetails9', 'details', '"level"']) assert.equal(await found(id, q), 0, `${id} ${q}`);
     // what is sent on is a number, a time, a cursor or a word out of a list or a shown field, never free text
     for (const e of catalog.all().values()) for (const [k, t] of Object.entries(e.query)) {

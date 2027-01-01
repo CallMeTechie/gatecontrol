@@ -203,26 +203,44 @@ function checkFull(id, body, who) {
   if (why) throw new McpError(why === 'stopped' ? 'stopped' : 'no_access');
   if (beginning.has(id) || grants.full(id)) throw new McpError('running');
   if (minutes >= grants.LONG && !grants.reachable(who.userId)) throw new McpError('no_device');
-  return { access: a, minutes, purpose: `mcp:full:${store.sha(store.canonical({ id, minutes, areas: accesses.areasOf(a), person: a.person_basis, computer: a.computer_basis }))}` };
+  return { access: a, minutes, purpose: `mcp:full:${store.sha(store.canonical({ id, minutes, without: body.without === undefined ? null : String(body.without), areas: accesses.areasOf(a), person: a.person_basis, computer: a.computer_basis }))}` };
 }
 const beginning = new Set(); // accesses whose backup is being made
 async function beginFull(id, body, who) { return requests.begin(who, checkFull(id, body, who).purpose); }
-/** Confirmed, then a backup, then it runs: its time counts from there. Without the backup it stays off. */
+/** The backup that was not complete, for the second confirmation: accessId → { file, missing, sum, at } */
+const partly = new Map();
+const PARTLY_MS = 10 * 60000;
+/**
+ * Confirmed, then a backup, then it runs: its time counts from there. Without the backup it stays off. One that lacks something is
+ * no silent substitute: the person hears what it lacks (backup_incomplete) and confirms exactly that (without: its sum) once more.
+ */
 async function startFull(id, body, who) {
   const { purpose } = checkFull(id, body, who);
   const method = await requests.confirmed(who, purpose, body.confirmation);
   checkFull(id, body, who);
-  beginning.add(id);
-  let file = null;
-  try { file = await grants.backup(); } catch (e) {
-    logger.error({ err: e.message }, 'mcp: no backup, access for a while not started');
-    throw new McpError('no_backup');
-  } finally { beginning.delete(id); }
+  let made = body.without === undefined ? null : partly.get(id);
+  if (body.without !== undefined && !(made && made.sum === body.without && Date.now() - made.at < PARTLY_MS)) throw new McpError('confirm_expired');
+  if (!made) {
+    partly.delete(id);
+    beginning.add(id);
+    try { made = await grants.backup(); } catch (e) {
+      logger.error({ err: e.message }, 'mcp: no backup, access for a while not started');
+      throw new McpError('no_backup');
+    } finally { beginning.delete(id); }
+    if (made.missing.length) {
+      const sum = store.sha(store.canonical([made.file, made.missing.map((x) => x.key)]));
+      partly.set(id, { ...made, sum, at: Date.now() });
+      throw new McpError('backup_incomplete', { missing: made.missing.map(({ name, parts }) => ({ name, parts })), without: sum });
+    }
+  }
   // stopped, switched off or changed while the backup was made
   const now = checkFull(id, body, who);
   if (now.purpose !== purpose) throw new McpError('confirm_expired');
-  grants.start(now.access, grants.FULL, now.minutes, { backup: file });
-  notices.log('mcp_full_confirmed', 'Access for a while for Claude Code confirmed', { accessId: id, userId: who.userId, minutes: now.minutes, method }, { ip: who.ip, severity: 'warning' });
+  partly.delete(id);
+  // she has just confirmed it: what was counted before does not end it at once
+  require('./brake').release(id);
+  grants.start(now.access, grants.FULL, now.minutes, { backup: made.file, missing: made.missing });
+  notices.log('mcp_full_confirmed', 'Access for a while for Claude Code confirmed', { accessId: id, userId: who.userId, minutes: now.minutes, method, ...(made.missing.length ? { backupLacks: made.missing.length } : {}) }, { ip: who.ip, severity: 'warning' });
   return accesses.view(store.access(id), who.userId);
 }
 /** From anywhere and by every administrator, without a confirmation: it only takes away. kind: 'full' or one of KINDS */

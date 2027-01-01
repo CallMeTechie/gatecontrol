@@ -89,31 +89,6 @@ async function isOwn(host) {
   }
 }
 async function notOwn(host, ctx) { if (host && !ctx.undo && net.isIPv4(host) && (await isOwn(host)).own) throw new McpError('leads_to_gatecontrol'); }
-/** Is one of them a device of another person? */
-function somebodys(targets, ctx) { return targets.some((t) => { const d = t && t.device ? getDb().prepare('SELECT user_id FROM peers WHERE id = ?').get(t.device) : null; return !!d && d.user_id !== null && d.user_id !== ctx.userId; }); }
-/**
- * May it lead there without a question, during access for a while? Only to a device of the VPN that is hers or nobody's, or to
- * an address at home that is surely neither GateControl nor the router. When nobody can say, the person is asked.
- */
-async function everyday(p, x, ctx) {
-  if (x.warnings.length) return false;
-  if (x.target.device && !p.host) {
-    return peer(x.target.device).peer_type !== 'gateway' && !somebodys([x.target], ctx);
-  }
-  if (!net.isIPv4(p.host)) return false;
-  const of = x.group ? x.group.gateways : [x.target.device];
-  const routers = of.map((id) => { const t = telemetry(id); return typeof t.default_gateway_ip === 'string' && net.isIPv4(t.default_gateway_ip.trim()) ? t.default_gateway_ip.trim() : null; });
-  if (routers.some((r) => r === null || r === p.host) || backupRouters().has(p.host)) return false;
-  const { own, known } = await isOwn(p.host);
-  return !own && known;
-}
-function telemetry(id) { try { return JSON.parse((getDb().prepare('SELECT last_health FROM gateway_meta WHERE peer_id = ?').get(id) || {}).last_health || '{}').telemetry || {}; } catch { return {}; } }
-/** Routers for the backup line, and the address a house moves to another gateway. */
-function backupRouters() {
-  const out = new Set();
-  for (const r of getDb().prepare('SELECT settings FROM gateway_features').all()) { try { const s = JSON.parse(r.settings || '{}'); for (const ip of [s.uplink && s.uplink.router, s.uplink && s.uplink.address, s.house && s.house.vip, s.house && s.house.vipB]) if (ip) out.add(ip); } catch { /* nothing readable there */ } }
-  return out;
-}
 /** GateControl listens on these itself: an address in the home network with one of them may be its own computer. */
 const ownPorts = () => [80, 443, Number(config.app.port)];
 /** For `notes` of whatever takes `host`. ports: where it leads to there, without them p.port */
@@ -138,4 +113,4 @@ function udpGoes(body) {
 }
 const lines = (x) => [['leads_to', x.target.device ? { device: names.deviceOf(x.target.device), rest: x.target.at } : x.target.at], ...(x.group ? [['via_group', x.group.name], ...x.group.gateways.map((g) => ['via_gateway', { device: names.deviceOf(g) }])] : [])];
 
-module.exports = { PARAMS, REMOTE, leadsTo, asParams, udpGoes, lines, canRead, no, notOwn, ownNotes, everyday, somebodys };
+module.exports = { PARAMS, REMOTE, leadsTo, asParams, udpGoes, lines, canRead, no, notOwn, ownNotes };

@@ -199,6 +199,12 @@ async function control(b) {
     db().prepare('UPDATE api_tokens SET user_id = ? WHERE id = ?').run(a.owner_user_id, t);
     db().prepare("INSERT OR REPLACE INTO notify_device_prefs (token_id, enabled, topics) VALUES (?, 1, '[]')").run(t);
   }
+  if (b.claude && b.claude.clear) db().prepare("DELETE FROM mcp_requests WHERE state IN ('open', 'rejected')").run();
+  if (b.claude && b.claude.lacks !== undefined) { // the next backups lack something, or nothing
+    const auto = require('../../src/services/autobackup');
+    auto._real = auto._real || auto.filesWithInfo;
+    auto.filesWithInfo = b.claude.lacks ? () => auto._real().map((f) => ({ ...f, incomplete: [{ id: 'gatecontrol-mail', name: 'Mail', parts: [{ part: 'database', reason: 'too_large' }] }, { id: 'gatecontrol-foto', name: 'Fotos', parts: [{ part: 'media', reason: 'too_large' }] }] })) : auto._real;
+  }
   if (b.claude && b.claude.calls) require('../../src/middleware/rateLimit').mcpLimiter.resetKey('mcp:10.8.0.41');
   if (b.claude && b.claude.timeUp) { db().prepare('UPDATE mcp_grants SET ends_at = ? WHERE ended_at IS NULL').run(Date.now()); require('../../src/services/mcp/grants').tick(); }
   if (b.claude && b.claude.ended) { db().prepare('UPDATE mcp_web SET ends_at = 1 WHERE ends_at IS NOT NULL').run(); await require('../../src/services/mcp/web').sweep(); }

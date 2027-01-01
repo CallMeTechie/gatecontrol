@@ -69,7 +69,7 @@ function finish(g, reason, who = null) {
   notices.log('mcp_grant_ended', g.kind === FULL ? 'Access for a while of Claude Code ended' : 'Claude Code does not see a kind of personal data any more', { accessId: g.access_id, kind: g.kind, reason, ...(who ? { userId: who.userId } : {}) }, { ip: who ? who.ip : null, source: who ? 'admin' : 'system' });
   // whoever ended it knows; without the person, she hears that it is over and what stays
   if (g.kind === FULL) notices.withdrawFull(g.id);
-  if (g.kind === FULL && !(who && who.userId === g.user_id)) notices.full('ended', g);
+  if (g.kind === FULL && !(who && who.userId === g.user_id)) notices.full(reason === 'brake' ? 'brake' : 'ended', g);
   return true;
 }
 /** All that run for an access, or everywhere. reason as in over(). */
@@ -78,14 +78,14 @@ function endAll(reason, { accessId = null, kind = null, who = null } = {}) {
 }
 
 /** Hands it out. Only after the person confirmed exactly this. Throws McpError running. */
-function start(access, kind, minutes, { backup = null } = {}) {
+function start(access, kind, minutes, { backup = null, missing = [] } = {}) {
   if (!MINUTES.includes(minutes)) throw new McpError('invalid', { field: 'minutes' });
   const why = accesses.problemOf(access);
   if (why) throw new McpError(why === 'stopped' ? 'stopped' : 'no_access');
   if (live(access.id, kind)) throw new McpError('running');
   const now = clock.now();
-  const id = Number(getDb().prepare('INSERT INTO mcp_grants (access_id, user_id, kind, minutes, started_at, ends_at, backup, backup_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(access.id, access.owner_user_id, kind, minutes, now, now + minutes * MINUTE, backup, backup ? now : null).lastInsertRowid);
+  const id = Number(getDb().prepare('INSERT INTO mcp_grants (access_id, user_id, kind, minutes, started_at, ends_at, backup, backup_at, missing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(access.id, access.owner_user_id, kind, minutes, now, now + minutes * MINUTE, backup, backup ? now : null, JSON.stringify(missing.map((x) => x.key))).lastInsertRowid);
   // to say at the minute that it is over; that it is, over() decides
   const timer = setTimeout(() => { try { live(access.id, kind); } catch (e) { logger.warn({ err: e.message }, 'mcp: end of a grant not noted'); } }, minutes * MINUTE + 50);
   timer.unref();
@@ -99,19 +99,25 @@ function start(access, kind, minutes, { backup = null } = {}) {
 /** What it changed without a question in that time. → rows of mcp_requests */
 const changes = (g) => getDb().prepare('SELECT * FROM mcp_requests WHERE grant_id = ? ORDER BY rowid').all(g.id);
 
-/** A backup that can be read again, or an error. → its file */
+/** A backup that can be read again, or an error. → { file, missing: [{ key, name, parts: [part] }] } what it does not hold */
 async function backup() {
   const auto = require('../autobackup');
   const file = await auto.runBackup();
   const made = auto.filesWithInfo().find((f) => f.filename === file);
   if (!made || !(made.size > 0) || made.incomplete === null) throw new Error('the backup cannot be read');
-  return file;
+  return { file, missing: made.incomplete.map((x) => ({ key: `${x.id}:${(x.parts || []).map((y) => y.part).sort().join()}`, name: String(x.name || x.id).slice(0, 80), parts: (x.parts || []).map((y) => y.part) })) };
 }
 let saving = false;
 async function again(g) {
   if (saving) return;
   saving = true;
-  try { await backup(); getDb().prepare('UPDATE mcp_grants SET backup_at = ? WHERE id = ?').run(clock.now(), g.id); } catch (e) {
+  try {
+    const { missing } = await backup();
+    const agreed = new Set(store.parse(g.missing) || []);
+    // less than what the person agreed to: nobody is there to ask
+    if (missing.some((x) => !agreed.has(x.key))) throw new Error('the backup is not complete');
+    getDb().prepare('UPDATE mcp_grants SET backup_at = ? WHERE id = ?').run(clock.now(), g.id);
+  } catch (e) {
     logger.error({ err: e.message }, 'mcp: no backup during an access for a while, it ends');
     finish(g, 'backup');
   } finally { saving = false; }

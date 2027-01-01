@@ -58,7 +58,7 @@ before(async () => {
 after(() => w.teardown());
 beforeEach(() => {
   time.now = 0; time.up = 0;
-  for (const t of ['mcp_grants', 'mcp_requests', 'mcp_actions', 'mcp_reads', 'activity_log', 'notification_deliveries', 'notifications']) w.db.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ['mcp_freed_names', 'mcp_grants', 'mcp_requests', 'mcp_actions', 'mcp_reads', 'activity_log', 'notification_deliveries', 'notifications']) w.db.prepare(`DELETE FROM ${t}`).run();
   grants._forgetForTest();
   w.db.prepare('UPDATE mcp_accesses SET brake_at = NULL').run();
   require('../src/services/mcp/accesses').setStopped(null);
@@ -222,12 +222,12 @@ describe('the end', () => {
 });
 
 describe('only what is hers, and nobody\'s', () => {
-  const bait = (x) => assert.ok(!/lisa|10\.8\.0\.51|198\.51\.100|KOEDER/i.test(JSON.stringify(x)), JSON.stringify(x).match(/.{0,80}(?:lisa|10\.8\.0\.51|198\.51\.100|KOEDER).{0,40}/i)?.[0]);
+  const bait = (x) => assert.ok(!/lisa|203\.0\.113|10\.8\.0\.51|198\.51\.100|KOEDER/i.test(JSON.stringify(x)), JSON.stringify(x).match(/.{0,80}(?:lisa|10\.8\.0\.51|198\.51\.100|KOEDER).{0,40}/i)?.[0]);
 
   it('activity: her own, GateControl and gateways; no number, page or total tells of the rest', async () => {
     see('activity');
     const seen = async () => (await look('logs.activity')).result;
-    log('peer_updated', 'her own', { source: 'admin', details: { userId: kim.id, peerId: phone }, ipAddress: '203.0.113.9' });
+    log('avatar_changed', 'her own', { source: 'admin', details: { userId: kim.id, actorId: kim.id }, ipAddress: '203.0.113.9' });
     log('login', 'User kim logged in', { source: 'admin', ipAddress: '203.0.113.9' });
     log('peer_connected', 'her phone', { details: { peerId: phone } });
     log('gateway_down', 'Gateway haus is offline', { details: { peerId: gw }, severity: 'warning' });
@@ -237,6 +237,14 @@ describe('only what is hers, and nobody\'s', () => {
     for (const [t, m, o] of [
       ['login', 'User lisa logged in', { source: 'admin', ipAddress: '198.51.100.7' }],
       ['login_failed', 'Failed login for user: lisa', { source: 'admin' }],
+      // at her account, by somebody else or by nobody knows whom
+      ['login_failed', 'Failed login for user: kim', { source: 'admin', ipAddress: '198.51.100.7' }],
+      ['user_password_reset', 'KOEDER', { source: 'admin', details: { userId: kim.id, actorId: lisa.id }, ipAddress: '198.51.100.7' }],
+      ['profile_updated', 'KOEDER', { source: 'admin', details: { userId: kim.id, by: lisa.id }, ipAddress: '198.51.100.7' }],
+      ['group_member_added', 'KOEDER', { source: 'admin', details: { userId: kim.id, actorId: null } }],
+      ['token_created', 'KOEDER', { source: 'admin', details: { userId: kim.id, tokenId: 3 } }],
+      ['user_updated', 'KOEDER', { source: 'admin', details: { userId: kim.id } }],
+      ['peer_updated', 'KOEDER', { source: 'admin', details: { peerId: phone } }],
       ['peer_connected', 'KOEDER', { details: { peerId: theirs } }],
       ['peer_updated', 'KOEDER', { source: 'admin', details: { userId: lisa.id, peerId: phone } }],
       ['peer_updated', 'KOEDER', { source: 'admin' }],
@@ -270,7 +278,7 @@ describe('only what is hers, and nobody\'s', () => {
 
   it('after a backup was put in, or before her account was there, a number or a name may have been somebody else', async () => {
     see('activity'); see('ai'); see('notices');
-    log('peer_updated', 'KOEDER', { source: 'admin', details: { userId: kim.id } });
+    log('password_changed', 'KOEDER', { source: 'user', details: { userId: kim.id } });
     log('login', 'User kim logged in', { source: 'admin', ipAddress: '198.51.100.7' });
     w.db.prepare("UPDATE activity_log SET created_at = datetime('now', '-10 minutes')").run();
     const ago = Date.now() - 10 * MIN;
@@ -323,16 +331,17 @@ describe('only what is hers, and nobody\'s', () => {
     assert.equal((await get()).devices[1].online, true);
   });
 
-  it('traffic: her devices and the gateways, never the sum of all', async () => {
+  it('traffic: her devices, never a gateway or the sum of all', async () => {
     see('traffic');
     const put = (id, b) => w.db.prepare('INSERT INTO peer_traffic_snapshots (peer_id, upload_bytes, download_bytes) VALUES (?, ?, ?)').run(id, b, b);
     w.db.prepare('DELETE FROM peer_traffic_snapshots').run();
     put(phone, 10); put(gw, 5);
     const all = async () => [(await look('status.traffic')).result.data.reduce((s, x) => s + x.upload, 0), (await look('status.top_devices')).result.peers.map((p) => [p.name, p.upload])];
-    assert.deepEqual(await all(), [15, [['handy-kim', 10], ['haus', 5]]]);
-    put(theirs, 1000); put(pc, 1000);
+    assert.deepEqual(await all(), [10, [['handy-kim', 10]]]);
+    put(theirs, 1000); put(pc, 1000); put(gw, 1000);
+    assert.equal((await look('peers.traffic', { id: gw })).error, 'not_found');
     w.db.prepare('INSERT INTO traffic_snapshots (upload_bytes, download_bytes, peer_count) VALUES (5000, 5000, 3)').run();
-    assert.deepEqual(await all(), [15, [['handy-kim', 10], ['haus', 5]]]);
+    assert.deepEqual(await all(), [10, [['handy-kim', 10]]]);
     assert.equal((await look('peers.traffic', { id: theirs })).error, 'not_found');
     assert.deepEqual(await look('peers.traffic', { id: theirs }), { ...await look('peers.traffic', { id: 999999 }) }, 'the same as one that is not there');
   });
@@ -515,6 +524,95 @@ describe('access for a while', () => {
     assert.match((await kim.get(`/claude-code/access/${access.id}/start`)).headers['content-security-policy'], /frame-ancestors 'none'/);
   });
 
+  it('very many changes in a short time end it, she hears of it, and it asks', async () => {
+    const g = see('full');
+    const act = w.db.prepare("INSERT INTO mcp_actions (access_id, user_id, at, kind) VALUES (?, ?, ?, 'change')");
+    for (let i = 0; i < 29; i += 1) act.run(access.id, kim.id, Date.now());
+    const rename = (name) => change('peers.rename', { id: theirs, name });
+    assert.equal((await rename('dreissig')).state, 'done');
+    assert.equal((await rename('einunddreissig')).state, 'waiting');
+    assert.deepEqual([grants.full(access.id), grants.row(g.id).reason], [false, 'brake']);
+    assert.ok(notes().some((x) => x.t === 'mcp_full_brake') && !notes().some((x) => x.t === 'mcp_full_ended'));
+    // on again by herself: counted anew
+    w.db.prepare('DELETE FROM mcp_requests').run();
+    assert.equal((await full(15)).status, 201);
+    assert.equal((await rename('wieder')).state, 'done');
+    w.db.prepare("UPDATE peers SET name = 'handy-lisa' WHERE id = ?").run(theirs);
+  });
+
+  it('a backup that lacks something: says what, and only a second confirmation of exactly that switches it on', async (t) => {
+    const auto = require('../src/services/autobackup');
+    const real = auto.filesWithInfo;
+    const lacks = (list) => () => real().map((f) => ({ ...f, incomplete: list }));
+    const runs = t.mock.method(auto, 'runBackup', auto.runBackup);
+    const info = t.mock.method(auto, 'filesWithInfo', lacks([{ id: 'gatecontrol-mail', name: 'Mail', parts: [{ part: 'database', reason: 'too_large' }] }]));
+    const first = await full(15);
+    assert.deepEqual([first.status, first.body.code, first.body.missing], [409, 'backup_incomplete', [{ name: 'Mail', parts: ['database'] }]]);
+    assert.equal(grants.full(access.id), false);
+    const go = (without) => kim.confirmed('post', `${A()}/full`, `${A()}/full/confirm`, { minutes: 15, without });
+    assert.equal((await go('x')).body.code, 'confirm_expired');
+    // confirmed without saying so, sent with it
+    const c = (await kim.post(`${A()}/full/confirm`, { minutes: 15 }).expect(200)).body;
+    assert.notEqual((await kim.post(`${A()}/full`, { minutes: 15, without: first.body.without, confirmation: { passkey: kim.key.get(c.passkeyOptions) } })).status, 201);
+    const before = runs.mock.callCount();
+    assert.equal((await go(first.body.without)).status, 201);
+    assert.equal(runs.mock.callCount(), before, 'the same backup');
+    const g = grants.live(access.id, 'full');
+    // the next one: as incomplete as that is agreed to, more is not
+    const again = async () => { w.db.prepare("UPDATE mcp_grants SET backup_at = backup_at - 21700000 WHERE id = ?").run(g.id); w.db.prepare("INSERT INTO mcp_requests (id, access_id, state, stage, digest, content, catalog_version, request_key, created_at, expires_at, decided_at, via, grant_id) VALUES (?, ?, 'done', 'alone', 'x', 'x', 'x', ?, 1, 1, ?, 'rule', ?)").run(`req_${String(++n).padStart(24, '0')}`, access.id, `k${String(n).padStart(8, '0')}`, Date.now() + 5, g.id); grants.tick(); for (let i = 0; i < 100 && grants.row(g.id).backup_at < Date.now() - 60000 && !grants.row(g.id).ended_at; i += 1) await new Promise((r) => { setTimeout(r, 20); }); };
+    await again();
+    assert.equal(grants.row(g.id).ended_at, null);
+    info.mock.mockImplementation(lacks([{ id: 'gatecontrol-mail', name: 'Mail', parts: [{ part: 'database' }] }, { id: 'gatecontrol-foto', name: 'Fotos', parts: [{ part: 'files' }] }]));
+    await again();
+    assert.equal(grants.row(g.id).reason, 'backup');
+  });
+});
+
+describe('who is in the VPN, without being allowed anything', () => {
+  it('is told of her own devices, gateways and those of nobody; whatever Lisa\'s does, no answer moves', async (t) => {
+    const read = require('../src/services/mcp/read');
+    const catalog = require('../src/services/mcp/catalog');
+    const wg = require('../src/services/wireguard');
+    const r = Number(w.db.prepare("INSERT INTO routes (domain, target_ip, target_port, peer_id, enabled, external_enabled, route_type, https_enabled, monitoring_enabled, monitoring_status) VALUES ('lisas-seite.example.com', '10.8.0.51', 80, ?, 1, 0, 'http', 1, 1, 'down')").run(theirs).lastInsertRowid);
+    const mine = Number(w.db.prepare("INSERT INTO routes (domain, target_ip, target_port, peer_id, enabled, external_enabled, route_type, https_enabled, monitoring_enabled, monitoring_status) VALUES ('kims-seite.example.com', '10.8.0.50', 80, ?, 1, 0, 'http', 1, 1, 'up')").run(phone).lastInsertRowid);
+    const online = new Set();
+    t.mock.method(wg, 'getStatus', async () => ({ running: true, interface: { listenPort: 1 }, peers: w.db.prepare('SELECT public_key, allowed_ips, id FROM peers').all().map((p) => ({ publicKey: p.public_key, allowedIps: p.allowed_ips, isOnline: online.has(p.id), latestHandshake: online.has(p.id) ? Math.floor(Date.now() / 1000) : 0, transferRx: 0, transferTx: 0, hasPresharedKey: false })) }));
+    const set = (id, yes) => { if (yes) online.add(id); else online.delete(id); w.db.prepare('UPDATE peers SET latest_handshake = ? WHERE id = ?').run(yes ? Math.floor(Date.now() / 1000) : 0, id); };
+    const ids = { 'GET /peers/:id': theirs, 'GET /routes/:id': r, 'GET /gateways/:id': gw, 'GET /edge/gateways/:id': gw, 'GET /users/:id': lisa.id };
+    const all = async (over = {}) => {
+      const out = {};
+      for (const e of catalog.all().values()) {
+        if (e.effect !== 'read' || e.id === 'system.load' || /^(?:backups|offsite)\./.test(e.id)) continue;
+        const params = Object.fromEntries(e.path.map((p, i) => [p, /plugins\/:|plugin-catalog\/:/.test(e.route) ? 'hello' : (i ? 1 : ({ ...ids, ...over })[Object.keys(ids).find((x) => e.route.startsWith(x))] || 1)]));
+        try { out[e.id] = JSON.stringify((await read.run(e, params, { accessId: access.id, userId: kim.id })).result).replace(/("(?:generated_at|uptime|checked_?at|at|now|from|to)[A-Za-z_]*"):(?:"[^"]*"|[\d.]+)/gi, '$1:0'); } catch (x) { out[e.id] = x.code; }
+      }
+      return out;
+    };
+    set(theirs, false); set(phone, true);
+    await all();
+    const before = await all();
+    set(theirs, true);
+    w.db.prepare("UPDATE routes SET monitoring_status = 'up', monitoring_last_change = datetime('now'), monitoring_response_time = 12 WHERE id = ?").run(r);
+    const after = await all();
+    assert.deepEqual(Object.keys(after).filter((k) => after[k] !== before[k]), []);
+    const of = (x, id) => JSON.parse(x['peers.list']).peers.find((p) => p.id === id).isOnline;
+    assert.equal(of(after, theirs), 'not shown');
+    assert.match(after['routes.get'], /"monitoring_status":"not shown"/);
+    assert.match(after['routes.targets'], /"isOnline":"not shown"/);
+    // hers is there, and it moves
+    const own = await all({ 'GET /peers/:id': phone, 'GET /routes/:id': mine });
+    assert.deepEqual([of(own, phone), of(own, pc)], [true, false]);
+    assert.match(own['routes.get'], /"monitoring_status":"up"/);
+    const figures = JSON.parse(own['status.figures']);
+    assert.deepEqual([figures.peers.clients.online, figures.monitoring], [1, { total: 1, up: 1, down: 0 }]);
+    set(phone, false);
+    assert.equal(JSON.parse((await all())['status.figures']).peers.clients.online, 0);
+    assert.equal((await change('routes.check', { id: r })).error, 'not_shown');
+    w.db.prepare('DELETE FROM routes WHERE id IN (?, ?)').run(r, mine);
+  });
+});
+
+describe('afterwards', () => {
   it('a backup that is really put in ends all of it', async () => {
     const backup = require('../src/services/backup');
     const both = [see('full'), see('home')];

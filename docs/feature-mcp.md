@@ -145,6 +145,7 @@ Entschieden wird **je Faktor** (`reauth.begin`, Option `factor` als Funktion): Z
 | `mcp_agents` (D) | peer_id, seen_at: Rechner, deren Agent Claude Code kennt |
 | `mcp_grants` (G) | id, access_id, user_id, kind (`full` oder eine Art), minutes, started_at, ends_at, ended_at, reason, told_at, backup, backup_at |
 | `mcp_requests` (G) | minutes (wie lange die Person erlaubt), grant_id (lief im Zugriff auf Zeit) |
+| `mcp_freed_names` (G) | name, at: Namen von Webadressen, die frei geworden sind |
 | `mcp_device_since` (G) | peer_id, since: seit wann ein Gerät bei seiner Person und an seiner Adresse ist |
 
 Sie stehen in keiner Sicherung und werden aus der Kopie der Datenbank vor einer Migration entfernt. Wird der Rechner oder die Person gelöscht, bleibt die Zeile ohne Bezug und wirkt nicht mehr.
@@ -237,6 +238,8 @@ Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
   Die alte Anfrage weicht erst, wenn die neue vorbereitet ist. Während eine Adresse auf Namen und Zertifikat wartet, laufen andere Anfragen weiter; gesperrt ist nur ihre eigene Stelle (`slow`).
 - Allein schließen darf Claude nur eigene Adressen.
 
+**Namen:** Ohne Frage nur ein oder zwei schlichte Wörter unter der Domain, die die Person für Claude festgelegt hat (`web.plain`), denn ein Name mit eigenem Zertifikat steht für immer in öffentlichen Listen. Hieß in den letzten 30 Tagen eine andere Adresse so (`mcp_freed_names`, Trigger), wird gefragt; eigene frühere Namen von Claude zählen nicht.
+
 ### Lesen
 
 - Antworten werden Feld für Feld gebaut, nie durchgereicht.
@@ -259,6 +262,9 @@ Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
 - **Server-Protokoll nur mit benannten Feldern** (`FIELDS` in `reads/operation.js`). Alle anderen stehen als „vorhanden, nicht gezeigt“ in `hidden`, nur mit Namen.
 - **Kennungen haben eine feste Form:** eine Zahl, bei Plugins ein Name, der nicht das Wort eines Nachbar-Endpunkts ist (`history`, `updates`).
 - **Lesen schreibt nichts.** `GET /settings/backup/ssh-key` legt beim ersten Mal ein Schlüsselpaar an und ist deshalb keine lesende Funktion.
+
+**Wer gerade im VPN ist** (`presence.js`): Ohne Erlaubnis nur für eigene Geräte, Gateways und Geräte ohne Person. Bei Geräten anderer steht `not shown`, ebenso bei Webadressen, die zu so einem Gerät führen (antwortet sie, ist es da), in den Zahlen und Störungen fehlen sie. `routes.check` lehnt dort ab (`not_shown`).
+Prüfstein und Test: Kommt das Gerät einer anderen Person, ändert sich keine `read`-Antwort.
 
 ### Geräte und Gateways (F1)
 
@@ -474,10 +480,10 @@ Was persönlich ist, fragt Claude **einzeln je Art** an, und die Person erlaubt 
 
 | Art | Funktionen | Was Claude sieht |
 |---|---|---|
-| `activity` | `logs.activity` | was die Person getan hat und was ihre Geräte betrifft; dazu Einträge von GateControl und Gateways aus einer festen Liste (`NOBODYS`) |
+| `activity` | `logs.activity` | was sie sicher selbst getan hat (`HERSELF`, oder `actorId`/`by` nennt sie), ihre Anmeldungen und was ihren Geräten von selbst geschah; dazu Einträge von GateControl und Gateways aus einer festen Liste (`NOBODYS`) |
 | `requests` | `logs.requests`, `waf.events` | was von den VPN-Adressen ihrer Geräte kam; dazu Anfragen der Gateways an GateControl selbst |
 | `home` | `home.devices` | jedes Gerät mit Name, Hersteller, Adresse, Nummer, Stand und Profil. Online, zuerst und zuletzt gesehen, Ports nur bei ihren eigenen |
-| `traffic` | `peers.traffic`, `status.top_devices`, `status.traffic` | ihre Geräte und die Gateways, auch in den Summen |
+| `traffic` | `peers.traffic`, `status.top_devices`, `status.traffic` | ihre Geräte, auch in den Summen. Kein Gateway: Darin steht, wann zu Hause jemand etwas tut |
 | `notices` | `notices.history`, `notices.get`, `notices.devices` | an sie gerichtete über GateControl, Gateways und ihren Zugang; ihre eigenen Geräte |
 | `plugins` | `plugins.logs`, `edge.logs`, `gateways.update_failure` | Warnungen und Fehler, den Text nur von Plugins auf `LOG_OPEN` |
 | `ai` | `ai.requests`, `ai.usage` | was sie verursacht hat, ohne Fragen und Antworten |
@@ -485,6 +491,8 @@ Was persönlich ist, fragt Claude **einzeln je Art** an, und die Person erlaubt 
 - **Nichts, was jemand anderem gehört oder gehören könnte.** Gesucht wird zuerst, was ihr oder niemandem gehört, dann wird gezählt und geblättert. So verrät keine Lücke, Seitenzahl oder Summe, dass jemand anderes etwas getan hat. Jede Antwort trägt denselben Satz (`left_out`),
   auch wenn nichts fehlt, ohne Zahl und Namen. Ein fremdes Gerät und eines, das es nicht gibt, werden gleich beantwortet.
 - **Im Zweifel fehlt es:** Zugriffe aus dem Internet und aus dem Netz hinter einem Gateway, Geräte ohne Person, Einträge ohne erkennbare Person, Mitteilungen von Plugins. Ein neuer Eintrag im Aktivitätsprotokoll fehlt, bis ihn jemand in `NOBODYS` einträgt.
+- **Was jemand anderes an ihrem Konto getan hat, fehlt** mit Zeit und Herkunft; `userId` im Protokoll ist oft das betroffene Konto, nicht wer es war. IP-Adressen stehen nie im Aktivitätsprotokoll für Claude.
+- Die Anfrage sagt, dass Gesehenes zur Verarbeitung an Anthropic geht und weitergegeben werden könnte.
 - **Ein Gerät gehört ihr erst, seit es ihr gehört** (`mcp_device_since`, Trigger bei neuer Person oder neuer Adresse). Was davor war, fehlt. Für alles von vor Migration 195 gilt deren Zeitpunkt.
 - **Ein Konto erst, seit es ihres ist:** Nach dem Einspielen einer Sicherung können Nummern und Namen von Konten jemand anderen meinen. Aktivitäten, Mitteilungen und Nutzung der KI von davor fehlen deshalb (`mcp.accounts_since`), ebenso alles von vor dem Anlegen des Kontos.
 - **Nie, mit keiner Erlaubnis** (`not_given`, ohne `kind` im Verzeichnis): Profile, Anmeldungen und Standorte von Personen, Werbefilter mit Abfragen je Gerät, WLAN-Wächter, gefundene Dienste im Heimnetz, Sperren, Diagnosepakete, Verlauf des Virenscans. Mails, Chats, Tresor, Dateien und Notizen stehen gar nicht im Verzeichnis.
@@ -506,14 +514,14 @@ Verlängern geht nicht, auch nicht durch eine zweite Bestätigung (`running`). W
 
 Alltägliches ohne Rückfrage, eine Weile. `minutes` ist genau `15`, `60` (Vorgabe), `480` oder `1440`, alles andere 400.
 
-- **Ohne Rückfrage:** was das Verzeichnis gelockert hat (`always: false`), und je Fall, was `plan()` mit `timed` freigibt: **Webadresse anlegen, umbenennen, Ziel wechseln**, wenn sie vorher und nachher nur im VPN gilt, der Weg zurück da ist und nichts Besonderes zu sagen wäre.
-  Das Ziel ist ein Gerät im VPN, das ihr oder niemandem gehört, oder eine Adresse im Heimnetz, die **sicher** weder GateControl noch der Router (auch nicht der der Notleitung) ist. Lässt sich das nicht sagen, wird gefragt.
+- **Ohne Rückfrage:** was das Verzeichnis gelockert hat (`always: false`), und je Fall, was `plan()` mit `timed` freigibt. Bei Webadressen nur, was **dieser Zugang selbst für diesen Rechner** angelegt hat und was im VPN bleibt: anlegen mit `routes.create` und ein- und ausschalten, solange niemand sonst etwas daran geändert hat.
+  Jede andere Adresse fragt, was auch immer damit geschieht: aus, ein, umbenennen, umleiten. Sonst landete, wer die gewohnte Adresse öffnet, bei einem Programm auf diesem Rechner.
 - **Fragt weiter:** alles, was nach außen öffnet oder außen schon offen ist, Löschen, schwer Umkehrbares, Ports, Hosts, Anmeldung, Zugriffsliste, Zugriffszeiten, Schutz, Server, Personen, Persönliches. Ein Bereich auf „Aus“ bleibt aus.
-- Einschalten mit Passkey oder Code, nur durch die Person, nicht von der VPN-Adresse des Rechners. Vorher eine Sicherung; scheitert sie, bleibt er aus (`no_backup`). Danach wird alles noch einmal geprüft.
+- Einschalten mit Passkey oder Code, nur durch die Person, nicht von der VPN-Adresse des Rechners. Vorher eine Sicherung; scheitert sie, bleibt er aus (`no_backup`). Fehlt etwas darin, bleibt er auch aus und nennt es (`backup_incomplete` mit `missing`, `without`); erst eine zweite Bestätigung genau dafür schaltet ihn ein, mit derselben Sicherung. Danach wird alles noch einmal geprüft.
 - Die Stufe wird vor **jedem** Schritt neu berechnet. Endet er mitten in einer Anfrage, wird der laufende Schritt fertig, der nächste beginnt nicht (`stricter`).
 - Ab 8 Stunden alle 3 Stunden eine Meldung mit der Zahl der Änderungen und „Beenden“. Ohne ein Gerät, das Meldungen bekommt, sind 8 und 24 Stunden nicht wählbar (`no_device`).
-- Weitere Sicherung alle 6 Stunden, wenn sich etwas geändert hat; gelingt sie nicht, endet er. Die erste bleibt bis 7 Tage nach dem Ende, auch wenn die Aufbewahrung kürzer ist.
-- Die Bremse zählt mit. Jede Änderung trägt `grant_id`; `GET /accesses/:id/full` zeigt, **was bleibt**, mit „Rückgängig“ je Eintrag.
+- Weitere Sicherung alle 6 Stunden, wenn sich etwas geändert hat; gelingt sie nicht oder fehlt mehr darin als bestätigt, endet er. Die erste bleibt bis 7 Tage nach dem Ende, auch wenn die Aufbewahrung kürzer ist.
+- **Die Bremse beendet ihn** (`brake`), statt nur zu pausieren, und die Person bekommt eine Mitteilung. Schaltet sie ihn neu ein, zählt es neu. Jede Änderung trägt `grant_id`; `GET /accesses/:id/full` zeigt, **was bleibt**, mit „Rückgängig“ je Eintrag.
 - **Rotes Band auf jeder Seite der Verwaltung** (`claude-band.js`, `GET /full`), für jeden Administrator: welcher Rechner, wie lange noch, „Sofort beenden“ ohne Bestätigung. Offene Seiten erfahren Beginn und Ende über `/api/v1/events`. Die Restzeit kommt vom Server (`secondsLeft`), nicht von der Uhr des Browsers.
 - **„Alles zurücknehmen“** (`POST /accesses/:id/full/undo`): eine Bestätigung für genau die Liste auf der Seite. Die neueste Änderung zuerst, jede mit eigener Anfrage und denselben Prüfungen wie einzeln; was sich nicht zurücknehmen lässt oder etwas ins Internet öffnen würde, bleibt stehen. Es läuft im Hintergrund weiter (`busy`).
 

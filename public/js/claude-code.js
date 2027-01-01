@@ -57,6 +57,7 @@
     if (res && res.status === 401) window.location.assign(box.dataset.request ? `/login?returnTo=${encodeURIComponent(window.location.pathname)}` : '/login'); // and back to this page
     const e = new Error((j && j.error) || T('mcp.ui.err'));
     e.code = j && j.code;
+    e.more = j || {};
     e.silent = !j; // no answer from GateControl at all
     throw e;
   }
@@ -478,7 +479,7 @@
   }
   /** The domain below which it makes addresses without asking. */
   function domainRow(a, own) {
-    const text = !a.webDomain ? T('mcp.ui.domain_none') : T(a.areas.vpn_own === 'alone' ? 'mcp.ui.domain_is' : 'mcp.ui.domain_ask', { domain: a.webDomain });
+    const text = !a.webDomain ? T('mcp.ui.domain_none') : `${T(a.areas.vpn_own === 'alone' ? 'mcp.ui.domain_is' : 'mcp.ui.domain_ask', { domain: a.webDomain })} ${T('mcp.ui.domain_public')}`;
     return two(el('b', { text: T('mcp.ui.domain') }), text, own ? button(T(a.webDomain ? 'mcp.ui.domain_change' : 'mcp.ui.domain_set'), null, () => domainDialog(a)) : null);
   }
   function domainDialog(a) {
@@ -594,6 +595,7 @@
 
   async function timePage(id, which) {
     const choice = { minutes: 60 };
+    let lacks = null; // what the backup does not hold, until it is confirmed
     const title = document.getElementById('clc-asktitle');
     const at = document.getElementById('clc-time');
     let timer = null;
@@ -606,13 +608,28 @@
       const cancel = link(T('mcp.ui.cancel'), home(a), 'btn');
       const own = !!(a.owner && a.owner.self);
       const block = !own ? note(T('mcp.ui.why.not_yours', { computer: a.computer || '' })) : a.problem ? note(T(`mcp.ui.problem.${a.problem}`)) : !a.enabled ? note(T('mcp.ui.is_off')) : !state.factor.ready ? factorNote() : null;
-      const data = () => ({ minutes: choice.minutes });
-      const go = button(T(state.factor.method === 'passkey' ? 'mcp.ui.start_passkey' : 'mcp.ui.start_code'), 'lock', async () => {
+      const data = () => ({ minutes: choice.minutes, ...(lacks ? { without: lacks.without } : {}) });
+      const go = button(T(lacks ? 'mcp.ui.backup_anyway' : state.factor.method === 'passkey' ? 'mcp.ui.start_passkey' : 'mcp.ui.start_code'), 'lock', async () => {
         const before = go.lastChild.textContent;
-        const r = await once(() => decide(state.factor, () => call('POST', `/accesses/${id}/full/confirm`, data()), (confirmation) => { go.lastChild.textContent = T('mcp.ui.saving'); say(T('mcp.ui.saving')); return call('POST', `/accesses/${id}/full`, { ...data(), confirmation }); }, T('mcp.ui.time_confirm')));
+        const r = await once(async () => {
+          try {
+            return await decide(state.factor, () => call('POST', `/accesses/${id}/full/confirm`, data()), (confirmation) => { if (!lacks) { go.lastChild.textContent = T('mcp.ui.saving'); say(T('mcp.ui.saving')); } return call('POST', `/accesses/${id}/full`, { ...data(), confirmation }); }, T('mcp.ui.time_confirm'));
+          } catch (e) {
+            if (e.code !== 'backup_incomplete') { lacks = null; throw e; }
+            lacks = { without: e.more.without, missing: e.more.missing || [] };
+            start(a);
+            say(T('mcp.ui.backup_lacks'));
+            return null;
+          }
+        });
         go.lastChild.textContent = before;
         if (r) window.location.assign(home(a));
       }, 'btn-primary');
+      if (lacks) {
+        shown(what(IC.clock, T('mcp.ui.time_title')), card(h(T('mcp.ui.backup_lacks'), 'amber'), el('p', { class: 'clc-muted', text: T('mcp.ui.backup_lacks_text') }), el('ul', { class: 'clc-stay' }, lacks.missing.map((m) => el('li', {}, [el('b', { text: m.name }), el('span', { class: 'clc-muted', text: [...new Set(m.parts.map((p) => T(`mcp.ui.part.${p}`)))].join(', ') })])))),
+          el('div', { class: 'clc-askbuttons' }, [go, cancel]));
+        return;
+      }
       shown(what(IC.clock, T('mcp.ui.time_title')), facts, el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', { text: T('mcp.ui.time_after') })]),
         block || howLong(choice, 'mcp.ui.ends_backup', state.reachable), el('div', { class: 'clc-askbuttons' }, [block ? null : go, cancel]));
     }
@@ -651,7 +668,7 @@
         const sub = sums.slice(0, 6).join(', ') + (sums.length > 6 ? T('mcp.ui.and_more', { n: sums.length - 6 }) : '');
         return two(el('b', { text: title_ }), sub, r.busy ? null : one.undo ? back(l, false) : el('span', { class: 'clc-muted', text: one.final ? T('mcp.ui.final') : '' }));
       });
-      shown(live ? running(r.access, f, f.secondsLeft)[0] : card(two(h(T('mcp.ui.asks_again'), 'green'), `${T(`mcp.ui.over.${f.reason === 'time' ? 'time' : f.reason === 'person' ? 'person' : ['restart', 'backup', 'stopped'].includes(f.reason) ? f.reason : 'other'}`, { time: timeOf(Date.parse(f.endedAt)) })} · ${n}`)),
+      shown(live ? running(r.access, f, f.secondsLeft)[0] : card(two(h(T('mcp.ui.asks_again'), 'green'), `${T(`mcp.ui.over.${f.reason === 'time' ? 'time' : f.reason === 'person' ? 'person' : ['restart', 'backup', 'stopped', 'brake'].includes(f.reason) ? f.reason : 'other'}`, { time: timeOf(Date.parse(f.endedAt)) })} · ${n}`)),
         r.busy ? el('div', { class: 'clc-note', role: 'status' }, [icon(...IC.wait), el('span', { text: T('mcp.ui.going_back') })]) : null,
         rows.length ? card(h(T(live ? 'mcp.ui.so_far' : 'mcp.ui.stays')), ...rows) : card(el('p', { class: 'clc-muted', text: T('mcp.ui.nothing_stays') })),
         el('div', { class: 'clc-askbuttons' }, [can.length > 1 && !r.busy ? back(can, true) : null, r.access.peerId ? link(T('mcp.ui.to_log'), `${home(r.access)}#log-${id}`, 'btn') : null]));
@@ -728,7 +745,7 @@
         if (x.kind === 'request') { list.append(asked(x, time)); return; }
         const reads = x.kind === 'read';
         const sub = reads ? T(x.reads === 1 ? 'mcp.ui.log_read_one' : 'mcp.ui.log_read_many', { n: x.reads, areas: x.areas })
-          : x.grant ? [x.grant === 'full' ? T('mcp.ui.time') : L[`mcp.word.personal.${x.grant}`], x.minutes ? T(`mcp.ui.long.${x.minutes}`) : null, x.reason ? T(`mcp.ui.ended_by.${['time', 'person', 'restart', 'backup', 'stopped'].includes(x.reason) ? x.reason : 'other'}`) : null, x.by ? T('mcp.ui.log_by', { name: x.by }) : null].filter(Boolean).join(' · ')
+          : x.grant ? [x.grant === 'full' ? T('mcp.ui.time') : L[`mcp.word.personal.${x.grant}`], x.minutes ? T(`mcp.ui.long.${x.minutes}`) : null, x.reason ? T(`mcp.ui.ended_by.${['time', 'person', 'restart', 'backup', 'stopped', 'brake'].includes(x.reason) ? x.reason : 'other'}`) : null, x.by ? T('mcp.ui.log_by', { name: x.by }) : null].filter(Boolean).join(' · ')
           : [x.what || null, x.by ? T('mcp.ui.log_by', { name: x.by }) : null, x.looks ? `${L['mcp.area.read']}: ${T(`mcp.ui.mode.${x.looks}`)}` : null].filter(Boolean).join(' · ');
         list.append(el('li', {}, [
           el('time', { datetime: x.at, text: reads ? T('mcp.ui.from', { time }) : time }),

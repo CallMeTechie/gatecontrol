@@ -700,70 +700,83 @@ describe('the web server does not take it over', () => {
 });
 
 describe('access for a while', () => {
-  let grants, place;
-  const says = (ip) => { for (const g of [gw, gw2]) w.db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { lan_subnets: ['192.168.1.0/24'], lan_ip: g === gw ? '192.168.1.2' : '192.168.1.3', ...(ip ? { default_gateway_ip: ip } : {}) } }), g); };
+  let grants;
+  const fresh = () => { for (const t of ['mcp_requests', 'mcp_actions']) w.db.prepare(`DELETE FROM ${t}`).run(); };
+  const own = (address, more = {}) => gc('gc_web_address', { address, port: 3000, visible: 'vpn', request_key: `key-${String(++n).padStart(8, '0')}`, ...more });
+  const on = (id, yesNo) => { fresh(); return change('routes.switch', { id, on: yesNo }); };
   beforeEach(() => {
     grants = require('../src/services/mcp/grants');
-    place = require('../src/services/assistant/plans/actions/place');
     grants.endAll('person');
+    w.db.prepare('DELETE FROM mcp_freed_names').run();
+    w.db.prepare('UPDATE mcp_accesses SET web_domain = ?, brake_at = NULL').run('werkstatt.example.com');
+    w.store.setAccess(access.id, { enabled: true, areas: { ...require('../src/services/mcp/stage').defaults(), vpn_own: 'ask' } });
     grants.start(w.store.access(access.id), 'full', 60);
-    says('192.168.1.1');
   });
-  after(() => { grants.endAll('person'); says(null); });
-  const names = (known, t) => t.mock.method(place, 'checkNames', async () => ({ known }));
+  after(() => { grants.endAll('person'); w.db.prepare('UPDATE mcp_accesses SET web_domain = NULL').run(); });
 
-  it('makes, renames and points at once what stays in the VPN, and every one of it goes back', async (t) => {
-    names(true, t);
-    const made = await change('routes.add', { address: 'fotos.example.com', device: nas, port: 5000, visible: 'vpn' });
+  it('only what Claude itself made for this computer runs without a question', async () => {
+    const made = await own('vorschau.werkstatt.example.com');
     assert.equal(made.state, 'done', JSON.stringify(made));
-    const id = at('fotos.example.com').id;
-    const named = await change('routes.rename', { id, address: 'bilder.example.com' });
-    assert.equal(named.state, 'done', JSON.stringify(named));
-    const led = await change('routes.point', { id, device: tv, port: 80 });
-    assert.equal(led.state, 'done', JSON.stringify(led));
-    const home = await change('routes.add', { address: 'cam.example.com', gateway: gw, host: '192.168.1.30', port: 8080, visible: 'vpn' });
-    assert.equal(home.state, 'done', JSON.stringify(home));
-    assert.equal((await undo(led)).state, 'done');
-    assert.equal((await undo(named)).state, 'done');
-    assert.equal(at('fotos.example.com').peer_id, nas);
-    assert.equal((await undo(made)).state, 'waiting', 'taking it away deletes: asks');
+    const { id } = made.steps[0].result;
+    assert.equal((await on(id, false)).state, 'done');
+    assert.equal((await on(id, true)).state, 'done');
+    // somebody switched it off: that is their word
+    await require('../src/services/routes').toggle(id);
+    assert.equal(row(id).enabled, 0);
+    assert.equal((await on(id, true)).state, 'waiting', 'switched off by a person');
   });
 
-  it('asks for whatever reaches outside, deletes, or changes who comes in', async (t) => {
-    names(true, t);
-    const id = route('innen.example.com');
-    const out = route('offen.example.com', { external_enabled: 1 });
-    const off = route('aus.example.com', { external_enabled: 1, enabled: 0 });
-    for (const [f, p] of [['routes.add', { address: 'x.example.com', device: nas, port: 5000, visible: 'internet' }], ['routes.visible', { id, visible: 'internet' }], ['routes.rename', { id: out, address: 'neu.example.com' }], ['routes.point', { id: out, device: tv, port: 80 }],
-      ['routes.point', { id: off, device: tv, port: 80 }], ['routes.delete', { id }], ['routes.add_port', { protocol: 'tcp', listen: 9000, device: nas, port: 5000, visible: 'vpn' }]]) {
-      w.db.prepare('DELETE FROM mcp_requests').run();
-      const r = await change(f, p);
-      assert.equal(r.state, 'waiting', `${f} ${JSON.stringify(p)}: ${JSON.stringify(r)}`);
-    }
-  });
-
-  it('asks when it would lead to GateControl, the router, somebody\'s device, or nobody can say', async (t) => {
-    const add = async (more) => { w.db.prepare('DELETE FROM mcp_requests').run(); return change('routes.add', { address: 'x.example.com', gateway: gw, host: '192.168.1.30', port: 8080, visible: 'vpn', ...more }); };
-    names(true, t);
-    assert.equal((await add({ host: '192.168.1.1' })).state, 'waiting', 'the router');
-    assert.equal((await add({ host: '192.168.9.9' })).state, 'waiting', 'a network nobody reported');
-    says(null);
-    assert.equal((await add()).state, 'waiting', 'nobody knows the router');
-    says('192.168.1.1');
-    w.db.prepare("INSERT OR REPLACE INTO gateway_features (peer_id, settings) VALUES (?, ?)").run(gw, JSON.stringify({ uplink: { router: '192.168.1.254' } }));
-    assert.equal((await add({ host: '192.168.1.254' })).state, 'waiting', 'the other router');
+  it('every other address asks, whatever is done with it', async () => {
     const olga = await w.person('olga');
-    w.db.prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(olga.id, tv);
-    assert.equal((await add({ gateway: undefined, host: undefined, device: tv })).state, 'waiting', 'a device of somebody else');
-    const hers = route('ihr.example.com', { peer_id: tv, target_ip: '10.8.0.61' });
-    for (const [f, p] of [['routes.rename', { id: hers, address: 'y.example.com' }], ['routes.point', { id: hers, device: nas, port: 1 }]]) { w.db.prepare('DELETE FROM mcp_requests').run(); assert.equal((await change(f, p)).state, 'waiting', f); }
-    w.db.prepare('UPDATE peers SET user_id = NULL WHERE id = ?').run(tv);
-    t.mock.restoreAll();
-    names(false, t);
-    assert.equal((await add()).state, 'waiting', 'it could not be told whether that is GateControl');
-    t.mock.restoreAll();
-    t.mock.method(place, 'checkNames', async () => { throw Object.assign(new Error('x'), { code: 'host_own' }); });
-    assert.equal((await add()).state, 'waiting', 'GateControl itself');
+    const phone = w.peer('handy-olga', '10.8.0.70', olga.id);
+    const list = {
+      'on the internet, off': ['routes.switch', { id: route('offen.example.com', { external_enabled: 1 }), on: false }],
+      'hers, in the VPN': ['routes.switch', { id: route('innen.example.com'), on: false }],
+      'of somebody else': ['routes.switch', { id: route('olga.example.com', { peer_id: phone, target_ip: '10.8.0.70' }), on: false }],
+      'to the router': ['routes.switch', { id: route('router.example.com', behind({ target_lan_host: '192.168.1.1', enabled: 0 })), on: true }],
+      'to this computer, but made by a person': ['routes.switch', { id: route('hand.example.com', { peer_id: pc, target_ip: HOME }), on: false }],
+      'pointed to this computer': ['routes.point', { id: route('nas.example.com'), device: pc, port: 8080 }],
+      'pointed elsewhere': ['routes.point', { id: route('nas2.example.com'), device: tv, port: 80 }],
+      renamed: ['routes.rename', { id: route('bank.example.com'), address: 'alt.example.com' }],
+      'made for the person': ['routes.add', { address: 'neu.example.com', device: nas, port: 5000, visible: 'vpn' }],
+      'made for this computer, not below her domain': ['routes.add', { address: 'neu2.example.com', device: pc, port: 5000, visible: 'vpn' }],
+      opened: ['routes.visible', { id: route('zu.example.com'), visible: 'internet' }],
+      deleted: ['routes.delete', { id: route('weg.example.com') }],
+    };
+    for (const [what, [f, p]] of Object.entries(list)) { fresh(); const r = await change(f, p); assert.equal(r.state, 'waiting', `${what}: ${JSON.stringify(r)}`); }
+  });
+
+  it('a name that was something else, or is no plain word, asks: also with „Allein“ alone', async () => {
+    const routes = require('../src/services/routes');
+    const was = route('bank.werkstatt.example.com');
+    const moved = route('konto.werkstatt.example.com');
+    await routes.remove(was);
+    w.db.prepare("UPDATE routes SET domain = 'anders.example.com' WHERE id = ?").run(moved);
+    for (const full of [true, false]) {
+      if (!full) { grants.endAll('person'); w.store.setAccess(access.id, { enabled: true, areas: require('../src/services/mcp/stage').defaults() }); }
+      for (const [name, warning] of [['bank', 'name_was_other'], ['konto', 'name_was_other'], ['geheimnis-kontostand-1234', 'name_not_plain'], ['a1b2c3d4e5', 'name_not_plain'], ['das-ist-ein-ganzer-satz', 'name_not_plain'], ['x.y.z', 'name_not_plain'], ['aabbccddeeffgghhiijjkk', 'name_not_plain']]) {
+        fresh();
+        const r = await own(`${name}.werkstatt.example.com`);
+        assert.ok((await page(r)).warnings.includes(warning), `${name} ${full}`);
+      }
+      fresh();
+      assert.equal((await own(`${full ? 'eins' : 'zwei'}.werkstatt.example.com`)).state, 'done');
+      fresh();
+      assert.equal((await own(`drei.${full ? 'eins' : 'zwei'}-neu.werkstatt.example.com`)).state, 'done', 'two labels');
+    }
+    // its own names it may use again
+    fresh(); w.store.setAccess(access.id, { enabled: true, areas: require('../src/services/mcp/stage').defaults() });
+    await change('routes.close', { address: 'zwei.werkstatt.example.com' });
+    fresh();
+    assert.equal((await own('zwei.werkstatt.example.com')).state, 'done');
+  });
+
+  it('whether an address of somebody else answers is not to be had, with a question neither', async () => {
+    const olga = await w.person('olga2');
+    const phone = w.peer('handy-olga2', '10.8.0.71', olga.id);
+    const id = route('olga2.example.com', { peer_id: phone, target_ip: '10.8.0.71', monitoring_enabled: 1, monitoring_status: 'up' });
+    fresh();
+    assert.equal((await change('routes.check', { id })).error, 'not_shown');
   });
 });
 
@@ -771,7 +784,7 @@ it('nothing of it ever runs alone without a setting, and „Allein“ of the oth
   const { all } = require('../src/services/mcp/catalog/changes');
   const mine = [...all().values()].filter((f) => f.area === 'outward');
   assert.equal(mine.length, 33);
-  assert.deepEqual(mine.filter((f) => f.always === false).map((f) => f.id).sort(), ['routes.check', 'routes.check_name', 'routes.switch']);
-  assert.deepEqual(mine.filter((f) => f.timed).map((f) => f.id).sort(), ['routes.add', 'routes.point', 'routes.rename'], 'during access for a while, in the VPN');
+  assert.deepEqual(mine.filter((f) => f.always === false).map((f) => f.id).sort(), ['routes.check', 'routes.check_name']);
+  assert.deepEqual(mine.filter((f) => f.timed).map((f) => f.id), ['routes.switch'], 'during access for a while: its own');
   for (const l of ['de', 'en']) for (const f of mine) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.fn.${f.id}`], `${l} ${f.id}`);
 });

@@ -94,7 +94,7 @@ async function status(access, who) {
 /** What the access may for a while, for gc_status. */
 function given(accessId) {
   const g = grants.view(accessId);
-  return { ...(g.full ? { without_questions_until: g.full.endsAt, without_questions: 'Everyday changes inside the VPN run at once. What opens to the internet, deletes, is hard to undo, or is about sign-in, access, protection, people or personal data still asks.' } : {}), ...(g.personal.length ? { personal_until: Object.fromEntries(g.personal.map((x) => [x.kind, x.endsAt])) } : {}) };
+  return { ...(g.full ? { without_questions_until: g.full.endsAt, without_questions: 'Everyday changes run at once, and your own addresses for this computer below the domain the person set. What opens to the internet, deletes, is hard to undo, or is about sign-in, access, protection, people or personal data still asks, and so does every address you did not make yourself.' } : {}), ...(g.personal.length ? { personal_until: Object.fromEntries(g.personal.map((x) => [x.kind, x.endsAt])) } : {}) };
 }
 /** Everything stageFor() goes by, at this moment. */
 const now = (access) => ({ areas: accesses.areasOf(access), full: grants.full(access.id), kinds: new Set(grants.view(access.id).personal.map((g) => g.kind)) });
@@ -123,6 +123,7 @@ const SENTENCE = {
   not_given: 'GateControl does not give this to Claude Code: it may tell what other people did, or where somebody was. There is nothing to switch on.',
   personal_first: 'This tells who is at home. The person has to allow that first: call gc_read with home.devices, wait for the request, then lay this out again.',
   running: 'This is running already.',
+  not_shown: 'This leads to a device of somebody else. Whether it answers would say whether that person is there, so it is not shown. There is nothing to switch on.',
   params: 'The parameters do not fit. See gc_describe.',
   not_found: 'GateControl has nothing under these parameters.',
   failed: 'GateControl could not answer this now.',

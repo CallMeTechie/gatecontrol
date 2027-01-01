@@ -55,10 +55,26 @@ const json = (s) => { try { const v = JSON.parse(s); return v && typeof v === 'o
 const NOBODYS = Object.freeze(['system_start', 'autobackup_created', 'autobackup_failed', 'autobackup_incomplete', 'offsite_backup_failed', 'offsite_backup_recovered', 'gateway_down', 'gateway_alive', 'gateway_offline', 'gateway_recovered',
   'gateway_recovery_interrupted', 'gateway_update_restart', 'gateway_update_back', 'pool_failover_activated', 'pool_failover_restored', 'pool_outage_started', 'pool_outage_resolved', 'circuit_breaker_open', 'circuit_breaker_closed',
   'directory_sync_failed']);
+/** Where userId is who did it, and nobody else can have: looked at one by one as well. */
+const HERSELF = Object.freeze(['assistant_history_deleted', 'assistant_run', 'logs_exported', 'notify_manual_sent', 'notify_resent', 'notify_rule_updated', 'notify_settings_updated', 'route_guard_ack', 'route_guard_vpn_only', 'route_list_off_ok', 'dhcp_nobody_done',
+  'malware_released', 'self_device_revoked', 'self_enrollment_created', 'password_changed', 'print_job_created', 'remote_session_started', 'remote_session_ended', 'remote_session_mode', 'remote_recording_viewed', 'route_app_login', 'app_signin', 'cloud_connected',
+  'linux_pair_approved', 'linux_pair_completed', 'mcp_grant_started', 'mcp_grant_ended', 'mcp_full_confirmed', 'mcp_request_approved', 'mcp_request_rejected', 'mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_factor_disowned']);
+/** What happened by itself to a device of hers. */
+const DEVICE = Object.freeze(['peer_connected', 'peer_disconnected', 'peer_expired']);
+/**
+ * Did she do it? userId of an entry is often the account something was done to: then actorId or `by` says who it was. That
+ * somebody else changed her account, when, and from where, is theirs.
+ */
+function didIt(type, d, me) {
+  const by = ['actorId', 'by', 'actor_user_id'].filter((k) => Object.hasOwn(d, k) && typeof d[k] !== 'string');
+  if (by.length) return by.every((k) => d[k] === me);
+  return d.userId === me && HERSELF.includes(type);
+}
 /** About her own access and her own trials: they go to her alone. */
 const HERS = /^(?:mcp|net_trial)_/;
 
-const signIns = (name) => [`User ${name} logged in`, `Failed login for user: ${name}`, `Failed second-factor attempt for user: ${name}`];
+// a sign-in that failed may have been somebody else
+const signIns = (name) => [`User ${name} logged in`];
 
 // ─── Activity ───
 
@@ -72,6 +88,7 @@ function activity({ query }, who) {
   const mine = devicesOf(me.id);
   const begun = accountSince(me.id);
   const gw = gateways();
+  const hidden = require('./presence').others(me.id).routes;
   const said = new Set(signIns(me.username));
   const f = require('../activity').filterSql({ severities: query.severity ? [query.severity] : null, category: query.category || null, eventTypes: query.event ? [query.event] : [], from: time(query.from, 'from'), to: time(query.to, 'to') });
   const all = [];
@@ -80,11 +97,12 @@ function activity({ query }, who) {
     const device = d.peerId ?? d.peer_id ?? null;
     let whose = null;
     const since = sqlMs(r.created_at) >= begun;
-    if (d.userId !== undefined && d.userId !== null) whose = d.userId === me.id && since ? 'hers' : null;
+    if (didIt(r.event_type, d, me.id)) whose = since ? 'hers' : null;
+    else if (['userId', 'user_id', 'actorId', 'by', 'username', 'user'].some((k) => d[k] !== undefined && d[k] !== null)) whose = null;
     else if (since && said.has(r.message) || (since && String(r.message).startsWith(`User ${me.username} logged in with passkey `))) whose = 'hers';
-    else if (device !== null && mine.has(device)) whose = sqlMs(r.created_at) >= mine.get(device) && !r.ip_address ? 'hers' : null;
-    else if (NOBODYS.includes(r.event_type) && ['system', 'monitor'].includes(r.source) && !r.ip_address) whose = [device, d.fromPeerId ?? null, d.toPeerId ?? null].every((x) => x === null || gw.has(x)) ? 'nobodys' : null;
-    if (whose) all.push({ event_type: r.event_type, source: r.source, ip_address: /failed/.test(r.event_type) ? null : r.ip_address, severity: r.severity, created_at: r.created_at, message: r.message });
+    else if (device !== null && mine.has(device)) whose = DEVICE.includes(r.event_type) && sqlMs(r.created_at) >= mine.get(device) && !r.ip_address ? 'hers' : null;
+    else if (NOBODYS.includes(r.event_type) && ['system', 'monitor'].includes(r.source) && !r.ip_address && !hidden.has(d.routeId)) whose = [device, d.fromPeerId ?? null, d.toPeerId ?? null].every((x) => x === null || gw.has(x)) ? 'nobodys' : null;
+    if (whose) all.push({ event_type: r.event_type, source: r.source, severity: r.severity, created_at: r.created_at, message: r.message });
   }
   return cut(all, page(query, 100));
 }
@@ -156,8 +174,8 @@ function buckets(devices, period) {
   return { unit: frame.unit, data: frame.keys.map((k, i) => ({ time: frame.times[i], ...sum.get(k) })) };
 }
 const sqlTime = (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
-/** Hers and the gateways. */
-const counted = (userId) => new Map([...devicesOf(userId), ...[...gateways()].map((id) => [id, 0])]);
+/** Hers alone: what goes through a gateway is what everybody at home does, and when. */
+const counted = (userId) => devicesOf(userId);
 const periodOf = (q) => q.period || '24h';
 
 function traffic({ query }, who) { return { period: periodOf(query), ...buckets(counted(who.userId), periodOf(query)) }; }
@@ -180,7 +198,7 @@ function topDevices({ query }, who) {
 // ─── Notices ───
 
 /** Sent to her, and about GateControl, a gateway or her own access. One of a plugin or a person holds their words. */
-const told = (n) => n.source === 'system' && (NOBODYS.includes(n.event_type) || HERS.test(n.event_type || ''));
+const told = (n) => n.source === 'system' && ((NOBODYS.includes(n.event_type) && !/^circuit_breaker_/.test(n.event_type)) || HERS.test(n.event_type || ''));
 const NOTE = 'SELECT n.id, n.event_type, n.priority, n.source, n.title, n.body, n.created_at FROM notifications n WHERE EXISTS (SELECT 1 FROM notification_deliveries d WHERE d.notification_id = n.id AND d.user_id = ?)';
 function notices({ query }, who) {
   const limit = Math.min(200, Math.max(1, query.limit || 50));
@@ -240,7 +258,7 @@ const LOOK = Object.freeze({
     return {
       params: { kind: p.kind }, target: `personal:${p.kind}`, before: { kind: p.kind },
       texts: { title: { key: 'mcp.ask.personal', params: {} }, lines: [{ key: 'mcp.line.personal_kind', params: word('') }, { key: 'mcp.line.personal_sees', params: word('.sees') }, { key: p.kind === 'home' ? 'mcp.line.personal_yours' : 'mcp.line.personal_also', params: word('.also') }, { key: 'mcp.line.personal_not', params: word('.not') }],
-        warnings: [{ key: 'mcp.warn.personal_never', params: {} }], did: { key: 'mcp.did.personal', params: {} }, sum: { key: `mcp.word.personal.${p.kind}`, params: {} } },
+        warnings: [{ key: 'mcp.warn.personal_never', params: {} }, { key: 'mcp.warn.personal_goes', params: {} }], did: { key: 'mcp.did.personal', params: {} }, sum: { key: `mcp.word.personal.${p.kind}`, params: {} } },
     };
   },
   state: async (params) => ({ kind: params.kind }),

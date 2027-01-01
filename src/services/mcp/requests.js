@@ -140,6 +140,8 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   const braked = may === 'alone' && brake.over(access, steps.map((s) => s.fn), now);
   if (braked) {
     may = 'ask';
+    // working on its own is over, not only paused: the person decides anew
+    grants.endAll('brake', { accessId, kind: grants.FULL });
     if (brake.pull(access, now)) notices.log('mcp_brake', 'Claude Code changed very much in a short time and asks until the person has confirmed something', { accessId, userId: access.owner_user_id }, { source: 'claude', severity: 'warning' });
   }
   if (may === 'ask' && !byPerson) {

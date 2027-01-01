@@ -47,7 +47,7 @@ before(async () => {
 });
 after(() => { require('../src/services/mcp').halt(); w.teardown(); });
 beforeEach(() => {
-  for (const t of ['mcp_requests', 'mcp_web', 'mcp_actions', 'routes']) w.db.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ['mcp_requests', 'mcp_web', 'mcp_actions', 'routes', 'mcp_freed_names']) w.db.prepare(`DELETE FROM ${t}`).run();
   w.db.prepare('UPDATE mcp_accesses SET enabled = 1, revoked_at = NULL, brake_at = NULL, brake_from = NULL WHERE id = ?').run(access.id);
   w.store.setBasis(access.id, ...basis());
   settings.set('mcp.stopped', '');

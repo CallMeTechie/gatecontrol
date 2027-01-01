@@ -10,6 +10,7 @@ const accesses = require('./accesses');
 const reads = require('./reads');
 const grants = require('./grants');
 const personal = require('./personal');
+const presence = require('./presence');
 const slots = require('./slots');
 const { shape } = require('./shape');
 const { McpError } = require('./errors');
@@ -64,7 +65,9 @@ async function run(e, params, who, count = () => {}) {
     logger.warn({ function: e.id, status: r.status, code: r.body && r.body.code }, 'mcp: function not answered');
     throw new McpError(r.status === 400 ? 'params' : 'failed', { function: e.id, status: r.status, ...(typeof (r.body && r.body.code) === 'string' && /^[A-Za-z_]{1,60}$/.test(r.body.code) ? { reason: r.body.code } : {}) });
   }
-  return cleaned(e, e.mine ? e.mine(r.body, who, given) : r.body, given, q);
+  const others = presence.others(who.userId);
+  const body = e.mine ? e.mine(r.body, who, given) : Object.hasOwn(presence.BODIES, e.id) ? await presence.BODIES[e.id](r.body, others) : r.body;
+  return cleaned(e, body, given, q, others);
 }
 
 /** What is personal, from personal.js: hers and nobody's. Its errors say nothing about what is stored. */
@@ -76,12 +79,14 @@ async function own(e, given, who, done) {
   } finally { done(); }
 }
 
-function cleaned(e, body, given, q) {
+function cleaned(e, body, given, q, others = null) {
   const rest = Array.isArray(body) ? body : { ...body };
   delete rest.ok;
   const one = (x, keep) => { const y = x && typeof x === 'object' && keep(x, given.params || {}); return y === true ? x : y || null; };
   for (const [k, keep] of Object.entries(e.rows)) if (rest[k] !== null && typeof rest[k] === 'object') rest[k] = Array.isArray(rest[k]) ? rest[k].map((x) => one(x, keep)).filter(Boolean) : one(rest[k], keep);
   const { value, hidden } = shape(rest, e.out);
+  // before anything is searched in it
+  if (others && e.effect === 'read') presence.hide(value, others);
   // only now, in what the model sees anyway: a search in the raw rows would answer „is there one with …?“ about the rest
   if (q !== null && value && Array.isArray(value[e.find])) {
     const words = q.toLowerCase();
