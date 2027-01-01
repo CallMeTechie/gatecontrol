@@ -1,7 +1,7 @@
 'use strict';
 
 // A channel with the rights of one account, started by root (docs/feature-ssh-files.md „Mit den Rechten des Kontos ändern“).
-// Not in use yet: who gets one, and when, is decided elsewhere (wayFor).
+// Who gets one, and when, is decided in way.js (wayFor).
 //
 //   openReserve(client, { password | direct }) a process of root that waits for one line → reserve
 //   become(reserve, who, root)                 it becomes the account `who`, for ever → Sftp
@@ -19,8 +19,16 @@ const ID_MAX = 4294967294;
 const NOBODY = 65534;
 const GROUPS_MAX = 2;
 const WAIT_MS = 5000;
+/**
+ * What says plainly that this device gives no such channel: our own mark, a channel refused, a refusal of sudo. Only then somebody
+ * else does it. Everything else (too slow, an end without a mark, a sudo that fails for a reason of its own) says nothing.
+ */
+const CANNOT = new Set(['no_sftp', 'exec_refused', 'no_sudo', 'sudo_limited', 'sudo_tty', 'account_locked', 'password_wrong', 'second_factor']);
+const ANSWER_MS = 20000;
+const ONCE_MS = 60000;
 const ACCOUNTS_MAX = 2;
 const SPARE_MS = 10000;
+const BREAK_MS = 500;
 const RESERVE_MS = 10 * 60 * 1000; // one that nobody needed
 /** Who is in one of these can become root, or read what lies on the drives and in the logs. */
 const NEVER = new Set(['root', 'docker', 'lxd', 'incus', 'incus-admin', 'libvirt', 'kvm', 'disk', 'sudo', 'wheel', 'admin', 'adm', 'shadow', 'systemd-journal']);
@@ -32,7 +40,8 @@ const PRIVILEGES = '--no-new-privs --inh-caps=-all --ambient-caps=-all --boundin
 /**
  * What runs as root until it is somebody else: fixed text, nothing of a person or a device is in it. Nothing of root goes
  * along: open files, folder, environment, umask, limits. Whether this setpriv knows all of it is tried before it says that it is
- * ready (`start`, then its number); not: `none`. Then one line: uid gid group[,group].
+ * ready (`start`, then its number). `none` only when something is missing or setpriv itself says no (1): one that could not even
+ * be started, for want of memory or processes, ends without a mark. Then one line: uid gid group[,group].
  */
 function script(start, none) {
   const paths = open._paths || open.SERVER_PATHS;
@@ -40,7 +49,8 @@ function script(start, none) {
     'cd / || exit 3; umask 022; ulimit -c 0; ulimit -n 1024; ulimit -u unlimited 2>/dev/null || ulimit -p unlimited 2>/dev/null',
     'for i in 3 4 5 6 7 8 9; do eval "exec $i>&-"; done',
     `S=; for p in ${paths.join(' ')}; do if [ -x "$p" ]; then S=$p; break; fi; done`,
-    `P=/usr/bin/setpriv; E=/usr/bin/env; [ -n "$S" ] && [ -x $P ] && [ -x $E ] && $E -i $P --reuid=1 --regid=1 --groups=1 ${PRIVILEGES} /bin/true 2>/dev/null || { echo ${none}; exit 0; }`,
+    `P=/usr/bin/setpriv; E=/usr/bin/env; [ -n "$S" ] && [ -x $P ] && [ -x $E ] || { echo ${none}; exit 0; }`,
+    `$E -i $P --reuid=1 --regid=1 --groups=1 ${PRIVILEGES} /bin/true 2>/dev/null; r=$?; [ $r != 1 ] || { echo ${none}; exit 0; }; [ $r = 0 ] || exit 4`,
     `echo ${start}; echo $$`,
     'IFS= read -r x || exit 0',
     'case "$x" in *[!0-9,\\ ]*|"") exit 3;; esac',
@@ -134,7 +144,10 @@ async function become(reserve, who, root, { timeoutMs = WAIT_MS } = {}) {
       if (proves(text, who)) {
         if (gone || early) break;
         reserve.ch.removeListener('close', onClose); reserve.ch.removeListener('data', onData);
-        return await Sftp.open(reserve.ch, { timeoutMs });
+        const s = await Sftp.open(reserve.ch, { timeoutMs });
+        s.timeoutMs = ANSWER_MS; // from here on as long as root has
+        s.onceMs = ONCE_MS; // its sftp-server is the account's: one that only drips does not hold a request for minutes
+        return s;
       }
       // it is sftp-server already, with other rights: waiting changes nothing
       if (/^Name:\s*sftp-server$/m.test(text) || performance.now() > until) break;
@@ -164,20 +177,27 @@ async function statusOf(root, pid) {
  * last: a wrong password counts once on the device. Without: a channel is opened when it is needed.
  */
 class Accounts {
-  constructor(client, root, { direct = false, reserveMs = RESERVE_MS, onLost = () => {} } = {}) {
-    Object.assign(this, { client, root, direct, reserveMs, onLost, spares: [], of: new Map(), gone: new Set(), onNeed: false, ended: false });
+  constructor(client, root, { direct = false, reserveMs = RESERVE_MS, spareMs = SPARE_MS, gone = new Set(), onLost = () => {} } = {}) {
+    Object.assign(this, { client, root, direct, reserveMs, spareMs, onLost, spares: [], of: new Map(), gone, onNeed: false, usable: false, late: false, ended: false });
   }
 
-  /** password: a Buffer, or null (sudo asks for none, or the connection is root's own). able: root can read /proc. */
-  async spare(password, { able = true } = {}) {
-    if (!able || this.ended) return 0;
+  /** Can root read /proc? Else nobody could prove who a channel is, and there is none. On its own connection it needs no more. */
+  able(yes) { this.usable = yes; this.onNeed = yes && this.direct; }
+
+  /** password: a Buffer, or null (sudo asks for none, or the connection is root's own). */
+  async spare(password) {
+    if (!this.usable || this.ended) return 0;
     if (!password) { this.onNeed = true; return 0; }
     while (this.spares.length < ACCOUNTS_MAX && !this.ended) {
       let r;
-      try { r = await openReserve(this.client, { password, timeoutMs: SPARE_MS }); } catch { break; }
+      try { r = await openReserve(this.client, { password, timeoutMs: this.spareMs }); } catch (e) {
+        // the device says it cannot, or allows no more: then there are fewer. Anything else: then nobody does it instead
+        if (!CANNOT.has(e.code)) this.late = true;
+        break;
+      }
       if (this.ended) { r.close(); break; }
       this.spares.push(r);
-      r.ch.on('close', () => { this.spares = this.spares.filter((x) => x !== r); });
+      r.ch.on('close', () => { if (this.spares.includes(r)) this.late = true; this.spares = this.spares.filter((x) => x !== r); });
     }
     if (this.spares.length) { this.timer = setTimeout(() => this._drop(), this.reserveMs); this.timer.unref(); }
     return this.spares.length;
@@ -186,7 +206,8 @@ class Accounts {
   _drop() { clearTimeout(this.timer); for (const r of this.spares.splice(0)) r.close(); }
 
   can(uid) { return !this.ended && (this.of.has(uid) || (this.of.size + this.gone.size < ACCOUNTS_MAX && (this.onNeed || this.spares.length > 0))); }
-  lost(uid) { return this.gone.has(uid); }
+  /** Or there should have been a channel, and it did not start in time or ended by itself. */
+  lost(uid) { return this.gone.has(uid) || (this.late && !this.ended && !this.of.has(uid) && !this.spares.length && this.of.size + this.gone.size < ACCOUNTS_MAX); }
 
   /** → Sftp with the rights of `who` (way.js). "account_lost": not in this session any more; "account_none": there is none for it. */
   async get(who) {
@@ -205,10 +226,11 @@ class Accounts {
     let r = this.spares.shift();
     // what fails before the account is named is the device, not the account: then there is none, for nobody
     if (!r) {
-      try { r = await openReserve(this.client, { direct: this.direct, timeoutMs: SPARE_MS }); } catch (e) {
+      try { r = await openReserve(this.client, { direct: this.direct, timeoutMs: this.spareMs }); } catch (e) {
         this.of.delete(who.uid);
+        if (!CANNOT.has(e.code)) throw e.code === 'closed' ? e : new SftpError('account_unclear'); // it may work the next time
         this.onNeed = false;
-        throw e.code === 'closed' ? e : new SftpError('account_none');
+        throw new SftpError('account_none');
       }
     }
     if (this.ended) { r.close(); throw new SftpError('ended'); }
@@ -228,7 +250,11 @@ class Accounts {
     if (this.ended || this.gone.has(who.uid)) return;
     this.of.delete(who.uid);
     this.gone.add(who.uid);
-    this.onLost(who);
+    // did the whole connection break, all channels end, and it was not the account: then it is not lost for the next one
+    let off = () => {};
+    const timer = setTimeout(() => { off(); if (!this.ended) this.onLost(who); }, BREAK_MS);
+    timer.unref();
+    off = this.root.onClosed(() => { clearTimeout(timer); this.gone.delete(who.uid); });
   }
 
   end(reason = 'ended') {

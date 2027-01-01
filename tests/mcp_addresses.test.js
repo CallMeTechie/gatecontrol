@@ -453,6 +453,24 @@ describe('from the review of F2', () => {
     for (const l of ['de', 'en']) for (const k of ['mcp.warn.own_target', 'mcp.warn.own_not_known', 'mcp.ui.reason.leads_to_gatecontrol']) assert.ok(require(`../src/i18n/${l}.json`)[k]);
   });
 
+  it('A5: not known whether it is GateControl itself: said only for ports GateControl runs on, with the address', async (t) => {
+    const domains = require('../src/services/domains');
+    const real = domains.getServerPublicIps;
+    domains.getServerPublicIps = async () => { throw new Error('nobody could say'); };
+    t.after(() => { domains.getServerPublicIps = real; });
+    const own = Number(require('../config/default').app.port);
+    const notes = async (f, p) => { const r = await change(f, p); const x = (await seen(r.request)).notes; w.db.prepare('DELETE FROM mcp_requests').run(); return x; };
+    const home = { gateway: gw, host: '192.168.1.20' };
+    const said = [{ word: 'own_not_known', params: { host: '192.168.1.20' } }];
+    for (const port of [80, 443, own]) assert.deepEqual(await notes('routes.add', { address: 'z.example.com', visible: 'vpn', ...home, port }), said, port);
+    for (const port of [8123, 22]) assert.deepEqual(await notes('routes.add', { address: 'z.example.com', visible: 'vpn', ...home, port }), [], port);
+    assert.deepEqual(await notes('hosts.create', { domain: zone, name: 'h', host: home.host, port: 443 }), said);
+    assert.deepEqual(await notes('hosts.create', { domain: zone, name: 'h', host: home.host, port: 8123 }), []);
+    await done(await change('hosts.create', { domain: zone, name: 'h', host: '192.168.1.78', port: 80 }));
+    assert.deepEqual(await notes('hosts.change', { id: host('h.example.com').id, host: home.host }), said);
+    for (const l of ['de', 'en']) assert.ok(require(`../src/i18n/${l}.json`)['mcp.warn.own_not_known'].includes('{{host}}'));
+  });
+
   it('A6: renamed into a host that is there already: no way back, and the page says so before', async () => {
     const hosts = require('../src/services/hosts');
     const port = route(null, { route_type: 'l4', l4_protocol: 'tcp', l4_listen_port: '7001', l4_tls_mode: 'none' });
@@ -667,7 +685,7 @@ describe('the web server does not take it over', () => {
 it('nothing of it ever runs alone but in full access, and „Allein“ of the other areas stays what it was', () => {
   const { all } = require('../src/services/mcp/catalog/changes');
   const mine = [...all().values()].filter((f) => f.area === 'outward');
-  assert.equal(mine.length, 21);
+  assert.equal(mine.length, 33);
   assert.deepEqual(mine.filter((f) => f.always === false).map((f) => f.id).sort(), ['routes.check', 'routes.check_name', 'routes.switch']);
   for (const l of ['de', 'en']) for (const f of mine) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.fn.${f.id}`], `${l} ${f.id}`);
 });

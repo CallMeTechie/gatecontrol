@@ -42,7 +42,7 @@ You set for every area what applies:
 |---|---|---|
 | Looking things up | State, lists, logs | Alone, Off |
 | Web addresses, only in the VPN | making and closing them for this computer | Alone, Ask, Off |
-| Opening to the internet | Making, changing, switching and deleting web addresses and hosts | Ask, Off |
+| Opening to the internet | Making, changing, switching and deleting web addresses and hosts; saying who gets in | Ask, Off |
 | Devices and gateways | Changing names, notes, tags and locations, checking gateways, switching devices on and off | Alone, Ask, Off |
 | Server and protection | Change the DNS servers for all devices, on trial | Ask, Off |
 
@@ -56,6 +56,12 @@ the VPN. Opening something to the internet is always a request of its own with a
 warning. If an address is on the internet already, the page also warns when Claude
 only leads it elsewhere. It cannot change addresses you reach GateControl itself
 through.
+
+Claude can also change **who gets in**: the sign-in in front of a web address, which
+devices reach it, at what times, and end share links. If more people get in than before,
+that is a request of its own. For a sign-in check the e-mail address: whoever reads it
+gets the code. Claude can neither see nor set passwords.
+
 If you had connected Claude before, the new areas are **off** until you switch
 them on.
 
