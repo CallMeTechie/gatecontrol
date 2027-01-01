@@ -44,7 +44,7 @@ Für jeden Bereich stellst du ein, was gilt:
 | Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
 | Ins Internet öffnen | Webadressen und Hosts anlegen, ändern, ein- und ausschalten, löschen; festlegen, wer hineinkommt | Fragen, Aus |
 | Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen, Geräte ein- und ausschalten | Allein, Fragen, Aus |
-| Heimnetz | Sensoren umbenennen, Geräte und Drucker suchen, Zigbee und WLAN messen, Funktionen eines Gateways schalten | Allein, Fragen, Aus |
+| Heimnetz | Sensoren umbenennen, Geräte und Drucker suchen, Zigbee und WLAN messen, Funktionen eines Gateways schalten, Werbefilter einstellen | Allein, Fragen, Aus |
 | Server und Schutz | DNS-Server für alle Geräte ändern, auf Probe | Fragen, Aus |
 
 „Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
@@ -57,6 +57,11 @@ einen Sensor umbenennt, etwas ein- oder ausschaltet, etwas vergisst oder leert, 
 Internetleitung misst oder Zigbee für neue Apps öffnet. Welche Geräte zu Hause sind,
 sieht es dabei nicht. Deshalb kann es einzelne Geräte dort noch nicht umbenennen oder
 vergessen und keinen WLAN-Alarm als gesehen markieren.
+
+Den Werbefilter zu Hause kann Claude ein- und ausschalten, Ausnahmen und die Regeln für alle
+Geräte ändern und Fernseher zu Haushaltsgeräten machen. Dabei fragt es immer, und die Seite
+schreibt aus, was danach nicht mehr gesperrt ist. Einen eigenen DNS-Server trägst nur du
+selbst ein, in GateControl am Gateway unter „DNS-Filter“.
 
 An deinen Webadressen fragt Claude bei jeder Änderung, auch wenn sie nur im VPN
 gelten. Stellt es etwas ins Internet, ist das immer eine eigene Anfrage mit einer

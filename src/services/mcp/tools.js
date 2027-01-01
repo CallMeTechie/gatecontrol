@@ -115,6 +115,7 @@ const SENTENCE = {
   stopped: 'The person has stopped Claude Code in GateControl.',
   invalid: 'The request does not fit. See the parameters of this tool.',
   no_change: 'It is like that already. Nothing to do.',
+  home_differs: 'The gateways of this home are just being made alike. Try again in a few minutes.',
   too_soon: 'This was done for the same gateway a moment ago. Wait as long as `seconds` says.',
   managed: 'This belongs to another program that manages it. It has to be changed there.',
   key_reused: 'This request_key was used for something else. Take a new one.',
