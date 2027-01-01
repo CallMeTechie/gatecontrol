@@ -306,7 +306,7 @@ module.exports = {
       const next = { ...now, access: on ? 'peers' : (now.external ? 'internet' : 'vpn'), devices: on ? ids.length + people.length : null };
       // a list with nobody on it, or only with persons, cannot be said with numbers of devices
       const back = !now.list || now.listed.length > 0;
-      const device = (id) => ({ device: names.deviceOf(id) });
+      const device = names.withPerson;
       const switchedOff = [...ids, ...people].filter((id) => !getDb().prepare('SELECT enabled FROM peers WHERE id = ?').get(id).enabled).map((id) => names.deviceOf(id).name);
       return {
         target: `route:${p.id}`, claims: placeName(now), ...opening(next, was !== null && (!on || added.length > 0)), did: [on ? 'list_set' : 'list_off', { address: nameOf(now) }],

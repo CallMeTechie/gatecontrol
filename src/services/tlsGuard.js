@@ -25,6 +25,7 @@ const domains = require('./domains');
 const eventBus = require('./eventBus');
 const { withCaddySync } = require('./routesSync');
 const rowsUndo = require('./rowsUndo');
+const { inTurn } = require('./inTurn');
 const { isPublicDomain } = require('./caddyTlsAutomation');
 
 const WATCH_INTERVAL_MS = 5000;
@@ -1027,7 +1028,7 @@ function stop() {
 
 module.exports = {
   preflight, evaluatePreflight, recordPreflight, guardHost, caaStatus,
-  pauseHost, retryHost, pausedHosts, forgetHosts,
+  pauseHost: inTurn((host) => [`tls:${normHost(host)}`], pauseHost), retryHost: inTurn((host) => [`tls:${normHost(host)}`], retryHost), pausedHosts, forgetHosts,
   startWatcher, stopWatcher, pollOnce, parseTlsLogLine, classifyError, parseDurationSeconds, applyLogEvent,
   inventory, inventoryHost, scanCertificates, startInventory, stopInventory,
   statusFor, listStatus, entryTls, kindOfRoute, deriveState, loadRows, coveringWildcard,
