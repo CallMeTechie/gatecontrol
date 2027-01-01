@@ -3080,6 +3080,21 @@
     if (r && (r.code === 'PASSPHRASE_REQUIRED' || r.code === 'DECRYPT_FAILED')) { $('st-rs-passrow').hidden = false; $('st-rs-pass').focus(); }
     return r && r.code ? O.errorText(r, ['offsite.err.generic', r.error || '']) : (r && r.error) || t('st.err.generic');
   }
+  /** What becomes of the home network: its settings are in no backup (services/backupHome.js) → sentences, `warn` when something is lost */
+  function homeLines(x) {
+    const h = x || {};
+    const names = (l) => (l || []).join(', ');
+    const has = (l) => Array.isArray(l) && l.length > 0;
+    const out = [];
+    if (has(h.keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(h.keeps) }) });
+    if (has(h.locked)) out.push({ text: t('st.bk.home_locked', { names: names(h.locked) }) });
+    if (has(h.people)) out.push({ warn: true, text: t('st.bk.home_people', { names: names(h.people) }) });
+    if (has(h.bare)) out.push({ warn: true, text: t('st.bk.home_bare', { names: names(h.bare) }) }, { warn: true, text: t('st.bk.home_bare_dhcp') });
+    if (has(h.gone)) out.push({ warn: true, text: t('st.bk.home_gone', { names: names(h.gone) }) });
+    if (has(h.assigns)) out.push({ warn: true, text: t('st.bk.home_gone_dhcp', { names: names(h.assigns) }) });
+    return out;
+  }
+  let rsHome = [];
   async function previewRestore() {
     if (!rsFile) return;
     $('st-rs-box').hidden = false;
@@ -3100,6 +3115,9 @@
       prev.appendChild(el('div', { class: 'st-warn-text st-incomplete-line', text: t('st.bk.restore_incomplete') + ' ' + O.incompleteItems(inc).join('; ') }));
       prev.dataset.state = 'warn';
     }
+    rsHome = homeLines(s.home);
+    rsHome.forEach((x) => prev.appendChild(el('div', { class: (x.warn ? 'st-warn-text ' : '') + 'st-home-line', text: x.text })));
+    if (rsHome.some((x) => x.warn)) prev.dataset.state = 'warn';
     rsPluginAware = !!s.plugin_aware;
     rsReady = true;
     $('st-rs-go').hidden = false;
@@ -3107,7 +3125,7 @@
   $('st-rs-go').addEventListener('click', async (e) => {
     if (!rsReady) return;
     const detail = t('settings.restore_warning_detail') + ' ' + t('settings.restore_warning_devices') + (rsPluginAware ? ' ' + t('settings.restore_warning_plugins') : '');
-    if (!(await D.confirm({ danger: true, title: t('settings.restore_confirm'), message: t('settings.restore_warning'), detail, okLabel: t('settings.restore_confirm_ok') }))) return;
+    if (!(await D.confirm({ danger: true, title: t('settings.restore_confirm'), message: [t('settings.restore_warning'), ...rsHome.filter((x) => x.warn).map((x) => x.text)], detail, okLabel: t('settings.restore_confirm_ok') }))) return;
     // „Bist du es?“ before the file goes out (it can be large)
     const btn = $('st-rs-go');
     const token = await window.GCConfirm.ask({ method: 'POST', path: '/api/v1/settings/restore', level: 'admin' });
@@ -3117,7 +3135,9 @@
     busy(btn, false);
     if (r.ok) {
       const x = r.restored;
-      await D.alert({ title: t('settings.restore_done_title'), message: t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }) });
+      const bare = x.home && x.home.bare && x.home.bare.length ? [t('st.bk.home_done_bare', { names: x.home.bare.join(', ') })] : [];
+      if (x.home && x.home.people && x.home.people.length) bare.push(t('st.bk.home_people', { names: x.home.people.join(', ') }));
+      await D.alert({ title: t('settings.restore_done_title'), message: [t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }), ...bare] });
       window.location.reload();
     } else { $('st-rs-preview').textContent = restoreError(r); $('st-rs-preview').dataset.state = 'crit'; }
   });

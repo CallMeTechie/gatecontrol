@@ -371,6 +371,12 @@ GateControl has three kinds of backup. You find them all under “Settings” �
 
 **Not in it:**
 
+- the **settings of the home network**: DNS filter with profiles and times, devices with names and
+  people, address assignment, house failover, backup line, Wi-Fi guard, cameras and printers. If
+  you put the backup in on the same server, every gateway keeps what is set up today. On a new
+  server you set this up again. Before it goes in, the page names the gateways this is about. If
+  one of them hands out the addresses, switch the address assignment (DHCP) on in the home router
+  first;
 - the files of Drive and plugins on a **storage target** (NAS, cloud) – they
   stay there, the backup only knows their list;
 - short-lived data such as sessions, logs, login attempts and traffic
