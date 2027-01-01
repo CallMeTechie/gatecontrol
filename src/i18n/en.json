@@ -5591,7 +5591,7 @@
   "st.bk.hm.done": "Set up from the backup: DNS filter and devices of {{names}}. What was there before can be brought back for a week, in the tab “DNS filter” there.",
   "st.bk.hm.done_fresh": "DNS filter and devices are there from the backup: {{names}}. The DNS filter is off there. Switch it on once the gateway is connected.",
   "st.bk.hm.left": "These devices at home stayed as they are today: {{names}}.",
-  "st.bk.hm.changed": "Something at home has changed since the preview. Nothing was put in. Choose the file again.",
+  "st.bk.hm.changed": "Something at home has changed since the preview. Nothing was put in. The preview is new now: look at it and choose again.",
   "st.bk.hm.by": "the backup of {{date}}",
   "st.bk.hm.was": "before the restore",
   "st.bk.keeps_accounts": "Passkeys ({{passkeys}} accounts) and connected accounts such as Google ({{connected}}) stay as they are today. Passwords, second factors and roles come from the backup.",

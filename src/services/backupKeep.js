@@ -343,6 +343,7 @@ function keep(db, data) {
   // gateways that go: devices in a filter profile stay in it on those of the home that stay, as when one is deleted
   const staying = new Set([...found.peers.same.values()].map((t) => t.id));
   require('./homeDns').keepDevices(db.prepare("SELECT id FROM peers WHERE peer_type = 'gateway'").all().map((p) => p.id).filter((id) => !staying.has(id)));
+  const homes = require('./homeNetwork').gatewayHomes();
   const byRow = new Map();
   const was = new Map();
   const children = (table) => TABLES.goes.filter((t) => db.pragma(`foreign_key_list(${t})`).some((f) => f.table === table && f.on_delete === 'CASCADE'))
@@ -451,6 +452,7 @@ function keep(db, data) {
       }
       for (const k of TODAY) db.prepare('DELETE FROM settings WHERE key = ?').run(k);
       for (const s of ofToday) put('settings', s);
+      require('./homeChoice').parted(homes);
       if (ended.length) require('./homeDhcp').noteEnded(ended);
       const { to } = places(RULE_KINDS.peer, found.peers.today, db.prepare('SELECT * FROM peers').all());
       const device = (id) => { const t = found.peers.today.find((x) => x.id === id); return ((t && to.get(t)) || []).map((r) => r.id); };

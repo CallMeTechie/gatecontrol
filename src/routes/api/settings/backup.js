@@ -135,11 +135,11 @@ function homeChoice(req, data) {
   const lines = (l) => l.map((x) => ({ text: sentence(x, req.t), warn: !QUIET.includes(x.key) }));
   return { ...c, homes: c.homes.map((h) => ({ ...h, filter: lines(h.filter), devices: lines(h.devices) })) };
 }
-/** The homes a person chose the backup for: field `homes`, a list of keys of the preview. null: not a list */
+/** The homes a person chose the backup for: field `homes`, [{ key, digest }] as the preview said them. null: not that */
 function homesOf(req) {
   const raw = (req.body || {}).homes;
   if (raw === undefined || raw === '') return [];
-  try { const l = JSON.parse(String(raw)); return Array.isArray(l) && l.length <= 64 && l.every((x) => typeof x === 'string' && x.length <= 4000) ? l : null; } catch { return null; }
+  try { const l = JSON.parse(String(raw)); return Array.isArray(l) && l.length <= 64 && l.every((x) => x && typeof x.key === 'string' && x.key.length <= 4000 && typeof x.digest === 'string' && x.digest.length <= 64) ? l.map(({ key, digest }) => ({ key, digest })) : null; } catch { return null; }
 }
 
 /**

@@ -115,6 +115,7 @@ describe('a restore', () => {
   const rowOf = (mac, gw = a) => db.prepare('SELECT * FROM netwatch_devices WHERE peer_id = ? AND mac = ?').get(gw, mac);
   const prof = (id, name) => dns.get(id).profiles.find((p) => p.name === name);
   const inProfile = (id, mac) => (dns.get(id).profiles.find((p) => p.id === dns.assignment(id, dns.get(id), dns.devicesOf(id)).get(mac)) || {}).name || null;
+  const picks = (file) => home().look(file.data).homes.map((h) => ({ key: h.key, digest: h.digest }));
   let then; // the file of the first tests, before anything changed
   /** Somebody changed it since: the filter is off, other times and exceptions, the tablet belongs to anna */
   const change = () => {
@@ -146,8 +147,7 @@ describe('a restore', () => {
   });
 
   it('chosen: profiles and devices as in the file on every gateway of the home, on or off as today, and back for a week', async () => {
-    const key = home().look(then.data).homes[0].key;
-    const r = await backup.restoreBackup(then, { homes: [key] });
+    const r = await backup.restoreBackup(then, { homes: picks(then) });
     assert.deepEqual([r.home_put.homes.sort(), r.home_put.left, r.missing.filter((m) => m.what === 'home')], [['pi-dachboden', 'pi-keller'], [], []]);
     for (const id of [a, b]) {
       assert.deepEqual([dns.get(id).enabled, dns.get(id).allowAll, dns.get(id).upstream.url, dns.get(id).profiles.slice(1).map((p) => p.name)], [false, ['schule.example.com'], DOH, ['Kinder']]);
@@ -165,7 +165,7 @@ describe('a restore', () => {
 
   it('whose it was is locked today: that device stays as it is, and is named', async () => {
     db.prepare("UPDATE users SET enabled = 0 WHERE username = 'mia'").run();
-    const r = await backup.restoreBackup(then, { homes: [home().look(then.data).homes[0].key] });
+    const r = await backup.restoreBackup(then, { homes: picks(then) });
     assert.deepEqual([r.home_put.left, rowOf(TABLET).owner_user_id, db.prepare("SELECT enabled FROM users WHERE username = 'mia'").get().enabled], [['Tablet'], person('anna'), 0]);
     db.prepare("UPDATE users SET enabled = 1 WHERE username = 'mia'").run();
   });
@@ -174,7 +174,7 @@ describe('a restore', () => {
     const peers = db.prepare('SELECT COUNT(*) AS n FROM peers').get().n;
     const was = today();
     const file = JSON.parse(JSON.stringify(then)); file.data.peers = file.data.peers.filter((p) => p.name !== 'pi-neu');
-    await assert.rejects(backup.restoreBackup(file, { homes: ['pi-weg'] }), (e) => e.code === 'home_changed' && e.applied === false);
+    await assert.rejects(backup.restoreBackup(file, { homes: [{ key: 'pi-weg', digest: 'x' }] }), (e) => e.code === 'home_changed' && e.applied === false);
     assert.deepEqual([db.prepare('SELECT COUNT(*) AS n FROM peers').get().n, today()], [peers, was]);
   });
 
@@ -183,13 +183,13 @@ describe('a restore', () => {
     of(file, 'pi-dachboden').filter.allowAll = ['anders.example.com'];
     assert.deepEqual([home().look(file.data).homes[0].unclear, home().look(file.data).homes[0].filter], [true, []]);
     const was = JSON.stringify(dns.get(a));
-    await backup.restoreBackup(file, { homes: [home().look(file.data).homes[0].key] });
+    await backup.restoreBackup(file, { homes: picks(file) });
     assert.equal(JSON.stringify(dns.get(a)), was.replace(/"users":\[\d+\]/, `"users":[${person('mia')}]`));
     const other = JSON.parse(JSON.stringify(then));
     for (const g of other.data.home.gateways) if (g.filter) g.filter.upstream.url_enc = `${'0'.repeat(24)}:${'0'.repeat(32)}:00`;
     const provider = dns.get(a).upstream;
     assert.equal(home().look(other.data).homes[0].url_lost, true);
-    await backup.restoreBackup(other, { homes: [home().look(other.data).homes[0].key] });
+    await backup.restoreBackup(other, { homes: picks(other) });
     assert.deepEqual([dns.get(a).upstream, dns.get(a).allowAll], [provider, ['schule.example.com']]);
   });
 
@@ -221,7 +221,7 @@ describe('a restore', () => {
     const odd = await copy();
     odd.data.home = { version: 1, gateways: [{ gateway: 'pi-keller', filter: { profiles: [null, { name: 'x', people: 'x', macs: [{}] }], upstream: 5, allowAll: { a: 1 } }, devices: [null, { mac: 'x' }, { mac: TABLET, name: 7, person: {}, guest: 'x' }] }] };
     const c = home().look(odd.data);
-    await backup.restoreBackup(odd, { homes: c.homes.map((h) => h.key) });
+    await backup.restoreBackup(odd, { homes: picks(odd) });
   });
 
   it('through the page: the preview in sentences, the choice, and a choice that cannot be read', async () => {
@@ -235,10 +235,10 @@ describe('a restore', () => {
       if (r.body.csrfToken) csrf = r.body.csrfToken;
       return r;
     };
-    for (const x of ['kein json', '{"a":1}', '[5]']) assert.equal((await send(x)).status, 400, x);
-    const gone = await send('["pi-weg"]');
+    for (const x of ['kein json', '{"a":1}', '[5]', '["pi-keller"]', '[{"key":5,"digest":"x"}]', '[{"key":"x"}]']) assert.equal((await send(x)).status, 400, x);
+    const gone = await send('[{"key":"pi-weg","digest":"x"}]');
     assert.deepEqual([gone.status, gone.body.code], [409, 'home_changed']);
-    const r = await send(JSON.stringify([c.homes[0].key]));
+    const r = await send(JSON.stringify([{ key: c.homes[0].key, digest: c.homes[0].digest }]));
     assert.deepEqual([r.status, r.body.restored.home_put.homes.sort()], [200, ['pi-dachboden', 'pi-keller']], JSON.stringify(r.body));
     assert.deepEqual(dns.get(a).allowAll, ['schule.example.com']);
   });

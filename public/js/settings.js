@@ -3078,7 +3078,7 @@
     if (!$('st-rs-passrow').hidden && $('st-rs-pass').value) fd.append('passphrase', $('st-rs-pass').value);
     if (without) fd.append('without_backup', '1');
     if (run) fd.append('run', run);
-    if (run && rsChoice.some((x) => x.take)) fd.append('homes', JSON.stringify(rsChoice.filter((x) => x.take).map((x) => x.key)));
+    if (run && rsChoice.some((x) => x.take)) fd.append('homes', JSON.stringify(rsChoice.filter((x) => x.take).map((x) => ({ key: x.key, digest: x.digest }))));
     return fd;
   }
   async function restoreCall(url, token, without) {
@@ -3151,7 +3151,7 @@
   let rsChoice = []; // [{ key, names, take }]: for which home network the backup was chosen
   /** „So lassen, wie es heute ist“ or „Aus der Sicherung“, for every home network that is there today and in the file (services/backupHome.js) */
   function homeChoices(s, date) {
-    rsChoice = ((s.home_choice || {}).homes || []).map((h) => ({ key: h.key, names: h.names, take: false, warn: [...h.filter, ...h.devices].filter((x) => x.warn).map((x) => x.text) }));
+    rsChoice = ((s.home_choice || {}).homes || []).map((h) => ({ key: h.key, digest: h.digest, names: h.names, take: false, warn: [...h.filter, ...h.devices].filter((x) => x.warn).map((x) => x.text) }));
     return ((s.home_choice || {}).homes || []).map((h, i) => {
       const box = el('div', { class: 'st-hm', 'data-home': h.names.join(', ') }, [el('h3', { id: 'st-hm-' + i, text: t('st.bk.hm.title', { names: h.names.join(', ') }) })]);
       if (h.same) { box.appendChild(el('p', { class: 'st-hint', text: t('st.bk.hm.same') })); return box; }
@@ -3244,6 +3244,9 @@
       if (x.copy) bare.push(t('st.bk.copy', { name: x.copy }));
       await D.alert({ title: t('settings.restore_done_title'), message: [t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }), ...bare] });
       window.location.reload();
+    } else if (r.code === 'home_changed') {
+      await previewRestore();
+      await D.alert({ message: r.error, danger: true });
     } else { $('st-rs-preview').textContent = restoreError(r); $('st-rs-preview').dataset.state = 'crit'; }
   });
 
