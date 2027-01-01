@@ -17156,7 +17156,7 @@
   "gwm.del_router": "Der Heimrouter",
   "gwm.del_router_text": "Schalte die Adressvergabe vorher hier aus und im Heimrouter ein. Bereich und feste Adressen gehen verloren.",
   "gwm.del_stopping": "{{name}} hört auf, Adressen zu vergeben. Das dauert bis zu zwei Minuten …",
-  "gwm.del_not_stopped": "{{name}} hat noch nicht gemeldet, dass es aufgehört hat. {{partner}} ist schon das erste Gateway. Versuch das Löschen gleich noch einmal.",
+  "gwm.del_not_stopped": "{{name}} hat noch nicht gemeldet, dass es aufgehört hat. Bis dahin springt {{partner}} nur ein. Versuch das Löschen gleich noch einmal.",
   "gwm.del_runs": "{{name}} hat noch nicht gemeldet, dass es keine Adressen mehr vergibt. Warte kurz, sonst macht es nach dem Löschen damit weiter.",
   "gwm.deleted_toast": "„{{name}}“ wurde entfernt",
   "gwm.disabled_title": "Deaktivierte Gateways",

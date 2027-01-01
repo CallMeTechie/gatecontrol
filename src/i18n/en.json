@@ -17156,7 +17156,7 @@
   "gwm.del_router": "The home router",
   "gwm.del_router_text": "Switch the address assignment off here and on in the home router before. The range and the fixed addresses are lost.",
   "gwm.del_stopping": "{{name}} stops handing out addresses. This takes up to two minutes …",
-  "gwm.del_not_stopped": "{{name}} has not reported yet that it stopped. {{partner}} is the first gateway already. Try deleting again in a moment.",
+  "gwm.del_not_stopped": "{{name}} has not reported yet that it stopped. Until then {{partner}} only stands by. Try deleting again in a moment.",
   "gwm.del_runs": "{{name}} has not reported yet that it no longer hands out addresses. Wait a moment, or it goes on with that after it is deleted.",
   "gwm.deleted_toast": "\"{{name}}\" was removed",
   "gwm.disabled_title": "Disabled gateways",

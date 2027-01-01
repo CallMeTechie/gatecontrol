@@ -180,6 +180,7 @@ module.exports = (ctx) => {
         withDb((db) => {
           const own = JSON.parse(db.prepare('SELECT settings FROM gateway_features WHERE peer_id = ?').get(S).settings);
           own.dhcp.ha = null;
+          own.dhcp.hold = null;
           own.dhcp.net.self = '198.51.100.20';
           const other = { ...own, dhcp: { ...own.dhcp, reservations: [], net: { ...own.dhcp.net, self: '198.51.100.21' } } };
           for (const [id, v] of [[P, own], [S, other]]) db.prepare('INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?) ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings').run(id, JSON.stringify(v), Date.now());
