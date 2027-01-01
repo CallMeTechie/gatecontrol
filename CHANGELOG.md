@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.397.0] — 2027-01-01
+
+### Features
+- Verbünde, Domains und Scan-Ziele stehen in der Sicherung (#787)
+
+---
+
 ## [1.396.0] — 2027-01-01
 
 ### Features
