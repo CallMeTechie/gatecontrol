@@ -144,9 +144,10 @@ function assigns(id) { try { return require('./homeDhcp').settingsOf(id).stage =
  *              that hand out addresses right now
  *   locked     devices and accounts that are locked today and not in the file, and stay locked
  *   unlocked   … that are locked today and nobody of the file, while it has some that are nobody of today: perhaps one of them
- *   no_admin   nobody would be left who is an administrator, on, and has a password: refused
+ *   no_admin   nobody would be left who is an administrator, on, no account of the system, and can sign in: refused
  *   admins     accounts that are administrator in the file and not today
  *   opens      entries that are reached from the internet by the file, and not today
+ *   bares      entries that are, and ask for less than today: no sign-in, no list, no certificate
  *   accesses   accesses without a device that do not exist today
  *   accounts   { passkeys, connected }  accounts that keep what they have today
  *   people     people of today who are not in the file, but own devices or are in a profile: the devices stay in it, without them
@@ -178,10 +179,18 @@ function look(data) {
   const admins = users.file.filter((f) => f.role === 'admin' && active(f) && (now(f) ? now(f).role !== 'admin' : here)).map(nameOf);
   const open = (x) => on(x.enabled) && !!x.external_enabled && x.external_enabled !== '0';
   const opens = routes.file.filter((f) => open(f) && (routes.same.has(f) ? !open(routes.same.get(f)) : routes.same.size > 0)).map(RULE_KINDS.route.label);
+  // what an entry asks for, today and by the file
+  const login = { today: new Set(db.prepare('SELECT route_id FROM route_auth').all().map((x) => x.route_id)), file: new Set(list(d.route_auth).map((x) => x.route_domain).filter(Boolean)) };
+  const asks = (x, signIn) => ({ signIn: signIn || !!x.basic_auth_enabled, list: !!x.acl_enabled, certificate: !!x.mtls_enabled, addresses: !!x.ip_filter_enabled });
+  const less = (f, t) => { const [a, b] = [asks(t, login.today.has(t.id)), asks(f, !!f.domain && login.file.has(f.domain))]; return Object.keys(a).some((k) => a[k] && !b[k]); };
+  const bares = routes.file.filter((f) => open(f) && routes.same.has(f) && less(f, routes.same.get(f))).map(RULE_KINDS.route.label);
+  // „!“ is no password. Without one only who is surely the same and keeps a passkey
+  const passkey = db.prepare('SELECT 1 FROM admin_passkeys WHERE user_id = ?');
+  const canSignIn = (f) => !String(f.password_hash).startsWith('!') || (users.same.has(f) && users.same.get(f).role === 'admin' && !!passkey.get(users.same.get(f).id));
   const hashes = new Set(db.prepare('SELECT token_hash FROM api_tokens').all().map((t) => t.token_hash));
   const accesses = list(d.api_tokens).filter((t) => !t.peer_name && !hashes.has(t.token_hash)).map((t) => t.name || '–');
   return {
-    unlocked: [...new Set(unlocked)], admins: [...new Set(admins)], opens: [...new Set(opens)], accesses, no_admin: users.file.length > 0 && !users.file.some((f) => f.role === 'admin' && active(f)),
+    unlocked: [...new Set(unlocked)], admins: [...new Set(admins)], opens: [...new Set(opens)], accesses, bares, no_admin: list(d.users).length > 0 && !users.file.some((f) => f.role === 'admin' && !f.system_account && active(f) && canSignIn(f)),
     home: { keeps: gateways.then.filter((p) => peers.same.has(p)).map((p) => p.name), bare: gateways.then.filter((p) => !peers.same.has(p)).map((p) => p.name), gone: gone.map((g) => g.name), assigns: gone.filter((g) => assigns(g.id)).map((g) => g.name) },
     locked: [...new Set(locked)], accounts: { passkeys: count('admin_passkeys'), connected: count('cloud_connections') }, people: missing(db, users),
   };

@@ -3089,13 +3089,14 @@
     const out = [];
     if (has(h.keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(h.keeps) }) });
     if (has(s.locked)) out.push({ text: t('st.bk.home_locked', { names: names(s.locked) }) });
-    for (const k of ['admins', 'opens', 'accesses', 'unlocked']) if (has(s[k])) out.push({ warn: true, text: t('st.bk.' + k, { names: names(s[k]) }) });
+    for (const k of ['admins', 'opens', 'bares', 'accesses', 'unlocked']) if (has(s[k])) out.push({ warn: true, text: t('st.bk.' + k, { names: names(s[k]) }) });
     if (has(s.people)) out.push({ warn: true, text: t('st.bk.home_people', { names: names(s.people) }) });
     if (has(h.bare)) out.push({ warn: true, text: t('st.bk.home_bare', { names: names(h.bare) }) }, { warn: true, text: t('st.bk.home_bare_dhcp') });
     if (has(h.gone)) out.push({ warn: true, text: t('st.bk.home_gone', { names: names(h.gone) }) });
     if (has(h.assigns)) out.push({ warn: true, text: t('st.bk.home_gone_dhcp', { names: names(h.assigns) }) });
     const to = s.targets || {};
     if (has(to.off)) out.push({ warn: true, text: t('st.bk.targets_off', { names: names(to.off) }) });
+    if (has(to.fewer)) out.push({ warn: true, text: t('st.bk.targets_fewer', { names: names(to.fewer) }) });
     if (has(to.ways)) out.push({ warn: true, text: t('st.bk.targets_ways', { names: names(to.ways) }) });
     if (has(to.standing_in)) out.push({ warn: true, text: t('st.bk.targets_standing_in', { names: names(to.standing_in) }) });
     if (a.passkeys || a.connected) out.push({ text: t('st.bk.keeps_accounts', a) });
@@ -3150,6 +3151,7 @@
       if (x.people && x.people.length) bare.push(t('st.bk.home_people', { names: x.people.join(', ') }));
       if (x.accounts && (x.accounts.passkeys || x.accounts.connected)) bare.push(t('st.bk.done_accounts'));
       if (x.targets && x.targets.off.length) bare.push(t('st.bk.targets_off', { names: x.targets.off.join(', ') }));
+      if (x.targets && x.targets.fewer.length) bare.push(t('st.bk.targets_fewer', { names: x.targets.fewer.join(', ') }));
       if (x.targets && x.targets.ways.length) bare.push(t('st.bk.targets_ways', { names: x.targets.ways.join(', ') }));
       if (x.targets && x.targets.standing_in.length) bare.push(t('st.bk.targets_standing_in', { names: x.targets.standing_in.join(', ') }));
       if (x.rules_lost && x.rules_lost.length) bare.push(t('st.bk.rules_done', { names: x.rules_lost.join(', ') }));
