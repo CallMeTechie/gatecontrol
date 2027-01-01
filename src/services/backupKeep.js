@@ -339,6 +339,9 @@ function keep(db, data) {
   const found = Object.fromEntries(Object.keys(KINDS).map((k) => [k, same(db, k, data)]));
   // without people in the file all of today's stay, untouched
   if (!found.users.file.length) found.users.same.clear();
+  // gateways that go: devices in a filter profile stay in it on those of the home that stay, as when one is deleted
+  const staying = new Set([...found.peers.same.values()].map((t) => t.id));
+  require('./homeDns').keepDevices(db.prepare("SELECT id FROM peers WHERE peer_type = 'gateway'").all().map((p) => p.id).filter((id) => !staying.has(id)));
   const byRow = new Map();
   const was = new Map();
   const children = (table) => TABLES.goes.filter((t) => db.pragma(`foreign_key_list(${t})`).some((f) => f.table === table && f.on_delete === 'CASCADE'))

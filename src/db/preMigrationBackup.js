@@ -92,7 +92,7 @@ function snapshotPath(dbPath, name) {
   return found ? path.join(preMigrationDir(dbPath), found.name) : null;
 }
 
-function prune(dir, keep, logger, kind = 'update') {
+function prune(dir, keep, logger, kind = 'update', made = null) {
   let names;
   try { names = fs.readdirSync(dir); } catch { return; }
   // Leftovers of an interrupted snapshot (crash mid-VACUUM).
@@ -100,7 +100,7 @@ function prune(dir, keep, logger, kind = 'update') {
     if (PARTIAL_RE.test(n)) { try { fs.unlinkSync(path.join(dir, n)); } catch { /* best effort */ } }
   }
   const snaps = names.map((n) => ({ n, m: parseName(n) })).filter((x) => x.m && x.m.kind === kind)
-    .sort((a, b) => b.m.created_at.localeCompare(a.m.created_at) || b.n.localeCompare(a.n));
+    .sort((a, b) => (b.n === made) - (a.n === made) || b.m.created_at.localeCompare(a.m.created_at) || b.n.localeCompare(a.n));
   for (const s of snaps.slice(keep)) {
     try {
       fs.unlinkSync(path.join(dir, s.n));
@@ -224,8 +224,8 @@ async function snapshotBeforeRestore(db, { logger, now } = {}) {
   if (logger) logger.info({ file: finalPath, size }, 'Database copy before a restore written');
   return { name, path: finalPath, size };
 }
-/** The newest KEEP copies before a restore stay. */
-function pruneRestores(dbPath, { logger } = {}) { if (isFileDb(dbPath)) prune(preMigrationDir(dbPath), KEEP, logger, 'restore'); }
+/** The newest KEEP copies before a restore stay, and the one just made in any case: the clock may have been set back. */
+function pruneRestores(dbPath, { logger, made } = {}) { if (isFileDb(dbPath)) prune(preMigrationDir(dbPath), KEEP, logger, 'restore', made); }
 /** → false when there is none of that name */
 function removeSnapshot(dbPath, name) {
   const p = snapshotPath(dbPath, name);

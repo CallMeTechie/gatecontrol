@@ -405,6 +405,24 @@ describe('a gateway is deleted', () => {
     assert.equal(mac(b, TABLET), 'Kinder');
   });
 
+  it('… or goes with a backup it is not in: the same, and whose device it is', async () => {
+    require('../src/services/peers').rewriteWgConfig = async () => {};
+    require('../src/services/routes').syncToCaddy = async () => {};
+    const backup = require('../src/services/backup');
+    const old = await gateways.createGateway({ name: 'pi-alt' });
+    await report(old, [TABLET, CONSOLE]); await report(b, [CONSOLE]);
+    await own(old, TABLET, { name: 'Tablet Kind', ownerUserId: anna });
+    meet(old, b);
+    kids(old, [TABLET, CONSOLE]);
+    const file = JSON.parse(JSON.stringify(await backup.createBackup()));
+    for (const k of ['peers', 'gateway_meta']) file.data[k] = file.data[k].filter((x) => (x.peer_name || x.name) !== 'pi-alt');
+    await backup.restoreBackup(file);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM peers WHERE name = 'pi-alt'").get().n, 0);
+    const r = rowOf(b, TABLET);
+    assert.deepEqual([mac(b, TABLET), mac(b, CONSOLE), r.name, db.prepare('SELECT username FROM users WHERE id = ?').get(r.owner_user_id).username], ['Kinder', 'Kinder', 'Tablet Kind', 'anna']);
+    for (const [n, set] of [['mia', (x) => { mia = x; }], ['anna', (x) => { anna = x; }]]) set(db.prepare('SELECT id FROM users WHERE username = ?').get(n).id);
+  });
+
   it('the only one at home: nothing is left to keep', async () => {
     const old = await gateways.createGateway({ name: 'allein' });
     await report(old, [TABLET]);

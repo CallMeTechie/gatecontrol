@@ -1123,7 +1123,7 @@ async function restoreBackup(backup, { before = null, file = null } = {}) {
   } finally {
     running = false;
     if (state.applied && state.backup) { try { auto.pruneBeforeRestore([file, state.backup].filter(Boolean)); } catch (e) { logger.warn({ err: e.message }, 'backup restore: older backups not removed'); } }
-    if (state.applied) { try { copies.pruneRestores(dbPath, { logger }); } catch (e) { logger.warn({ err: e.message }, 'backup restore: older copies not removed'); } }
+    if (state.applied) { try { copies.pruneRestores(dbPath, { logger, made: state.copy }); } catch (e) { logger.warn({ err: e.message }, 'backup restore: older copies not removed'); } }
   }
 }
 async function putIn(backup, state) {

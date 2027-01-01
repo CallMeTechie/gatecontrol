@@ -52,6 +52,10 @@ describe('the copy before a restore', () => {
     copies.pruneRestores(db.name);
     assert.deepEqual(files().map((f) => f.created_at.slice(0, 10)), ['2026-02-05', '2026-02-04', '2026-02-03']);
     assert.equal(copies.listSnapshots(db.name).filter((f) => f.kind === 'update').length, 3);
+    // the clock was set back: the one just made stays all the same
+    const made = await copies.snapshotBeforeRestore(db, { now: new Date('2026-01-01T00:00:00Z') });
+    copies.pruneRestores(db.name, { made: made.name });
+    assert.deepEqual(files().map((f) => f.created_at.slice(0, 10)), ['2026-02-05', '2026-02-04', '2026-01-01']);
   });
 });
 
