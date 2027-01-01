@@ -215,6 +215,7 @@ describe('backup service', () => {
     const db = getDb();
     for (const t of ['smarthome_resource_owners', 'smarthome_resources', 'smarthome_gateways', 'midea_device_owners', 'midea_devices', 'skoda_vehicle_owners', 'skoda_vehicles', 'skoda_accounts']) db.prepare(`DELETE FROM ${t}`).run();
     db.prepare("DELETE FROM users WHERE username = 'ada'").run();
+    db.prepare("INSERT OR IGNORE INTO users (username, password_hash, role) VALUES ('chefin', 'x', 'admin')").run();
     const ada = db.prepare("INSERT INTO users (username, password_hash, role) VALUES ('ada', 'x', 'user')").run().lastInsertRowid;
     const route = db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled) VALUES ('phoscon.example.com', '10.8.0.5', 80, 1)").run().lastInsertRowid;
     db.prepare('INSERT INTO smarthome_gateways (id, name, route_id, api_key_enc) VALUES (4, ?, ?, ?)').run('GW', route, encrypt('deconz-key'));

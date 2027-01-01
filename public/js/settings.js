@@ -3089,6 +3089,7 @@
     const out = [];
     if (has(h.keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(h.keeps) }) });
     if (has(s.locked)) out.push({ text: t('st.bk.home_locked', { names: names(s.locked) }) });
+    for (const k of ['admins', 'opens', 'accesses', 'unlocked']) if (has(s[k])) out.push({ warn: true, text: t('st.bk.' + k, { names: names(s[k]) }) });
     if (has(s.people)) out.push({ warn: true, text: t('st.bk.home_people', { names: names(s.people) }) });
     if (has(h.bare)) out.push({ warn: true, text: t('st.bk.home_bare', { names: names(h.bare) }) }, { warn: true, text: t('st.bk.home_bare_dhcp') });
     if (has(h.gone)) out.push({ warn: true, text: t('st.bk.home_gone', { names: names(h.gone) }) });
@@ -3124,6 +3125,7 @@
     rsHome.forEach((x) => prev.appendChild(el('div', { class: (x.warn ? 'st-warn-text ' : '') + (x.rules ? 'st-rules-line' : 'st-home-line'), text: x.text })));
     if (rsHome.some((x) => x.warn)) prev.dataset.state = 'warn';
     rsPluginAware = !!s.plugin_aware;
+    if (s.no_admin) { prev.appendChild(el('div', { class: 'st-incomplete-line st-no-admin', text: t('st.bk.no_admin') })); prev.dataset.state = 'crit'; return; }
     rsReady = true;
     $('st-rs-go').hidden = false;
   }

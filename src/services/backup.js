@@ -911,7 +911,7 @@ function validateBackup(backup) {
  * Get summary of backup contents
  */
 function rulesLook(data) {
-  const { lost, without } = require('./backupRules').look(data);
+  const { lost, without } = require('./backupRules').look(data, require('./backupKeep').known(data));
   return { rules_lost: lost, rules_without: without };
 }
 
@@ -1107,6 +1107,8 @@ async function restoreBackup(backup) {
   try { offsiteVia = require('./offsite').viaSnapshot(db); } catch (err) { logger.warn({ err: err.message }, 'backup restore: off-site connections not noted'); }
   const looked = require('./backupKeep').look(backup.data);
   const rulesLooked = rulesLook(backup.data);
+  // nobody could sign in to put it right
+  if (looked.no_admin) throw Object.assign(new Error('Backup restore refused: no active administrator would be left'), { code: 'no_admin' });
   const restore = db.transaction(() => {
     // the times in which devices and entries may be reached go along to their new numbers (backupRules.js)
     const timeRules = require('./backupRules').keep(db);
@@ -1131,7 +1133,8 @@ async function restoreBackup(backup) {
     try { db.prepare('DELETE FROM rdp_sessions').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing rdp_sessions failed (table may be absent)'); }
     try { db.prepare('DELETE FROM rdp_routes').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing rdp_routes failed (table may be absent)'); }
     try { db.prepare('DELETE FROM service_bundles').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing service_bundles failed (table may be absent)'); }
-    try { db.prepare('DELETE FROM api_tokens').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing api_tokens failed (table may be absent)'); }
+    // … but those of devices that stay: they have what they have today
+    kept.clearTokens();
     try { db.prepare('DELETE FROM gateway_meta').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing gateway_meta failed (table may be absent)'); }
     try { db.prepare('DELETE FROM gateway_locations').run(); } catch (err) { logger.debug({ err: err.message }, 'backup restore: clearing gateway_locations failed (table may be absent)'); }
     kept.clear('routes');
@@ -1403,6 +1406,7 @@ async function restoreBackup(backup) {
 
     // Restore api_tokens (re-map peer_id, user_id)
     for (const t of apiTokens) {
+      if (kept.hasToken(t)) continue;
       try {
         const row = { ...t };
         row.peer_id = t.peer_name ? (peerIdMap.get(t.peer_name) || null) : null;

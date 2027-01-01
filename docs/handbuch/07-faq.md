@@ -496,8 +496,10 @@ GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ �
 
 **Vor dem Einspielen:** Danach gilt alles so, wie es in der Datei steht. Geräte, die
 du seitdem gelöscht hast, kommen damit wieder ins VPN. Lösche sie nach dem Einspielen
-noch einmal. Gesperrte Geräte und Konten bleiben gesperrt. Sagt die Seite, dass ein Gateway
-ohne Einstellungen fürs Heimnetz zurückkommt oder wegfällt, und vergibt es die Adressen,
+noch einmal. Gesperrte Geräte und Konten bleiben gesperrt, wenn GateControl sie in der
+Sicherung wiedererkennt. Alle anderen nennt die Vorschau. Sie nennt auch, wer wieder
+Administrator wird und was wieder aus dem Internet erreichbar ist. Geräte behalten ihren
+Zugang von heute. Sagt die Seite, dass ein Gateway ohne Einstellungen fürs Heimnetz zurückkommt oder wegfällt, und vergibt es die Adressen,
 schalte zuerst die Adressvergabe (DHCP) im Heimrouter ein.
 
 Auf demselben Server bleiben Zeitregeln, Profile, Passkeys und verbundene Konten (etwa
