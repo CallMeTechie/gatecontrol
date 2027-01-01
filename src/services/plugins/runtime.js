@@ -472,6 +472,15 @@ class PluginProcess {
   }
 }
 
+const COUNTERS_RETRY_MS = 60000;
+let countersRetryMs = COUNTERS_RETRY_MS;
+/** The counters could not be checked (a busy disk right after the start): once more in a minute, unless it was stopped or started since. */
+function retryLater(p) {
+  clearTimeout(p.countersTimer);
+  p.countersTimer = setTimeout(() => { if (procs.get(p.id) === p && !p.child && !p.restartTimer) ensureRunning(p.plugin).catch(() => { /* in its log, tried again */ }); }, countersRetryMs);
+  p.countersTimer.unref();
+}
+
 /** Make sure `plugin` runs (same version); a running older version is replaced. */
 async function ensureRunning(plugin) {
   let p = procs.get(plugin.id);
@@ -479,7 +488,14 @@ async function ensureRunning(plugin) {
   if (!p) { p = new PluginProcess(plugin); procs.set(plugin.id, p); }
   p.plugin = plugin;
   // not in the restart after a crash: the file is the same one
-  if (!p.child && !p.restartTimer) await require('./counters').ready(plugin.id);
+  if (!p.child && !p.restartTimer) {
+    try { await require('./counters').ready(plugin.id); } catch (e) {
+      if (procs.get(plugin.id) === p) retryLater(p);
+      throw e;
+    }
+    // stopped while it waited (uninstalled, its data replaced): it stays off
+    if (procs.get(plugin.id) !== p) return p;
+  }
   p.start();
   return p;
 }
@@ -532,5 +548,8 @@ function _setBackoffForTest(list) {
   if (process.env.NODE_ENV === 'test') backoff = Array.isArray(list) && list.length ? list : RESTART_BACKOFF_MS;
 }
 
-module.exports = { ensureRunning, ensureStopped, stopAll, get, info, call, oldestCall, waitRunning, execArgvFor, startTimeout, events, BOOTSTRAP, _setBackoffForTest,
+/** Tests: how long until the counters are checked again (null: as always). */
+function _setCountersRetryForTest(ms) { if (process.env.NODE_ENV === 'test') countersRetryMs = ms || COUNTERS_RETRY_MS; }
+
+module.exports = { _setCountersRetryForTest, ensureRunning, ensureStopped, stopAll, get, info, call, oldestCall, waitRunning, execArgvFor, startTimeout, events, BOOTSTRAP, _setBackoffForTest,
   PING_EVERY_MS, PING_DEAD_MS, _PluginProcess: PluginProcess, _callLabel: callLabel };

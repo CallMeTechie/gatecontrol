@@ -132,7 +132,7 @@ function exec({ sql }) {
   return {};
 }
 
-function migrate({ list }) {
+function migrate({ list, follow }) {
   const done = new Set(db.prepare('SELECT version FROM _gc_migrations').all().map((r) => r.version));
   const pending = (Array.isArray(list) ? list : []).filter((m) => !done.has(m.version)).sort((a, b) => a.version - b.version);
   for (const m of pending) {
@@ -141,12 +141,35 @@ function migrate({ list }) {
   }
   const ins = db.prepare('INSERT INTO _gc_migrations (version, name) VALUES (?, ?)');
   db.transaction(() => {
+    const kept = pending.length && db.prepare("SELECT value FROM _gc_state WHERE key = 'floor'").get();
+    // (the table of the counters is there once a table has one)
+    const before = kept && db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").get() ? db.prepare('SELECT name, seq FROM sqlite_sequence').all() : [];
     for (const m of pending) {
       try { db.exec(m.sql); } catch (e) { throw new Error(`migration ${m.version}_${m.name}: ${e.message}`); }
       ins.run(m.version, m.name);
     }
+    // tables that came or were built anew just now go on where this database does since a restore
+    if (kept) {
+      raise(kept.value, follow);
+      for (const t of before) db.prepare('UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = ?').run(t.seq, t.name);
+    }
   })();
   return { applied: pending.map((m) => m.version) };
+}
+
+/** Every AUTOINCREMENT of the plugin's tables up to `floor`, inside a transaction. → how many tables (follow: see counters) */
+function raise(floor, follow) {
+  const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 4) <> '_gc_'").all().filter((t) => /\bAUTOINCREMENT\b/i.test(t.sql || ''));
+  const had = (name) => { const r = db.prepare('SELECT seq FROM sqlite_sequence WHERE name = ?').get(name); return r ? r.seq : 0; };
+  let raised = 0;
+  for (const { name } of tables) {
+    const gaps = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(`${name}_gaps`);
+    if (!gaps && (follow || []).includes(name)) continue;
+    if (gaps && had(name) < floor) db.prepare(`INSERT INTO "${gaps.name.replace(/"/g, '""')}" (lo, hi) VALUES (?, ?)`).run(had(name), floor);
+    if (!db.prepare('UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = ?').run(floor, name).changes) db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)').run(name, floor);
+    raised++;
+  }
+  return raised;
 }
 
 /**
@@ -162,16 +185,10 @@ function counters({ due, runs, floor, follow }) {
     const mine = get('runs');
     let raised = 0;
     if (due || get('new') || mine < runs) {
-      const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 4) <> '_gc_'").all().filter((t) => /\bAUTOINCREMENT\b/i.test(t.sql || ''));
-      const had = (name) => { const r = db.prepare('SELECT seq FROM sqlite_sequence WHERE name = ?').get(name); return r ? r.seq : 0; };
-      for (const { name } of tables) {
-        const gaps = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(`${name}_gaps`);
-        if (!gaps && (follow || []).includes(name)) continue;
-        if (gaps && had(name) < floor) db.prepare(`INSERT INTO "${gaps.name.replace(/"/g, '""')}" (lo, hi) VALUES (?, ?)`).run(had(name), floor);
-        if (!db.prepare('UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = ?').run(floor, name).changes) db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)').run(name, floor);
-        raised++;
-      }
-      set.run('new', 0);
+      raised = raise(floor, follow);
+      set.run('floor', Math.max(get('floor'), floor));
+      // a new file without tables yet is still new when they come
+      if (raised) set.run('new', 0);
     }
     const now = Math.max(mine, runs) + 1;
     set.run('runs', now);

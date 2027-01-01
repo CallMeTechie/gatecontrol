@@ -179,6 +179,105 @@ describe('the counters of a plugin', () => {
     high(await add('Haustür'));
     assert.equal(JSON.parse(settings.get(KEY)).due, false);
   });
+
+  it('never started since the update, the backup is put in first: as well', async () => {
+    await asBefore();
+    await add('Garage');
+    const old = await copy();
+    const lost = await add('Haustür');
+    await stop();
+    const d = new Database(file());
+    d.exec('DROP TABLE _gc_state');
+    d.close();
+    db.prepare('DELETE FROM settings WHERE key = ?').run(KEY);
+    await restore(old);
+    high(await add('Keller'));
+    assert.equal(await press(lost), 'gone');
+  });
+
+  it('tables that come, or are built anew, with a later update of the plugin go on there as well', async () => {
+    await asBefore();
+    const db2 = (op, x) => storage.forPlugin('hello').call(op, x);
+    const migrate = (version, sql) => db2('migrate', { list: [{ version, name: 'x', sql }] });
+    const again = (t) => `CREATE TABLE anew (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT); INSERT INTO anew (id, x) SELECT id, x FROM ${t}; DROP TABLE ${t}; ALTER TABLE anew RENAME TO ${t};`;
+    await migrate(70, 'CREATE TABLE early (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT)');
+    assert.equal(await add('a', 'early'), 1, 'no restore, nothing raised');
+    await restore(await copy());
+    await migrate(71, 'CREATE TABLE later (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT)');
+    high(await add('a', 'later'));
+    let last = 0;
+    for (const x of ['a', 'b', 'c']) last = await add(x, 'early');
+    await db2('exec', { sql: `DELETE FROM early WHERE id = ${last}` });
+    await migrate(72, again('early'));
+    assert.equal(await add('d', 'early'), last + 1, 'not the number of the one that was removed');
+  });
+
+  it('a new file whose tables come only after its second start', async () => {
+    const counters = require('../src/services/plugins/counters');
+    await stop();
+    db.prepare('DELETE FROM settings WHERE key = ?').run(KEY);
+    const dir = constants.dbDir('hello');
+    fs.renameSync(dir, `${dir}.off`);
+    try {
+      const call = (op, x) => storage.forPlugin('hello').call(op, x);
+      await call('migrations', {});
+      await counters.ready('hello');
+      await counters.ready('hello');
+      await call('migrate', { list: [{ version: 1, name: 'y', sql: 'CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT)' }] });
+      await counters.ready('hello');
+      await call('exec', { sql: "INSERT INTO t (x) VALUES ('a')" });
+      high((await call('query', { sql: 'SELECT id FROM t', mode: 'all' })).rows[0].id);
+    } finally {
+      await storage.close('hello');
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.renameSync(`${dir}.off`, dir);
+    }
+    await start();
+  });
+
+  it('stopped while its counters are looked at: it stays off; not possible once: again by itself', async () => {
+    const plugin = require('../src/services/plugins/registry').get('hello');
+    const real = storage.forPlugin;
+    const inCounters = (fn) => { storage.forPlugin = (id) => { const s = real(id); return { call: (op, ...x) => (op === 'counters' ? fn(() => s.call(op, ...x)) : s.call(op, ...x)) }; }; };
+    try {
+      await stop();
+      let go;
+      const wait = new Promise((ok) => { go = ok; });
+      inCounters(async (then) => { await wait; return then(); });
+      const starting = runtime.ensureRunning(plugin);
+      await new Promise((ok) => setImmediate(ok));
+      await runtime.ensureStopped('hello');
+      go();
+      assert.equal((await starting).child, null);
+      assert.equal(runtime.get('hello'), null);
+
+      let n = 0;
+      inCounters((then) => (n++ === 0 ? Promise.reject(new Error('disk')) : then()));
+      runtime._setCountersRetryForTest(50);
+      await assert.rejects(runtime.ensureRunning(plugin), /disk/);
+      assert.equal(await runtime.waitRunning('hello'), true);
+      // stopped meanwhile: not again
+      await stop();
+      n = 0;
+      await assert.rejects(runtime.ensureRunning(plugin), /disk/);
+      await runtime.ensureStopped('hello');
+      await new Promise((ok) => setTimeout(ok, 200));
+      assert.deepEqual([n, runtime.get('hello')], [1, null]);
+    } finally { storage.forPlugin = real; runtime._setCountersRetryForTest(null); }
+    await start();
+  });
+
+  it('what is noted of the databases here is in no backup, and no backup changes it', async () => {
+    const mine = JSON.stringify({ runs: 4, due: true });
+    settings.set('plugins.counters.other', mine);
+    const b = await copy();
+    assert.deepEqual(b.data.settings.filter((s) => s.key.startsWith('plugins.counters.')), []);
+    b.data.settings.push({ key: 'plugins.counters.other', value: '{"runs":99,"due":false}' }, { key: 'plugins.counters.third', value: '{"runs":99,"due":false}' });
+    await restore(b);
+    assert.equal(settings.get('plugins.counters.other'), mine);
+    assert.equal(settings.get('plugins.counters.third', null), null);
+    assert.equal(JSON.parse(settings.get(KEY)).due, false, 'raised');
+  });
 });
 
 describe('the counters of GateControl', () => {

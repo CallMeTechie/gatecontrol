@@ -15,13 +15,18 @@ const { floor } = require('../counterFloor');
 
 // lists that devices read on from their last number, and that an older version of the plugin has without `_gaps` (dbWorker.js counters)
 const FOLLOW = { 'gatecontrol-drive': ['changes'] };
-const keyOf = (id) => `plugins.counters.${id}`;
+const KEY = 'plugins.counters.';
+const keyOf = (id) => `${KEY}${id}`;
+/** Of this server and the databases that lie here: in no backup, and a restore leaves it as it is (services/backup.js). */
+const ofHere = (key) => String(key).startsWith(KEY);
 
 const settings = () => require('../settings');
 function read(id) {
   try { const v = JSON.parse(settings().get(keyOf(id), '{}')); return { runs: Number.isSafeInteger(v.runs) ? v.runs : 0, due: v.due === true }; } catch { return { runs: 0, due: false }; }
 }
 const write = (id, v) => settings().set(keyOf(id), JSON.stringify(v));
+
+const followed = (id) => FOLLOW[id] || [];
 
 /** The database of plugin `id` is about to be replaced by one of a backup. */
 const due = (id) => write(id, { ...read(id), due: true });
@@ -35,7 +40,7 @@ async function ready(id) {
   if (!st.due && !fs.existsSync(path.join(dbDir(id), 'plugin.db'))) return;
   const registry = require('./registry');
   let r;
-  try { r = await require('./storage').forPlugin(id).call('counters', { ...st, floor: floor(), follow: FOLLOW[id] }); } catch (e) {
+  try { r = await require('./storage').forPlugin(id).call('counters', { ...st, floor: floor(), follow: followed(id) }); } catch (e) {
     registry.addLog(id, 'error', `not started: the counters of its database could not be checked (${String(e.message).slice(0, 200)}) — tried again at the next start`);
     throw e;
   }
@@ -46,4 +51,4 @@ async function ready(id) {
   }
 }
 
-module.exports = { due, forget, ready };
+module.exports = { followed, due, forget, ready, ofHere };
