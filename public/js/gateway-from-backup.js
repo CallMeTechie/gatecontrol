@@ -67,7 +67,7 @@
   function adopt(g, p) {
     return async () => {
       const then = p.on_trial ? 'gfb.uplink.trial' : p.runs ? `gfb.${p.kind}.then_on` : `gfb.${p.kind}.then_off`;
-      if (!await D.confirm({ title: t('gfb.ask', { what: t('gfb.kind.' + p.kind) }), message: [...say(p.kind, p), t(then, { h: p.hours })], okLabel: t(p.on_trial ? 'gfb.take_trial' : 'gfb.take') })) return;
+      if (!await D.confirm({ title: t('gfb.ask', { what: t('gfb.kind.' + p.kind) }), message: [...say(p.kind, p), t(then, { h: p.hours }), ...(p.on_trial && p.changes.some((c) => ['every', 'limit', 'limit_none'].includes(c.key)) ? [t('gfb.uplink.at_once')] : [])], okLabel: t(p.on_trial ? 'gfb.take_trial' : 'gfb.take') })) return;
       const r = await U.api('POST', url(g.peer_id, '/' + p.kind));
       if (!r.trial) U.toast(t('gfb.taken'));
       reload();

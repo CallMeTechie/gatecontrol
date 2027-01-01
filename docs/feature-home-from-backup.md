@@ -33,6 +33,7 @@ Sitzung der Verwaltung:
 Passt etwas nicht mehr, steht es in `cannot` und lässt sich nicht übernehmen (`409 cannot`): `other_gateway`,
 `not_seen`, `other_net`, `gateway_gone`, `not_in_home`, `on_backup_line`, `refused`.
 
-Die Notleitung läuft auf Probe ([feature-net-trial.md](feature-net-trial.md)), solange sie eingeschaltet ist.
+Die Notleitung läuft auf Probe ([feature-net-trial.md](feature-net-trial.md)), solange sie eingeschaltet ist:
+Router und Adresse. Prüfabstand und Datenmenge gelten sofort und bleiben auch nach dem Zurückstellen.
 Adressvergabe und Haus-Failover nicht: Geräte behalten eine Adresse viele Stunden, das Zurückstellen auf dem
 Server holt sie nicht zurück. Der Partner des Ausfallschutzes wird nur genannt.

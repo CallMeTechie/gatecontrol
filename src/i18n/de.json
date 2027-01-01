@@ -14649,6 +14649,7 @@
   "gfb.uplink.limit": "Datenmenge: {{n}} MB im Monat.",
   "gfb.uplink.limit_none": "Datenmenge: ohne Grenze.",
   "gfb.uplink.trial": "Router und Adresse gelten erst drei Minuten auf Probe. Drückst du in dieser Zeit nicht „Passt so“, stellt GateControl von selbst zurück.",
+  "gfb.uplink.at_once": "Prüfabstand und Datenmenge gelten sofort. Sie bleiben auch, wenn die Probe zurückgestellt wird.",
   "gfb.uplink.then_on": "Die Notleitung bleibt an.",
   "gfb.uplink.then_off": "Die Notleitung bleibt aus, bis du sie hier einschaltest.",
   "gfb.cannot.other_gateway": "Geht nicht: {{names}} vergibt in diesem Heimnetz schon die Adressen.",

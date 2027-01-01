@@ -14649,6 +14649,7 @@
   "gfb.uplink.limit": "Data: {{n}} MB a month.",
   "gfb.uplink.limit_none": "Data: no limit.",
   "gfb.uplink.trial": "Router and address hold for three minutes on trial. Unless you press “Works for me” in that time, GateControl puts them back by itself.",
+  "gfb.uplink.at_once": "How often it is checked and the data limit hold at once. They stay even when the trial is put back.",
   "gfb.uplink.then_on": "The backup line stays on.",
   "gfb.uplink.then_off": "The backup line stays off until you switch it on here.",
   "gfb.cannot.other_gateway": "Not possible: {{names}} hands out the addresses of this home network already.",

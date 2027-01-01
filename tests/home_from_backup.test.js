@@ -103,6 +103,8 @@ describe('from a backup, decided at the gateway', () => {
       if (end === 'keep') trials.gatewayHas(a);
       const e = await agent.post(`/api/v1/net-trial/${r.body.trial}/${end}`).set('X-CSRF-Token', csrf).send({});
       assert.equal(e.status, 200, JSON.stringify(e.body));
+      // the limit is not on trial: it holds at once and stays
+      assert.equal(features.get(a).uplink.limitMb, 700);
       assert.equal(features.get(a).uplink.router, end === 'keep' ? '198.51.100.1' : '203.0.113.1');
       assert.equal(!!part(a, 'uplink'), end === 'return');
     }
