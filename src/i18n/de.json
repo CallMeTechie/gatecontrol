@@ -9108,6 +9108,8 @@
   "plugins.perm.bridges_on": "Das Plugin darf die Brücken zu anderen Messengern (zuerst WhatsApp) ein- und ausschalten lassen und für eine angemeldete Person deren eigenes Konto verknüpfen und trennen. Zugangsdaten und Sitzungsschlüssel der Brücken sieht es nie.",
   "plugins.perm.vpn_dns": "DNS der VPN-Geräte filtern",
   "plugins.perm.vpn_dns_on": "Das Plugin legt fest, welche Internetadressen für VPN-Geräte gesperrt sind, kann den Filter unterbrechen und sieht Zähler. Ist das Abfrageprotokoll eingeschaltet, sieht es auch, welches Gerät welche Adresse aufgerufen hat.",
+  "plugins.perm.vpn_dns_pages": "Einzelne Seiten für kurze Zeit erlauben",
+  "plugins.perm.vpn_dns_pages_on": "Das Plugin kann eine gesperrte Seite für ein VPN-Gerät eine Weile freigeben. Der Filter merkt sich dazu je Gerät zehn Minuten lang im Arbeitsspeicher, was zuletzt gesperrt wurde; sehen kann das nur die Person, der das Gerät gehört.",
   "plugins.perm.home_internet": "Internet zu Hause",
   "plugins.perm.home_internet_on": "darf das Internet einer Person im Heimnetz pausieren und Zeiten verlängern (DNS-Filter der Gateways) – im Auftrag einer angemeldeten Person",
   "plugins.perm.home_cache": "Zwischenspeicher im Heimnetz",

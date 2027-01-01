@@ -436,7 +436,7 @@ function validate(raw, opts = {}) {
   // permissions
   const p = raw.permissions == null ? {} : raw.permissions;
   if (!p || typeof p !== 'object' || Array.isArray(p)) err('permissions: invalid');
-  const perms = { network: { internet: [], homeTargets: [], localDiscovery: null, images: false }, storage: false, portal: false, users: false, notify: false, notifyPerHour: null, app: false, kiosk: false, actions: false, actionsInteractive: false, background: null, events: false, services: [], notifySink: false, publicLinks: false, devices: false, groups: null, ai: null, cloudImport: null, publicEndpoints: null, mail: null, homePresence: false, homeInternet: false, homeCache: false, print: false, radio: false, cameras: false, transcode: false, vpnDns: false, bridges: false, remote: false, profile: null, places: false, homeAlarm: false };
+  const perms = { network: { internet: [], homeTargets: [], localDiscovery: null, images: false }, storage: false, portal: false, users: false, notify: false, notifyPerHour: null, app: false, kiosk: false, actions: false, actionsInteractive: false, background: null, events: false, services: [], notifySink: false, publicLinks: false, devices: false, groups: null, ai: null, cloudImport: null, publicEndpoints: null, mail: null, homePresence: false, homeInternet: false, homeCache: false, print: false, radio: false, cameras: false, transcode: false, vpnDns: false, vpnDnsPages: false, bridges: false, remote: false, profile: null, places: false, homeAlarm: false };
   if (p && typeof p === 'object') {
     if (p.lan != null) err('permissions.lan: replaced by permissions.network.homeTargets / localDiscovery');
     const net = validateNetwork(p.network, err);
@@ -461,6 +461,8 @@ function validate(raw, opts = {}) {
     // services/homeTranscode.js); shown to administrators in the install dialog like every permission
     // vpnDns: the DNS protection of the VPN devices — what is blocked for whom, suspending it, counters and
     // (with the query log on) which device asked for which name (gc.vpnDns, services/vpnDns.js)
+    // vpnDnsPages: with vpnDns — open single pages for a device for a while; what the lists blocked on a device
+    // in the last ten minutes, for its own person only (services/vpnDnsPages.js)
     // bridges: the messenger bridges to outside messengers — state, the administrator's switch, a person's own
     // link (gc.bridges, services/bridges, docs/feature-messenger-bridges.md)
     // remote: remote access (gc.remote, services/remote) — sessions over guacd on a page of the core, a key
@@ -469,7 +471,7 @@ function validate(raw, opts = {}) {
     // plugin keeps at them ("Genutzt von"), the one-time import; hook placesChanged
     // homeAlarm: the WLAN-Wächter's alarms (hook homeAlarm, gc.homeAlarm, services/homeAlarm.js) — level, kind,
     // cause, gateway and counters only, never MAC addresses or BSSIDs
-    for (const k of ['storage', 'portal', 'users', 'app', 'kiosk', 'events', 'notifySink', 'publicLinks', 'devices', 'homePresence', 'homeInternet', 'homeCache', 'print', 'radio', 'cameras', 'transcode', 'vpnDns', 'bridges', 'remote', 'places', 'homeAlarm']) {
+    for (const k of ['storage', 'portal', 'users', 'app', 'kiosk', 'events', 'notifySink', 'publicLinks', 'devices', 'homePresence', 'homeInternet', 'homeCache', 'print', 'radio', 'cameras', 'transcode', 'vpnDns', 'vpnDnsPages', 'bridges', 'remote', 'places', 'homeAlarm']) {
       if (p[k] == null) continue;
       if (typeof p[k] !== 'boolean') err(`permissions.${k}: invalid`);
       else perms[k] = p[k];

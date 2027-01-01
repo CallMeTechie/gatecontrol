@@ -6,5 +6,5 @@
   "description": { "de": "Plugin mit gc.vpnDns (Tests).", "en": "Plugin with gc.vpnDns (tests)." },
   "gatecontrol": ">=1.0.0",
   "entry": "server/index.js",
-  "permissions": { "vpnDns": true, "app": true, "users": true }
+  "permissions": { "vpnDns": true, "vpnDnsPages": true, "app": true, "users": true }
 }

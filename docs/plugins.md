@@ -3983,7 +3983,8 @@ filtern". Without it `gc.vpnDns` does not exist and the host answers
 `blockForeignDns`, `status().foreignDns`, `devices()[].foreignDnsBlocked`)
 and `4` since 1.267.0 (profiles shared with a home network: `profile.home`,
 `homes()`; the setting `homeInternet`, `devices()[].internetPaused` /
-`.timesSuspended`, the reason `paused`, `blockedBy.pause`).
+`.timesSuspended`, the reason `paused`, `blockedBy.pause`) and `5` since the
+version after 1.409 (single pages for a while, see below).
 
 **Nothing runs without such a plugin.** The filter service is started, and the
 DNS chain claimed, only while the settings say `enabled` **and** a plugin with
@@ -4014,6 +4015,11 @@ only behind a check for it, as gatecontrol-dns 1.0.0–1.1.0 do; they never call
 | `gc.vpnDns.pauses()` | the running suspensions: `[{ scope: 'all' \| 'peer' \| 'user', id, until (ISO \| null), openEnd, since, by: { userId, name } \| null, automated }]` |
 | `gc.vpnDns.pause({ scope, id?, minutes \| until \| forever: true }, { actor }?)` | suspends the protection for all VPN devices, one device (`peer`) or all devices of a person (`user`) — `minutes` 1…10080, `until` ISO at most 7 days ahead, `forever` = until switched on again. Replaces a running suspension of the same target ("+30 Min.") → the suspension |
 | `gc.vpnDns.resume({ scope, id? }, { actor }?)` | → `true` when a suspension ended |
+| `gc.vpnDns.grant({ peerId, domain, minutes \| until, danger? }, { actor }?)` | version 5 — opens one page (the domain and everything below it) for one device, at most 36 hours → `{ id, peerId, device, userId, domain, since, until, danger, by, stronger }` (`stronger`: `'paused'` \| `'schedule'` \| `'schedule_category'` \| `null` — still blocked for now). Replaces a running one of the same domain |
+| `gc.vpnDns.endGrant({ id } \| { peerId }, { actor }?)` | version 5 → how many ended |
+| `gc.vpnDns.grants({ peerId \| userId }?)` | version 5 — the running ones. Show `domain` only to the person of the device (and a child's parents) |
+| `gc.vpnDns.checkPage(domain, { peerId })` | version 5 → `{ domain, action, reason, list, danger: true \| false \| null, denied }` (`null`: the list of dangerous pages is not loaded yet) |
+| `gc.vpnDns.recent({ peerId })` | version 5 — what the lists blocked on a device in the last ten minutes: `[{ domain, agoSeconds, list, danger }]`. **Only inside a request of the person of that device** (`ERR_FORBIDDEN` for everybody else, administrators included) |
 | `gc.vpnDns.restart({ actor }?)` | "Filter-Dienst neu starten" → `{ restarting: true, how: 'asked' \| 'killed' \| 'not_running' }`. **Administrator** |
 | `gc.vpnDns.log({ limit ≤ 500, before, peerId, userId, blockedOnly, search, since, scope }?)` | the query log, newest first: `{ entries: [{ id, at, peerId, name, type, action, reason, profileId, list, scope }], next }` (`scope` as in `test()`, version 2; `null` for older rows) (`next` → `before` of the next page); `ERR_LOG_OFF` while it is off |
 | `gc.vpnDns.clearLog({ actor }?)` | → `{ removed }` (also the counters per device). **Administrator** |
@@ -4031,6 +4037,7 @@ only behind a check for it, as gatecontrol-dns 1.0.0–1.1.0 do; they never call
   log: { enabled: false, retentionDays: 7 },
   excluded: [peerId],               // devices that are never filtered
   blockForeignDns: false,           // "Fremden DNS und DoT sperren" (version 3), see below
+  pages: { allow: true, recent: true }, // single pages for a while, remembering what was just blocked (version 5)
   homeInternet: true,               // "Internet pausieren" / "Zeit verlängern" of a person also hold for their VPN devices (version 4)
   profiles: [{                      // profiles[0] is the default profile (id 'default', no members)
     id, name, lists: ['ads'], safeSearch, allow: [], deny: [],
@@ -4065,6 +4072,17 @@ long** (own devices, parents for their children, the longest duration, whether
 "until I switch it on again" is offered). The host only keeps two fixed
 rules (`ERR_FORBIDDEN`): for all devices only an administrator, and for the
 devices of an administrator nobody but an administrator or that person.
+
+**Single pages** (`grant` and the other calls of version 5) need
+`"vpnDnsPages": true` next to `vpnDns`; the install dialog names it on its own.
+As with `pause`, the plugin decides who may open what for whom. Fixed in the
+host: no public endings (`ERR_PAGE_SUFFIX`); a page on the list of dangerous
+ones only by an administrator for a device of their own, with `danger: true`
+and for at most 15 minutes (`ERR_PAGE_DANGER`); a page on "Immer gesperrt" only
+by an administrator (`ERR_PAGE_DENIED`); a device without a person or of an
+administrator as above; ten per device (`ERR_PAGE_LIMIT`). `ERR_PAGES_OFF`:
+switched off in the settings.
+
 "Parent" is not a host role: the family plugin mirrors the family as a person
 group of kind `family` with the roles `parent` / `child` — read it with
 `permissions.groups: "read"` (`gc.groups.list` / `members`).

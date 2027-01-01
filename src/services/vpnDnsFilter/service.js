@@ -44,7 +44,7 @@ const net = require('node:net');
 const path = require('node:path');
 const core = require('./dnsfilter-core');
 
-const { wire, Policy, Resolver, ResponseCache, Upstream, DnsListener, DnsStats, ListManager, cleanDomain, routerQuery, fetchList, isLoopback } = core;
+const { wire, Policy, Resolver, ResponseCache, Upstream, DnsListener, DnsStats, ListManager, cleanDomain, routerQuery, fetchList, isLoopback, Grants, RecentBlocked } = core;
 const { hasHash } = require('./dnsfilter-core/domainSet');
 const { TYPE, RCODE } = wire;
 const { hash53, suffixes, PatternSet } = core;
@@ -176,6 +176,7 @@ function sanitize(raw) {
     port: Number.isInteger(port) && port >= 1 && port <= 65535 && port !== 53 ? port : DEFAULT_PORT,
     tz: typeof r.tz === 'string' && r.tz.length <= 64 ? r.tz : null,
     logQueries: r.logQueries === true,
+    recent: r.recent === true,
     blockResponse: r.blockResponse === 'nxdomain' ? 'nxdomain' : 'zero',
     upstream: {
       provider: typeof up.provider === 'string' ? up.provider : 'quad9',
@@ -185,7 +186,10 @@ function sanitize(raw) {
     plain: arr(r.plain).map(plainTarget).filter(Boolean).slice(0, 4),
     internal: new Set(strings(r.internal, 20000)),
     // pauses / extensions: "Internet aus bis" / "Zeiten ausgesetzt bis" of a person (homeInternet.js), as device keys
-    policy: { alwaysAllow: strings(pol.alwaysAllow, 2000), lists, categories, profiles, defaultProfile: null, pauses: untilEntries(pol.pauses), extensions: untilEntries(pol.extensions) },
+    policy: { alwaysAllow: strings(pol.alwaysAllow, 2000), lists, categories, profiles, defaultProfile: null, pauses: untilEntries(pol.pauses), extensions: untilEntries(pol.extensions), danger: Array.isArray(pol.danger) ? strings(pol.danger, 32) : null },
+    // single pages opened for a device for a while (services/vpnDnsPages.js)
+    grants: arr(pol.grants).slice(0, 2048).filter((g) => g && typeof g.pattern === 'string' && Number.isFinite(g.from) && Number.isFinite(g.until))
+      .map((g) => ({ clients: strings(g.clients, 16), pattern: g.pattern, from: g.from, until: g.until, overDeny: g.overDeny === true, overDanger: g.overDanger === true })),
     // "Immer erlaubt" / "Immer gesperrt" of the whole protection. They are part
     // of every profile's allow/deny already; kept apart as well so an answer
     // can say whether an entry holds for everybody or only in the profile.
@@ -212,7 +216,7 @@ class FilterService {
    * @param fetch     list download (tests)
    * @param onExit    called for the control command `exit`
    */
-  constructor({ stateDir, logger = null, now = Date.now, fetch = null, onExit = () => {}, watchMs = WATCH_MS, listsMs = LISTS_MS, readyMaxMs = READY_MAX_MS }) {
+  constructor({ stateDir, logger = null, now = Date.now, mono = undefined, fetch = null, onExit = () => {}, watchMs = WATCH_MS, listsMs = LISTS_MS, readyMaxMs = READY_MAX_MS }) {
     Object.assign(this, { stateDir, now, onExit, watchMs, listsMs, readyMaxMs });
     this.logger = logger || { info() {}, warn() {}, debug() {} };
     this.cfg = sanitize(null);
@@ -226,6 +230,8 @@ class FilterService {
     this.logQueue = [];
     this.cache = new ResponseCache({ now });
     this.realStats = new DnsStats({ now });
+    this.grants = new Grants({ now, mono });
+    this.recent = new RecentBlocked({ mono });
     this.lists = new ListManager({
       stateDir, now, logger: this.logger,
       fetch: fetch || ((u, d, o) => fetchList(u, d, { ...o, userAgent: USER_AGENT })),
@@ -245,6 +251,8 @@ class FilterService {
       now,
       cache: this.cache,
       blockResponse: () => this.cfg.blockResponse,
+      // only in this process's memory, a few names for ten minutes
+      recent: { note: (...a) => { if (this.cfg.recent) this.recent.note(...a); } },
       ecsClient: true,
       clientFor: (ip) => this._effectiveKey(ip, this.now()),
     });
@@ -307,7 +315,7 @@ class FilterService {
     try {
       this.policy = new VpnPolicy(
         { ...pol, profiles: pol.profiles.map((p) => ({ ...p, clients: [...p.clients, REP + p.id] })) },
-        { lists: this.lists.lists },
+        { lists: this.lists.lists, grants: this.grants },
         this.cfg.internal,
       );
       // Only profiles somebody is in can make an answer depend on the asker.
@@ -328,6 +336,8 @@ class FilterService {
       this.counters.reloads++;
       if (cfg.tz && process.env.TZ !== cfg.tz) process.env.TZ = cfg.tz; // the times of a profile are local times
       if (!cfg.logQueries && prev.logQueries) { this.logQueue = []; this.clientCounters.clear(); }
+      if (!cfg.recent) this.recent.clear();
+      this.grants.set(cfg.grants);
       const key = JSON.stringify([cfg.upstream, cfg.plain]);
       if (key !== this.upstreamKey) {
         if (this.upstream) this.upstream.close();
@@ -336,7 +346,7 @@ class FilterService {
         this.cache.clear();
       }
       this._rebuildPolicy();
-      const used = new Set(cfg.policy.profiles.flatMap((p) => p.lists));
+      const used = new Set([...cfg.policy.profiles.flatMap((p) => p.lists), ...(cfg.policy.danger || [])]);
       try { await this.lists.setWanted(cfg.policy.lists, used); } catch (err) { this.logger.warn({ err: err.message }, 'dnsfilter: lists'); }
       this._rebuildPolicy();
       if (this.listener.port !== cfg.port) {
@@ -504,7 +514,8 @@ class FilterService {
         const real = this._realKey(clientIp);
         const key = this._effectiveKey(clientIp, now);
         const d = this.policy.decide(q.name, key, now);
-        if (udp && d.action === 'allow' && this._dependsOnAsker(q.name, d, now)) {
+        // a page opened for one device only: neither answer must be handed to the other devices, also not the blocked one
+        if (udp && ((d.action === 'allow' && this._dependsOnAsker(q.name, d, now)) || (this.grants.byClient.size > 0 && this.grants.anyFor(q.name, now)))) {
           this.counters.tc++;
           return wire.buildResponse(q, { tc: true });
         }
@@ -570,7 +581,19 @@ class FilterService {
     if (r.category) out.category = r.category;
     if (r.safeSearch) out.safeSearch = r.safeSearch;
     if (!suspended) Object.assign(out, this._explain(name, r));
+    if (this.cfg.policy.danger) {
+      const p = this.policy.profileFor(typeof key === 'string' && key ? key : k);
+      out.danger = this.policy.dangerous(name); // null: the list is not loaded (yet)
+      out.denied = !!(p && p.denySet.matches(name));
+    }
     return out;
+  }
+
+  /** What the lists blocked on ONE device in the last minutes, newest first, without what is open by now. */
+  recentOf({ key }) {
+    if (!this.cfg.recent || typeof key !== 'string' || !key) return { error: 'recent_off' };
+    const now = this.now();
+    return { entries: this.recent.read(key).filter((e) => !this.grants.find(e.name, key, now)).map((e) => ({ ...e, danger: this.policy.dangerous(e.name) })) };
   }
 
   /** Counters since the last take (and, with the query log on, per device and the entries). */
@@ -599,6 +622,7 @@ class FilterService {
       case 'reload': await this.loadConfig(true); return this.status();
       case 'take': return this.take();
       case 'test': return this.test(req);
+      case 'recent': return this.recentOf(req);
       case 'refreshLists': return this.refreshLists();
       case 'exit': setImmediate(() => this.onExit(0)); return { exiting: true };
       default: return { error: 'unknown_op' };
@@ -652,6 +676,7 @@ class FilterService {
     await this._serveControl();
     await this.loadConfig(true);
     this._every(this.watchMs, () => this.loadConfig(false));
+    this._every(60_000, () => this.recent.prune());
     this._every(this.listsMs, () => (this.cfg.enabled ? this._refreshLists() : null));
     this._every(LISTEN_RETRY_MS, async () => {
       if (this.cfg.enabled && this.listen.state !== 'running') this.listen = await this.listener.reconcile();

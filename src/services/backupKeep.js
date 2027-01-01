@@ -46,7 +46,7 @@ const TABLES = Object.freeze({
   adds: ['domains', 'egress_routes', 'gateway_pool_members', 'gateway_pools'],
   // ends with a restore, also for those that stay: sign-ins, codes that wait, what somebody sent in or printed, and public links of
   // plugins: their data comes from the file, and a number may mean something else in it
-  goes: ['assistant_conversations', 'assistant_runs', 'client_enrollment_codes', 'client_service_keys', 'device_locations', 'directory_runs', 'directory_sync_state', 'gateway_pairing_codes', 'household_sessions', 'kiosk_devices', 'kiosk_pair_codes', 'mcp_agents',
+  goes: ['assistant_conversations', 'assistant_runs', 'client_enrollment_codes', 'client_service_keys', 'device_locations', 'directory_runs', 'directory_sync_state', 'dns_grants', 'gateway_pairing_codes', 'household_sessions', 'kiosk_devices', 'kiosk_pair_codes', 'mcp_agents',
     'mcp_factors', 'peer_endpoints_seen', 'plugin_action_runs', 'plugin_public_link_events', 'plugin_public_link_files', 'plugin_public_link_uploads', 'plugin_public_links', 'portal_pin_failures', 'print_jobs', 'portal_tickets', 'print_ocr', 'print_scans', 'rdp_sessions', 'route_app_tickets', 'route_auth_otp', 'route_auth_sessions', 'support_bundles', 'user_invites'],
   // in no file, and not touched: names others by their number, if at all. What Claude Code had for a while (mcp_grants) ends with a
   // restore (services/mcp beforeRestore), its row stays to be read; mcp_device_since is kept by triggers

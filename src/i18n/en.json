@@ -9108,6 +9108,8 @@
   "plugins.perm.bridges_on": "The plugin may have the bridges to other messengers (WhatsApp first) switched on and off, and link and unlink a signed-in person’s own account. It never sees the bridges’ credentials or session keys.",
   "plugins.perm.vpn_dns": "Filter the DNS of VPN devices",
   "plugins.perm.vpn_dns_on": "The plugin decides which internet addresses are blocked for VPN devices, can suspend the filter and sees counters. With the query log switched on it also sees which device asked for which address.",
+  "plugins.perm.vpn_dns_pages": "Allow single pages for a short time",
+  "plugins.perm.vpn_dns_pages_on": "The plugin can open a blocked page for one VPN device for a while. For this the filter remembers in memory for ten minutes what was last blocked on each device; only the person the device belongs to can see it.",
   "plugins.perm.home_internet": "Internet at home",
   "plugins.perm.home_internet_on": "may pause the internet of a person in the home network and extend times (the gateways’ DNS filter) – on behalf of a signed-in person",
   "plugins.perm.home_cache": "Home cache",

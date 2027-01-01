@@ -223,6 +223,7 @@ function normalize(raw) {
   if (!profiles.length) profiles.push(defaultProfile());
   const log = r.log && typeof r.log === 'object' ? r.log : {};
   const days = Number(log.retentionDays);
+  const pages = r.pages && typeof r.pages === 'object' ? r.pages : {};
   return {
     enabled: bool(r.enabled, false),
     upstream: { provider, url: provider === 'custom' ? url : null, fallbackRouter: bool(up.fallbackRouter, true) },
@@ -233,6 +234,7 @@ function normalize(raw) {
     excluded: ints(r.excluded, LIMITS.excluded),
     blockForeignDns: bool(r.blockForeignDns, false),
     homeInternet: bool(r.homeInternet, true),
+    pages: { allow: bool(pages.allow, true), recent: bool(pages.recent, true) },
     profiles,
   };
 }
@@ -393,6 +395,13 @@ function validate(patch, before) {
           out.log.retentionDays = val;
         } else throw invalid(`log.${f}: unknown`, { field: `log.${f}` });
       }
+    } else if (k === 'pages') {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw invalid('pages: object', { field: k });
+      for (const [f, val] of Object.entries(v)) {
+        if (f !== 'allow' && f !== 'recent') throw invalid(`pages.${f}: unknown`, { field: `pages.${f}` });
+        if (typeof val !== 'boolean') throw invalid(`pages.${f} must be true or false`, { field: `pages.${f}` });
+        out.pages[f] = val;
+      }
     } else if (k === 'excluded') {
       if (!Array.isArray(v) || v.length > LIMITS.excluded || !v.every((x) => Number.isSafeInteger(x) && x > 0)) throw invalid(`excluded: up to ${LIMITS.excluded} device ids`, { field: k });
       const ids = [...new Set(v)].sort((a, c) => a - c);
@@ -488,6 +497,7 @@ function set(patch, ctx = {}) {
   if (before.log.enabled && !after.log.enabled) clearLog({ silent: true });
   // switched off for good: a suspension "until I switch it on again" must not wait for the next time it is on
   if (before.enabled && !after.enabled) db().prepare('DELETE FROM vpn_dns_pauses').run();
+  if (!after.enabled || !after.pages.allow) require('./vpnDnsPages').endAll();
   audit('vpn_dns_changed', `DNS protection settings changed (${keys.join(', ')})`, { changed: keys, enabled: after.enabled }, ctx);
   reconcile();
   refreshSoon();
@@ -795,6 +805,8 @@ function internalNames() {
 }
 
 function filterConfig(s = get(), now = Date.now()) {
+  const pages = require('./vpnDnsPages');
+  const on = pages.on(s);
   const devices = resolve(s);
   const clients = {};
   const members = new Map(s.profiles.map((p) => [p.id, []]));
@@ -803,7 +815,7 @@ function filterConfig(s = get(), now = Date.now()) {
     clients[d.ip] = keyOf(d.peerId);
     if (members.has(d.profileId)) members.get(d.profileId).push(keyOf(d.peerId));
   }
-  const used = new Set();
+  const used = new Set(on.allow ? pages.DANGER : []);
   const profiles = s.profiles.map((p) => {
     p.lists.forEach((l) => used.add(l));
     return {
@@ -827,6 +839,7 @@ function filterConfig(s = get(), now = Date.now()) {
     port: filterPort(),
     tz,
     logQueries: s.log.enabled,
+    recent: on.recent,
     blockResponse: s.blockResponse,
     upstream: { provider: s.upstream.provider, url: s.upstream.url, fallbackRouter: s.upstream.fallbackRouter },
     plain: (process.env.GC_DNSMASQ_UPSTREAMS || '1.1.1.1,8.8.8.8').split(',').map((x) => x.trim()).filter(Boolean),
@@ -834,6 +847,8 @@ function filterConfig(s = get(), now = Date.now()) {
     policy: {
       alwaysAllow: [], lists, categories, profiles, globalAllow: s.allow.slice(), globalDeny: s.deny.slice(),
       pauses: homeEntries(home.pause, devices), extensions: homeEntries(home.extend, devices),
+      // single pages opened for a device for a while, and the lists that stay stronger (vpnDnsPages.js)
+      ...(on.allow ? { grants: pages.entries(s, now), danger: pages.DANGER.slice() } : {}),
     },
     clients,
     suspended: suspended(devices, now),
@@ -1011,7 +1026,7 @@ function tick(now = Date.now()) {
       if (!run.down) { run.down = true; outage(true); }
     }
     try {
-      const ended = sweepPauses(now);
+      const ended = sweepPauses(now) + require('./vpnDnsPages').sweep(now);
       if (ended || now - run.configAt >= CONFIG_EVERY_MS) writeConfig(now);
     } catch (e) { logger.warn({ err: e.message }, 'vpn dns: config not written'); }
     const every = get().log.enabled ? TAKE_LOG_EVERY_MS : TAKE_EVERY_MS;
@@ -1410,6 +1425,7 @@ async function test(domain, who = {}) {
     // an own entry: for everybody ('all') or only in the profile ('profile'); the entry (of a list, of the own
     // entries, of a category) that hit: { entry: 'tiktok.com', kind: 'domain' | 'subdomains' | 'exact' }
     scope: r.scope || null, match: r.match && typeof r.match.entry === 'string' ? { entry: r.match.entry, kind: r.match.kind } : null,
+    ...(r.danger === undefined ? {} : { danger: r.danger }), // on a list of dangerous pages, whatever the profile uses (null: not loaded yet)
     profile: prof ? { id: prof.id, name: prof.name } : null,
     device: dev ? { peerId: dev.peerId, name: dev.name, state: dev.state } : null,
     filtered: !dev || dev.state === 'filtered',
@@ -1545,6 +1561,6 @@ module.exports = {
   resolve, profileOfUser, filterConfig, internalNames,
   pause, resume, pauses, sweepPauses, suspended,
   status, devices, lists, stats, test, log, clearLog, catalog: catalogView, refreshLists, restart, notice, clientInfo, clientPlugin, installedPlugin, BLOCK_KINDS,
-  homeInternetOf, homeInternetChanged, homeChanged, homes, stored, SHARED, reconcile, pluginsChanged, refreshSoon, tick, start, stop, firewallWant, syncFirewall, networkChanged, ingest, retention, control, dir, filterPort, writeConfig,
+  homeInternetOf, homeInternetChanged, homeChanged, homes, stored, SHARED, reconcile, pluginsChanged, refreshSoon, refreshNow, audit, tick, start, stop, firewallWant, syncFirewall, networkChanged, ingest, retention, control, dir, filterPort, writeConfig,
   _run: run, _resetForTest, _hookMs: null,
 };

@@ -96,6 +96,39 @@ domains are always kept (`vpn_dns_stats_day`). Per device and per query only
 while the query log is on (`vpn_dns_peer_day`, `vpn_dns_log`; off by default,
 retention 7 days by default, deleted when switched off).
 
+## One page for a while ("Diese Seite eine Stunde erlauben")
+
+`services/vpnDnsPages.js`, table `dns_grants` (migration 203), plugin API
+`gc.vpnDns.grant / endGrant / grants / checkPage / recent` (docs/plugins.md).
+Needs a plugin with `permissions.vpnDnsPages`; switched off with the setting
+`pages.allow`.
+
+- **What.** One domain with everything below it is opened for ONE device until
+  a time (at most 36 hours). The rest of the protection stays on. No public
+  endings (`com`, `co.uk`, `github.io` — Public Suffix List, package `tldts`),
+  at most ten pages per device at a time.
+- **Pauses and times stay stronger.** A grant is a step of its own in the
+  engine, after both — never an entry of `allow`, which would undo them.
+- **Dangerous pages** (`DANGER`: the list `malware`, loaded even when no profile
+  uses it). Only an administrator opens one, for a device of their own, for at
+  most 15 minutes. Below an opened domain they stay blocked. While the list is
+  not loaded nothing can be opened, and opened pages are blocked again.
+- **"Immer gesperrt"** only gives way to an administrator.
+- **The end** also hangs on the monotonic clock: a clock that is set back does
+  not make a grant longer. Answers of a grant live 60 s at most. A grant ends
+  when the device gets another person. It survives a restart, not a restore.
+- **dnsmasq** merges identical UDP queries of several devices. While any device
+  has a grant for a name, every UDP answer for it is only "truncated", the
+  blocked one too, so that nobody gets the answer meant for another device.
+- **Recently blocked.** The filter service keeps the last 30 names the lists
+  blocked per device for ten minutes, in memory only. The host hands them out
+  only while the person of that device has a request in flight: no parent, no
+  administrator, no background job can read them. Off with `pages.recent`.
+- **Activity log:** person, device and end, never the page. Only a dangerous
+  page is named.
+
+Tests: `tests/vpn_dns_pages.test.js`.
+
 ## Outage
 
 `dnsChain` reports `fallback` / back to `vpnfilter` → activity entries

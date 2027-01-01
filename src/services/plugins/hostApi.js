@@ -1661,7 +1661,9 @@ function internetCall(plugin, op, args) {
 
 const VPN_DNS_READ = new Set(['status', 'catalog', 'get', 'devices', 'lists', 'stats', 'test', 'pauses', 'log', 'homes']);
 const VPN_DNS_ADMIN = new Set(['set', 'restart', 'clearLog', 'refreshLists']);
-const VPN_DNS_CODES = new Set(['ERR_INVALID', 'ERR_NOT_FOUND', 'ERR_FORBIDDEN', 'ERR_NOT_PERSON', 'ERR_UNAVAILABLE', 'ERR_LOG_OFF', 'ERR_NOT_FILTERING']);
+const VPN_DNS_CODES = new Set(['ERR_INVALID', 'ERR_NOT_FOUND', 'ERR_FORBIDDEN', 'ERR_NOT_PERSON', 'ERR_UNAVAILABLE', 'ERR_LOG_OFF', 'ERR_NOT_FILTERING',
+  'ERR_PAGES_OFF', 'ERR_PAGE_SUFFIX', 'ERR_PAGE_DANGER', 'ERR_PAGE_DENIED', 'ERR_PAGE_LIMIT']);
+const VPN_DNS_PAGES = new Set(['grants', 'checkPage', 'recent', 'grant', 'endGrant']);
 
 /** { pluginId, actor: { id, name, role }, automated } of a changing gc.vpnDns call. */
 function vpnDnsActor(plugin, args) {
@@ -1685,7 +1687,14 @@ async function vpnDnsCall(plugin, op, args) {
   need(plugin.manifest.permissions && plugin.manifest.permissions.vpnDns === true, 'ERR_VPN_DNS_DENIED', 'this plugin has no vpnDns permission');
   const vd = require('../vpnDns');
   const a = args && typeof args === 'object' ? args : {};
+  const pages = require('../vpnDnsPages');
+  need(!VPN_DNS_PAGES.has(op) || plugin.manifest.permissions.vpnDnsPages === true, 'ERR_VPN_DNS_DENIED', 'this plugin has no vpnDnsPages permission');
+  const who = a.who && typeof a.who === 'object' ? a.who : {};
   try {
+    if (op === 'grants') return pages.list(who);
+    if (op === 'checkPage') return await pages.check(a.domain, who);
+    // only for the person of the device, and only while that person is asking
+    if (op === 'recent') return await pages.recent(who, (userId) => require('./personContext').has(plugin.id, userId));
     if (VPN_DNS_READ.has(op)) {
       if (op === 'status') return vd.status();
       if (op === 'catalog') return vd.catalog();
@@ -1708,6 +1717,8 @@ async function vpnDnsCall(plugin, op, args) {
     }
     if (op === 'pause') return vd.pause(a.target, ctx);
     if (op === 'resume') return vd.resume(a.target, ctx);
+    if (op === 'grant') return await pages.grant(a.target, ctx);
+    if (op === 'endGrant') return pages.end(a.target, ctx);
   } catch (e) {
     if (e && VPN_DNS_CODES.has(e.code)) throw new HostApiError(e.code, e.message);
     throw e;
@@ -2962,6 +2973,7 @@ async function handle(plugin, api, args, ctx) {
     case 'vpnDns.status': case 'vpnDns.catalog': case 'vpnDns.get': case 'vpnDns.set': case 'vpnDns.devices': case 'vpnDns.lists':
     case 'vpnDns.refreshLists': case 'vpnDns.stats': case 'vpnDns.test': case 'vpnDns.pauses': case 'vpnDns.pause': case 'vpnDns.resume':
     case 'vpnDns.restart': case 'vpnDns.log': case 'vpnDns.clearLog': case 'vpnDns.homes':
+    case 'vpnDns.grants': case 'vpnDns.checkPage': case 'vpnDns.recent': case 'vpnDns.grant': case 'vpnDns.endGrant':
       return vpnDnsCall(plugin, api.slice('vpnDns.'.length), args);
     // messenger bridges (permissions.bridges, services/bridges)
     case 'bridges.status': case 'bridges.configure': case 'bridges.login.flows': case 'bridges.login.start': case 'bridges.login.step':
