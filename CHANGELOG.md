@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.392.0] — 2027-01-01
+
+### Features
+- Alle Adressen eines Gateways im Heimnetz zählen (#765)
+
+---
+
 ## [1.391.0] — 2027-01-01
 
 ### Features
