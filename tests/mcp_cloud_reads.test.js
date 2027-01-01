@@ -32,11 +32,11 @@ describe('sections', () => {
   it('what tells of people, sign-in, protection, keys, places or files is in none', () => {
     const areas = new Set(cloud.NAMES.flatMap((s) => cloud.SECTIONS[s]).map((id) => id.split('.')[0]));
     for (const a of ['people', 'directories', 'groups', 'security', 'waf', 'notices', 'storage', 'ai', 'edge', 'network']) assert.ok(!areas.has(a), a);
-    for (const id of ['status.security', 'routes.sign_in', 'routes.guest_links', 'gateways.locations', 'gateways.ssh_key', 'gateways.ssh_state', 'peers.keys', 'plugins.settings', 'plugins.public_links', 'home.cameras', 'home.devices', 'settings.ip_block', 'settings.security', 'settings.mail', 'settings.webhooks']) assert.equal(cloud.sectionOf(id), null, id);
+    for (const id of ['status.security', 'routes.sign_in', 'routes.guest_links', 'routes.access_rules', 'gateways.locations', 'gateways.ssh_key', 'gateways.ssh_state', 'peers.keys', 'plugins.settings', 'plugins.public_links', 'home.cameras', 'home.devices', 'settings.ip_block', 'settings.security', 'settings.mail', 'settings.webhooks']) assert.equal(cloud.sectionOf(id), null, id);
   });
 
   it('no answer has a field for a person, an address of theirs or a place', () => {
-    const PERSON = /^(?:owner|ownerName|owner_name|user|users|user_id|userId|username|user_name|person|people|email|mail|acl_peers|location|city|country|endpoint|mac|ssid|sensors|zigbeeDevices)$/;
+    const PERSON = /^(?:owner|ownerName|owner_name|user|users|user_id|userId|username|user_name|person|people|email|mail|acl_peers|group_ids|user_ids|by|serverIp|serverIpv6|resolved_ip|cameras|location|city|country|endpoint|mac|ssid|sensors|zigbeeDevices)$/;
     const keys = (o) => (o === null || typeof o !== 'object' ? [] : Array.isArray(o) ? o.flatMap(keys) : Object.entries(o).flatMap(([k, v]) => [k, ...keys(v)]));
     for (const s of cloud.NAMES) {
       for (const id of cloud.SECTIONS[s]) {
@@ -92,6 +92,21 @@ describe('looking something up', () => {
     x = v();
     assert.deepEqual(cloud.trim('status.problems', x, ['state', 'addresses']), []);
     assert.deepEqual(x, v());
+  });
+
+  it('what was laid by of a long answer goes with the section it came from', async () => {
+    const a = connect(['state', 'addresses']);
+    const parts = require('../src/services/mcp/parts');
+    const key = `status.problems ${store.canonical(undefined)} de`;
+    parts.keep(a.id, key, 'x'.repeat(90000));
+    assert.ok(parts.find(a.id, key));
+    await kim.put(`${B}/accesses/${a.id}`, { sees: ['state'] }).expect(200);
+    assert.equal(parts.find(a.id, key), null);
+  });
+
+  it('the log names no web address while that section is off', () => {
+    const v = () => ({ entries: [{ msg: 'x', fields: { domain: 'a.example.com', code: 1 } }] });
+    for (const [sees, left] of [[['state'], { code: 1 }], [['state', 'addresses'], { domain: 'a.example.com', code: 1 }]]) { const x = v(); cloud.trim('logs.server', x, sees); assert.deepEqual(x.entries[0].fields, left); }
   });
 
   it('200 an hour, not 600', async () => {

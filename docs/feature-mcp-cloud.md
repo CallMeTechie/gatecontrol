@@ -40,7 +40,8 @@ Der Bereich `read` bleibt für diesen Zugang aus. An seine Stelle treten fünf A
 | `plugins` | welche Plugins es gibt und ob sie laufen |
 
 - **Von Hand zugeordnet** (`cloud.SECTIONS`). Eine neue Funktion im Verzeichnis gibt es hier erst, wenn jemand sie einträgt. Personen, Anmeldung, Schutz, Schlüssel, Speicherziele, Orte, Kameras und die Einstellungen von Plugins stehen in keinem Abschnitt.
-- **Weniger in den Antworten** (`cloud.trim`): Wer eine Webadresse öffnen darf, die Adresse des Servers im Internet, Standorte, Sensoren und Lampen fehlen. Störungen nennen die Webadresse nur, wenn auch `addresses` erlaubt ist.
+- **Weniger in den Antworten** (`cloud.trim`): Wer eine Webadresse wann öffnen darf, die Adressen des Servers im Internet, Standorte, Kameras, Sensoren und Lampen fehlen, ebenso, wer den DNS-Schutz angehalten hat. Störungen und das Server-Protokoll nennen die Webadresse nur, wenn auch `addresses` erlaubt ist.
+- **Geht ein Abschnitt weg**, sind auch die aufgehobenen Teile langer Antworten weg.
 - **Wer gerade online ist**, fehlt bei allen Geräten, die einer Person gehören, auch bei denen der Person selbst.
 - **Protokolltexte** durchlaufen dieselben Filter wie im VPN. Ein Name, der im Satz steht, bleibt stehen.
 - Höchstens 200 Abfragen je Stunde (im VPN 600).

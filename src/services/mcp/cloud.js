@@ -9,7 +9,7 @@ const { McpError } = require('./errors');
 const SECTIONS = Object.freeze({
   state: ['status.figures', 'status.problems', 'status.updates', 'system.load', 'system.auto_update', 'system.dns', 'system.dns_protection', 'system.whats_new', 'webserver.status',
     'backups.automatic', 'backups.list', 'logs.all', 'logs.errors', 'logs.figures', 'logs.server', 'logs.sources'],
-  addresses: ['routes.list', 'routes.get', 'routes.targets', 'routes.zones', 'routes.templates', 'routes.certificates', 'routes.access_rules', 'settings.domains', 'settings.monitoring'],
+  addresses: ['routes.list', 'routes.get', 'routes.targets', 'routes.zones', 'routes.templates', 'routes.certificates', 'settings.domains', 'settings.monitoring'],
   devices: ['peers.list', 'peers.get', 'peers.groups', 'peers.tags', 'peers.gateway_info', 'gateways.list', 'gateways.features', 'gateways.platform_check', 'gateways.platform_overview', 'gateways.releases',
     'gateways.setup_status', 'pools.list', 'pools.get', 'pools.members', 'pools.state'],
   home: ['home.cache', 'home.dhcp', 'home.house', 'home.internet', 'home.radio', 'home.uplink'],
@@ -20,16 +20,18 @@ const OF = new Map(NAMES.flatMap((s) => SECTIONS[s].map((id) => [id, s])));
 
 /** Names of fields that go, per function: which devices of people get in, addresses on the internet, places, things at home. */
 const LESS = Object.freeze({
-  'routes.get': ['acl_peers'],
-  'settings.domains': ['resolved_ip', 'serverIp'],
+  'routes.get': ['acl_peers', 'group_ids'],
+  'settings.domains': ['resolved_ip', 'serverIp', 'serverIpv6'],
+  'system.dns_protection': ['by'],
   'gateways.list': ['location'],
-  'gateways.features': ['ssh'],
+  'gateways.features': ['ssh', 'cameras'],
   'home.radio': ['sensors', 'zigbeeDevices'],
 });
 /** … and what belongs to another section, unless that is allowed as well. */
 const UNLESS = Object.freeze({
   'status.problems': [['entry', 'addresses']],
   'status.updates': [['items', 'devices'], ['updates', 'plugins']],
+  'logs.server': [['domain', 'addresses']],
 });
 
 /** The section a function belongs to, null for one that such an access never gets. */
