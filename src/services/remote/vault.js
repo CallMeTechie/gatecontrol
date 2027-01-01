@@ -200,7 +200,7 @@ function forget(pluginId) {
 // with another key keeps them; they read `readable: false` until entered again.
 
 function exportBackup() {
-  try { return db().prepare('SELECT handle, plugin_id, label, source, secret_enc, created_at, updated_at FROM remote_vault ORDER BY plugin_id, handle').all(); } catch { return null; }
+  return db().prepare('SELECT handle, plugin_id, label, source, secret_enc, created_at, updated_at FROM remote_vault ORDER BY plugin_id, handle').all();
 }
 
 /** skip(reason, name): a row that is not taken over */

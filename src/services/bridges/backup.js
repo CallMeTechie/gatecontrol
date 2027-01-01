@@ -196,6 +196,13 @@ function status() {
 
 // ─── the part of a GateControl backup ──────────────────
 
+/** Should there be a snapshot by now? It is made at night, and only while messengers are on: the first night has to be over. */
+const FIRST_NIGHT_MS = 36 * 3600000;
+function due(rooms) {
+  if (!bridges().wanted().length) return false;
+  const since = Math.min(...rooms.map((r) => Date.parse(/Z|[+-]\d\d:?\d\d$/.test(String(r.created_at)) ? r.created_at : `${String(r.created_at).replace(' ', 'T')}Z`)).filter(Number.isFinite));
+  return Date.now() - since > FIRST_NIGHT_MS;
+}
 /**
  * data.bridges of a backup (async): the master key and the rooms always (once the bridges were ever on), the snapshot
  * when there is one — as a FileBase64Value of a hard link, so a snapshot taken over meanwhile does not mix in. The
@@ -208,9 +215,10 @@ async function exportPart() {
   const { encrypt } = require('../../utils/crypto');
   const db = require('../../db/connection').getDb();
   let rooms = [];
+  let without = null; // what is missing of them, for the list of the backup
   try {
     rooms = db.prepare('SELECT r.room_id, r.ref, r.user_id, u.username AS user_name, r.network, r.kind, r.state, r.created_at, r.updated_at FROM bridge_rooms r JOIN users u ON u.id = r.user_id ORDER BY r.created_at').all();
-  } catch (err) { logger.warn({ err: err.message }, 'bridges backup: rooms not exported'); }
+  } catch (err) { without = 'the rooms could not be read'; logger.warn({ err: err.message }, 'bridges backup: rooms not exported'); }
   const part = { version: VERSION, created_at: new Date().toISOString(), master_key_enc: encrypt(key), rooms, snapshot: null };
   // stage 7b: the Telegram application id, still encrypted (never in clear in a backup)
   const tg = typeof b.telegramAppSealed === 'function' ? b.telegramAppSealed() : null;
@@ -223,8 +231,9 @@ async function exportPart() {
       fs.linkSync(encFile(), link);
       const { FileBase64Value } = require('../../utils/jsonStream');
       part.snapshot = { id: s.id, at: s.at, bytes: s.bytes, iv: s.iv, tag: s.tag, key_enc: s.key_enc, data: new FileBase64Value(link, s.bytes) };
-    } catch (err) { link = null; logger.warn({ err: err.message }, 'bridges backup: snapshot not in this backup'); }
-  }
+    } catch (err) { link = null; without = 'the snapshot could not be read'; logger.warn({ err: err.message }, 'bridges backup: snapshot not in this backup'); }
+  } else if (due(rooms)) without = 'there is no snapshot yet';
+  Object.defineProperty(part, 'without', { enumerable: false, value: without });
   Object.defineProperty(part, 'release', { enumerable: false, value: async () => { if (link) { const l = link; link = null; await fsp.rm(l, { force: true }); } } });
   return part;
 }

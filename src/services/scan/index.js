@@ -789,7 +789,7 @@ function stop() {
 
 /** Backup: the checksums released by an administrator. */
 function exportBackup() {
-  try { return db().prepare('SELECT sha256, finding, name, created_at FROM scan_exceptions').all(); } catch { return []; }
+  return db().prepare('SELECT sha256, finding, name, created_at FROM scan_exceptions').all();
 }
 function restoreBackup(list, skip = () => {}) {
   if (!Array.isArray(list)) return 0;

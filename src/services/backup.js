@@ -71,14 +71,17 @@ function pickColumns(row, cols) {
  * missing, with the reason (plugins/backup.incompleteOf).
  */
 async function collectBackup() {
-  const tables = exportTables(getDb());
-  const plugins = await exportPluginsRaw();
+  const missing = [];
+  const miss = missingParts(missing);
+  const tables = exportTables(getDb(), miss);
+  const plugins = await exportPluginsRaw(miss);
   tables.data.plugins = plugins; // filled in place: the key keeps its position in the file
   // the messenger bridges' state (services/bridges/backup.js): encrypted snapshot, master key, rooms — absent before
   // the bridges were ever switched on
-  const bridges = await exportBridges();
+  const bridges = await exportBridges(miss);
+  if (bridges && bridges.without) miss('bridges', new Error(bridges.without));
   if (bridges) tables.data.bridges = bridges;
-  const backup = { version: tables.version, created_at: tables.created_at, plugins_incomplete: incompleteOf(plugins), data: tables.data };
+  const backup = { version: tables.version, created_at: tables.created_at, plugins_incomplete: [...missing, ...incompleteOf(plugins)], data: tables.data };
   Object.defineProperty(backup, 'release', { enumerable: false, value: async () => {
     if (bridges && bridges.release) await bridges.release();
     if (plugins.release) await plugins.release();
@@ -86,9 +89,32 @@ async function collectBackup() {
   return backup;
 }
 
-async function exportBridges() {
+/**
+ * A part of GateControl itself that could not be read: in the same list as the parts of plugins, as { id: 'gc:<what>', name }. What
+ * would stop a restore, or take data away by it, stops the backup: none is better than one that only looks like one.
+ */
+function missingParts(list) {
+  return (what, err) => {
+    const { MUST } = require('./backupParts');
+    if ([...MUST, 'users', 'plugins'].includes(what)) throw Object.assign(new Error(`backup stopped: ${what} could not be read: ${err && err.message}`), { code: 'part', part: what, cause: err });
+    logger.warn({ err: err && err.message, what }, 'backup: a part could not be read and is not in it');
+    if (!list.some((x) => x.id === `gc:${what}`)) list.push(ownPart(what));
+  };
+}
+function ownPart(what) {
+  let name = what;
+  try { const T = require('./notify/text'); name = T.t(T.serverLang(), `st.bk.part.${what}`); } catch { /* the word itself */ }
+  return { id: `gc:${what}`, name, parts: [{ part: 'data', reason: 'read_error' }] };
+}
+/** … of a file, which may be from anywhere: only what there is */
+function ownPartsOf(list) {
+  const { LOST } = require('./backupParts');
+  return LOST.filter((what) => (Array.isArray(list) ? list : []).some((x) => x && x.id === `gc:${what}`)).map(ownPart);
+}
+
+async function exportBridges(miss) {
   try { return await require('./bridges/backup').exportPart(); } catch (err) {
-    logger.warn({ err: err.message }, 'backup export: messenger bridges skipped');
+    miss('bridges', err);
     return null;
   }
 }
@@ -157,9 +183,12 @@ async function checkFreeSpace(dir, need) {
  * the free space of the backup disk is checked (code NO_SPACE).
  * → { incomplete } (plugins_incomplete of the backup)
  */
-async function writeBackupFile(filepath, { mode = 0o600 } = {}) {
+async function writeBackupFile(filepath, { mode = 0o600, check = false } = {}) {
   const backup = await collectBackup();
   try {
+    // one that is made to go back with it: would it be taken?
+    const errors = check ? [...validateBackup(backup), ...validateEncryptedFields(backup.data)] : [];
+    if (errors.length) throw Object.assign(new Error(`the backup could not be put in again: ${errors.slice(0, 3).join('; ')}`), { code: 'unusable' });
     await checkFreeSpace(path.dirname(filepath), estimateSize(backup));
     await atomicWriteStreamAsync(filepath, (write) => writeBackup(write, backup, { indent: 2 }), { mode });
     return { incomplete: backup.plugins_incomplete };
@@ -245,7 +274,8 @@ function isPluginBinary(at) {
 }
 
 // All tables of the host database (sync, small); `data.plugins` is filled by collectBackup().
-function exportTables(db) {
+function exportTables(db, miss) {
+  const part = (what, run) => { try { return run(); } catch (err) { miss(what, err); return null; } };
 
   // ── peer_groups ─────────────────────────────────────────────
   const rawPeerGroups = db.prepare('SELECT * FROM peer_groups').all();
@@ -327,7 +357,7 @@ function exportTables(db) {
         return entry;
       });
     }
-  } catch { /* table may not exist in very old DBs */ }
+  } catch (err) { miss('rdp_routes', err); }
 
   // ── service_bundles (optional feature table) ────────────────
   // bundle_ref keeps the original id so routes' bundle_id can be
@@ -344,7 +374,7 @@ function exportTables(db) {
         return entry;
       });
     }
-  } catch { /* table may not exist in pre-v50 DBs */ }
+  } catch (err) { miss('service_bundles', err); }
 
   // ── users ───────────────────────────────────────────────────
   let users = [];
@@ -359,7 +389,7 @@ function exportTables(db) {
       delete entry.id;
       return entry;
     });
-  } catch (err) { logger.warn({ err: err.message }, 'backup export: users skipped'); }
+  } catch (err) { miss('users', err); }
 
   // ── user_avatars (profile pictures, docs/feature-avatars.md) ─
   // Owner by username, the picture as base64; avatar_id is kept so the
@@ -369,7 +399,7 @@ function exportTables(db) {
     userAvatars = db.prepare(`SELECT u.username AS user_name, a.avatar_id, a.mime, a.data, a.updated_at
       FROM user_avatars a JOIN users u ON u.id = a.user_id ORDER BY a.user_id`).all()
       .map(a => ({ user_name: a.user_name, avatar_id: a.avatar_id, mime: a.mime, data: Buffer.from(a.data).toString('base64'), updated_at: a.updated_at }));
-  } catch (err) { logger.warn({ err: err.message }, 'backup export: user_avatars skipped'); }
+  } catch (err) { miss('user_avatars', err); }
 
   // ── the user profile (docs/feature-user-profile.md) ─────────
   // Owner by username. A number stays encrypted with the server's key (number_enc) next to its keyed hash; codes of
@@ -382,7 +412,7 @@ function exportTables(db) {
         p.state, p.confirmed_at, p.created_at, p.updated_at FROM user_phones p JOIN users u ON u.id = p.user_id ORDER BY p.id`).all();
     userEmails = db.prepare(`SELECT u.username AS user_name, e.address, e.address_lc, e.state, e.confirmed_at, e.created_at
       FROM user_emails e JOIN users u ON u.id = e.user_id ORDER BY e.id`).all();
-  } catch (err) { logger.warn({ err: err.message }, 'backup export: user profile skipped'); }
+  } catch (err) { miss('user_profile', err); }
   // "Meine Orte" (services/places.js): with their ids — plugins keep the reference 'profile:<id>'
   let userPlaces = [];
   let userPlaceUsage = [];
@@ -390,27 +420,27 @@ function exportTables(db) {
     userPlaces = db.prepare(`SELECT p.id, u.username AS user_name, p.name, p.icon, p.lat, p.lon, p.radius_m, p.address, p.visibility, p.source, p.source_ref,
         p.created_at, p.updated_at, p.last_used_at FROM user_places p JOIN users u ON u.id = p.user_id ORDER BY p.id`).all();
     userPlaceUsage = db.prepare('SELECT place_id, plugin, kind, count, updated_at FROM user_place_usage ORDER BY place_id, plugin, kind').all();
-  } catch (err) { logger.warn({ err: err.message }, 'backup export: user places skipped'); }
+  } catch (err) { miss('user_places', err); }
 
   // ── person groups (docs/groups.md) ──────────────────────────
   // Group ids are kept (group_ref) — rdp_routes.group_ids, route group_refs
   // and plugin data refer to them. Members and invitation creators by
   // username; invitations as their SHA-256 hashes only.
-  const groupsData = exportGroups(db);
+  const groupsData = exportGroups(db, miss);
 
   // ── directory sync (docs/groups.md "Verzeichnis-Abgleich") ──
   // Connections with their id (groups' source 'directory:<id>' names it)
   // and the secret exactly as stored (encrypted with GC_ENCRYPTION_KEY);
   // links and conflicts with user_ref + username. The run log is not
   // exported.
-  const directoryData = exportDirectories(db, peerNameById);
+  const directoryData = exportDirectories(db, peerNameById, miss);
 
   // ── storage targets (docs/storage-targets.md) ──
   // With their id (plugin media areas name it) and the secret exactly as
   // stored; an SMB target through a peer / L4 route names it by peer name /
   // route domain (both get new ids on restore). The files on a target are
   // never part of the backup.
-  const storageTargets = exportStorageTargets(db, peerNameById);
+  const storageTargets = exportStorageTargets(db, peerNameById, miss);
 
   // ── api_tokens (resolve peer_id/user_id via names) ──────────
   let apiTokens = [];
@@ -427,7 +457,7 @@ function exportTables(db) {
       delete entry.user_id;
       return entry;
     });
-  } catch (err) { logger.warn({ err: err.message }, 'backup export: api_tokens skipped'); }
+  } catch (err) { miss('api_tokens', err); }
 
   // ── tags registry ───────────────────────────────────────────
   let tags = [];
@@ -435,7 +465,7 @@ function exportTables(db) {
     const tagCols = columnsOf(db, 'tags');
     const rawTags = db.prepare('SELECT * FROM tags').all();
     tags = rawTags.map(t => { const e = pickColumns(t, tagCols); delete e.id; return e; });
-  } catch (err) { logger.warn({ err: err.message }, 'backup export: tags skipped'); }
+  } catch (err) { miss('tags', err); }
 
   // ── gateway_locations (Gateway-Standorte; ids are re-made from the name) ─
   let gatewayLocations = [];
@@ -446,7 +476,7 @@ function exportTables(db) {
       gatewayLocations.push({ name: l.name, street: l.street, postal_code: l.postal_code, city: l.city, country: l.country,
         created_at: l.created_at, updated_at: l.updated_at });
     }
-  } catch (err) { logger.warn({ err: err.message }, 'backup export: gateway_locations skipped'); }
+  } catch (err) { miss('gateway_locations', err); }
 
   // ── gateway_meta (resolve peer_id → peer_name, location_id → location_name) ─
   let gatewayMeta = [];
@@ -465,7 +495,7 @@ function exportTables(db) {
       }
       return entry;
     });
-  } catch (err) { logger.warn({ err: err.message }, 'backup export: gateway_meta skipped'); }
+  } catch (err) { miss('gateway_meta', err); }
 
   // ── settings / webhooks / route_auth (unchanged) ────────────
   // of a network change on trial the values before it: nobody has said yet that it works (services/netTrial.js)
@@ -520,13 +550,13 @@ function exportTables(db) {
       directory_conflicts: directoryData.conflicts,
       storage_targets: storageTargets,
       // AI service (services/ai/): providers with their keys encrypted as stored, the plugin policy
-      ai: require('./ai').exportBackup(),
+      ai: part('ai', () => require('./ai').exportBackup()),
       // key vault of gc.remote (services/remote/vault.js): handles of the plugin "Fernzugriff", ciphertext as stored
-      remote_vault: require('./remote/vault').exportBackup(),
+      remote_vault: part('remote_vault', () => require('./remote/vault').exportBackup()),
       // pinned SSH host keys of gc.remote (stage 3): a restore trusts no key anew
-      remote_host_keys: require('./remote/hostKeys').exportBackup(),
+      remote_host_keys: part('remote_host_keys', () => require('./remote/hostKeys').exportBackup()),
       // where lines of the GateControl SSH key stand (services/gatewaySsh/lines.js): addresses, accounts, fingerprints — no key
-      core_key_lines: require('./gatewaySsh/lines').exportBackup(),
+      core_key_lines: part('core_key_lines', () => require('./gatewaySsh/lines').exportBackup()),
       api_tokens: apiTokens,
       tags,
       gateway_locations: gatewayLocations,
@@ -539,20 +569,20 @@ function exportTables(db) {
       route_auth: routeAuth,
       empty_lists: 'nobody', // what an access list without a device means in this file (emptyLists.asBefore)
       plugins: null, // collectBackup()
-      builtin_integrations: exportBuiltin(db),
+      builtin_integrations: exportBuiltin(db, miss),
       // Einstellungen › Sicherheit: bans set by hand (the automatic ones are
       // short-lived) and the "Ist Absicht" confirmations of routes; the
       // settings of these pages are settings rows above.
-      security: exportSecurity(),
+      security: exportSecurity(miss),
     },
   };
 }
 
-function exportSecurity() {
+function exportSecurity(miss) {
   const out = {};
-  try { out.ip_blocks_manual = require('./ipBlock').exportBackup(); } catch (err) { logger.warn({ err: err.message }, 'backup export: ip blocks skipped'); }
-  try { out.route_guard_acks = require('./routeGuard').exportBackup(); } catch (err) { logger.warn({ err: err.message }, 'backup export: route confirmations skipped'); }
-  try { out.scan_exceptions = require('./scan').exportBackup(); } catch (err) { logger.warn({ err: err.message }, 'backup export: scan exceptions skipped'); }
+  try { out.ip_blocks_manual = require('./ipBlock').exportBackup(); } catch (err) { miss('ip_blocks', err); }
+  try { out.route_guard_acks = require('./routeGuard').exportBackup(); } catch (err) { miss('route_guard_acks', err); }
+  try { out.scan_exceptions = require('./scan').exportBackup(); } catch (err) { miss('scan_exceptions', err); }
   return out;
 }
 
@@ -564,7 +594,7 @@ function restoreSecurity(sec, parts) {
   try { require('./scan').restoreBackup(sec.scan_exceptions, parts.skip('scan_exceptions')); } catch (err) { parts.lost('scan_exceptions', err); }
 }
 
-function exportGroups(db) {
+function exportGroups(db, miss) {
   const out = { groups: [], members: [], invites: [] };
   try {
     const userName = new Map(db.prepare('SELECT id, username FROM users').all().map(u => [u.id, u.username]));
@@ -586,7 +616,7 @@ function exportGroups(db) {
       created_by_name: i.created_by != null ? (userName.get(i.created_by) || null) : null,
       created_at: i.created_at, expires_at: i.expires_at, max_uses: i.max_uses, uses: i.uses,
     }));
-  } catch (err) { logger.warn({ err: err.message }, 'backup export: groups skipped'); }
+  } catch (err) { miss('groups', err); }
   return out;
 }
 
@@ -647,7 +677,7 @@ function restoreGroups(db, { groups, members, invites }, userIdByName, parts) {
   return restored;
 }
 
-function exportDirectories(db, peerNameById) {
+function exportDirectories(db, peerNameById, miss) {
   const out = { directories: [], links: [], conflicts: [] };
   try {
     if (!columnsOf(db, 'directories').length) return out;
@@ -687,23 +717,24 @@ function exportDirectories(db, peerNameById) {
       delete e.resolved_by;
       return e;
     });
-  } catch (err) { logger.warn({ err: err.message }, 'backup export: directories skipped'); }
+  } catch (err) { miss('directories', err); }
   return out;
 }
 
-function exportStorageTargets(db, peerNameById) {
+function exportStorageTargets(db, peerNameById, miss) {
   try {
     if (!columnsOf(db, 'storage_targets').length) return [];
     const routeDomain = new Map(db.prepare('SELECT id, domain FROM routes').all().map(r => [r.id, r.domain]));
     return db.prepare('SELECT * FROM storage_targets ORDER BY id').all().map(t => {
       let config = {};
       try { config = JSON.parse(t.config_json || '{}'); } catch { config = {}; }
+      if (!config || typeof config !== 'object') config = {};
       if (config.via && config.via.kind === 'peer') config.via = { kind: 'peer', peer_name: peerNameById.get(config.via.peerId) || null, port: config.via.port || null };
       else if (config.via && config.via.kind === 'route') config.via = { kind: 'route', route_domain: routeDomain.get(config.via.routeId) || null };
       return { target_ref: t.id, kind: t.kind, label: t.label, config, secret_enc: t.secret_enc || null, retired_at: t.retired_at || null, created_at: t.created_at, updated_at: t.updated_at };
     });
   } catch (err) {
-    logger.warn({ err: err.message }, 'backup export: storage targets skipped');
+    miss('storage_targets', err);
     return [];
   }
 }
@@ -827,16 +858,16 @@ function remapIdList(json, map) {
   return JSON.stringify(out);
 }
 
-function exportBuiltin(db) {
+function exportBuiltin(db, miss) {
   try { return require('./builtinBackup').exportAll(db); } catch (err) {
-    logger.warn({ err: err.message }, 'backup export: built-in integration tables skipped');
+    miss('builtin', err);
     return {};
   }
 }
 
-async function exportPluginsRaw() {
+async function exportPluginsRaw(miss) {
   try { return await require('./plugins/backup').exportAllRaw(); } catch (err) {
-    logger.warn({ err: err.message }, 'backup export: plugins skipped');
+    miss('plugins', err);
     return [];
   }
 }
@@ -970,7 +1001,7 @@ function getBackupSummary(backup) {
     route_auth: (d.route_auth || []).length,
     plugins: Array.isArray(d.plugins) ? d.plugins.length : 0,
     // plugins of which a part is missing in this backup (too large / read error)
-    plugins_incomplete: incompleteOf(d.plugins),
+    plugins_incomplete: [...ownPartsOf(backup.plugins_incomplete), ...incompleteOf(d.plugins)],
     // format 5 restores the complete plugin state (plugins not in it are removed)
     plugin_aware: backup.version >= 5 && Array.isArray(d.plugins),
     // the messenger bridges' state: { snapshot, at, bytes, rooms } or null
@@ -1070,10 +1101,16 @@ function dynamicInsert(db, table, excludeCols, given) {
  */
 // one after the other: the second would copy and delete what the first is still writing
 let running = false;
-async function restoreBackup(backup) {
+/**
+ * before: () => { filename, incomplete }, a whole backup made first (autobackup.js runBeforeRestore): with it one gets back on the page.
+ *   It fails or is not complete: { code: 'backup_before', reason: 'space' | 'failed' | 'incomplete' }, nothing is put in
+ * file: the name of the file that is put in; never cleaned away
+ */
+async function restoreBackup(backup, { before = null, file = null } = {}) {
   if (running) throw Object.assign(new Error('a backup is being restored already'), { code: 'running', applied: false });
   running = true;
-  const state = { applied: false, copy: null };
+  const state = { applied: false, copy: null, before, backup: null };
+  const auto = require('./autobackup');
   const copies = require('../db/preMigrationBackup');
   const dbPath = getDb().name;
   try { return await putIn(backup, state); } catch (err) {
@@ -1081,9 +1118,11 @@ async function restoreBackup(backup) {
     err.applied = state.applied;
     // nothing has been changed: its copy is for nothing
     if (!state.applied && state.copy) { try { copies.removeSnapshot(dbPath, state.copy); } catch (e) { logger.warn({ err: e.message }, 'backup restore: the copy of a restore that failed stays'); } }
+    if (!state.applied && state.backup) { try { auto.deleteBackupFile(state.backup); } catch (e) { logger.warn({ err: e.message }, 'backup restore: the backup of a restore that failed stays'); } }
     throw err;
   } finally {
     running = false;
+    if (state.applied && state.backup) { try { auto.pruneBeforeRestore([file, state.backup].filter(Boolean)); } catch (e) { logger.warn({ err: e.message }, 'backup restore: older backups not removed'); } }
     if (state.applied) { try { copies.pruneRestores(dbPath, { logger }); } catch (e) { logger.warn({ err: e.message }, 'backup restore: older copies not removed'); } }
   }
 }
@@ -1154,7 +1193,15 @@ async function putIn(backup, state) {
   // nobody could sign in to put it right
   const refuse = (x) => { if (x.no_admin) throw Object.assign(new Error('Backup restore refused: no active administrator would be left'), { code: 'no_admin' }); };
   refuse(require('./backupKeep').look(backup.data));
-  // the way back: a copy of the database as it is now. Without it nothing goes in.
+  // the way back: a whole backup, when it is wanted …
+  if (state.before) {
+    const no = (reason, err) => Object.assign(new Error(`backup before the restore: ${reason}${err ? `: ${err.message}` : ''}`), { code: 'backup_before', reason, cause: err });
+    let made;
+    try { made = await state.before(); } catch (err) { throw no(['NO_SPACE', 'ENOSPC'].includes(err.code) ? 'space' : 'failed', err); }
+    state.backup = made.filename;
+    if (made.incomplete.length) throw Object.assign(no('incomplete'), { incomplete: made.incomplete });
+  }
+  // … and a copy of the database as it is now. Without it nothing goes in.
   const safety = await require('../db/preMigrationBackup').snapshotBeforeRestore(db, { logger });
   state.copy = safety && safety.name;
   // the off-site targets stay; the peer / route of their "Verbindung" is found again by name / domain
@@ -1199,6 +1246,8 @@ async function putIn(backup, state) {
     kept.clear('routes');
     kept.clear('peers');
     kept.clear('peer_groups');
+    // what lies at the off-site targets is what it is today, whatever the file says
+    const notes = db.prepare('SELECT key, value FROM settings').all().filter((s) => require('./offsite').NOTES.includes(s.key));
     db.prepare('DELETE FROM settings').run();
     db.prepare('DELETE FROM webhooks').run();
     parts.empty('tags', () => db.prepare('DELETE FROM tags').run());
@@ -1388,7 +1437,7 @@ async function putIn(backup, state) {
 
     // groups of gateways, then the domains, for both are named by what follows
     const targets = require('./backupTargets').restore(db, backup.data, { peerIdMap, sameId: kept.sameId, before: numbers, insert: (table, row) => dynamicInsert(db, table, [], row) });
-    zones.domains({ peerIdMap, poolId: targets.poolId });
+    zones.domains({ peerIdMap, poolId: targets.poolId, lost: parts.skip('domain_gateway') });
     // Restore service_bundles, mapping the exported bundle_ref → new id
     const bundleIdMap = new Map();
     for (const sb of serviceBundles) {
@@ -1537,7 +1586,7 @@ async function putIn(backup, state) {
       VALUES (?, ?, datetime('now'))
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
     `);
-    for (const s of settings) {
+    for (const s of [...settings.filter((x) => !require('./offsite').NOTES.includes(x.key)), ...notes]) {
       if (RESTORE_SKIP_SETTINGS.has(s.key)) continue;
       if (!s.key || !SAFE_KEY_RE.test(s.key)) {
         parts.lost('settings', 'not a valid key', s.key);
@@ -1731,6 +1780,7 @@ async function putIn(backup, state) {
     ...rulesLooked,
     targets: targetsLooked,
     copy: safety && safety.name,
+    backup: state.backup,
     missing: [...parts.list(), ...(pluginResult.skipped.length ? [{ what: 'plugins', names: pluginResult.skipped.map((p) => p.id), count: pluginResult.skipped.length }] : [])],
   };
 }

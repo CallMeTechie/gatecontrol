@@ -231,6 +231,28 @@ describe('targets in a backup', () => {
       await backup.restoreBackup(file);
       assert.equal(way(), undefined);
     });
+    it('into an older file without the gateway and back again: the way out and the domain are as before', async () => {
+      const now = await copy();
+      const old = JSON.parse(JSON.stringify(now));
+      for (const k of ['peers', 'gateway_meta']) old.data[k] = old.data[k].filter((x) => !['a', 'b'].includes(x.name || x.peer_name));
+      const first = await backup.restoreBackup(old);
+      assert.deepEqual(first.missing.filter((m) => m.what === 'domain_gateway').map((m) => m.names), [['example.com']]);
+      assert.deepEqual([way().enabled, way().near_peer_id], [0, null]);
+      const phone = Number(db.prepare("INSERT INTO peers (name, public_key, allowed_ips, peer_type) VALUES ('phone', 'kp', '10.8.0.77/32', 'regular')").run().lastInsertRowid);
+      db.prepare("UPDATE domains SET gateway_kind = 'peer', gateway_peer_id = ?").run(phone);
+      assert.deepEqual(backup.getBackupSummary(now).targets.ways, []);
+      const back = await backup.restoreBackup(now);
+      assert.deepEqual(back.missing.filter((m) => m.what === 'domain_gateway'), []);
+      whole();
+      // off in the file stays off; one that leads somewhere and is off today as well
+      db.prepare('UPDATE egress_routes SET enabled = 0').run();
+      await backup.restoreBackup(now);
+      assert.equal(way().enabled, 0);
+      db.prepare('UPDATE egress_routes SET near_peer_id = NULL').run();
+      now.data.egress_routes[0].enabled = 0;
+      await backup.restoreBackup(now);
+      assert.deepEqual([way().enabled, way().near_peer_id], [0, idOf('b')]);
+    });
     it('what cannot be read is said before', async () => {
       const file = await copy();
       for (const [key, bad] of [['domains', 'x'], ['domains', [{ domain: 'a b' }]], ...[{ tls_min_version: 'quatsch' }, { tls_min_version: {} }, { waf_default: 'x' }, { hsts_default: '{' }, { default_external_enabled: 'ja' }, { gateway_kind: 'quatsch' }].map((x) => ['domains', [{ domain: 'b.example', ...x }]]), ['egress_routes', [null]], ['egress_routes', [{ ...file.data.egress_routes[0], allowed_source_ips: 'x' }]]]) assert.equal(backup.validateBackup({ ...file, data: { ...file.data, [key]: bad } }).length, 1, key);
