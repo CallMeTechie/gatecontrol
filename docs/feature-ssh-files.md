@@ -673,8 +673,8 @@ wenn für dieses Konto noch gar kein Versuch begonnen hat.
 
 **Nur ein ausdrückliches Nein ist „kann es nicht“.** Zeile 5 gilt nur, wenn das Gerät es wirklich ablehnt: die eigene Marke „kein passendes `setpriv`“ oder „root darf hier
 Kennungen oder Rechte nicht ändern“ (`CapBnd` ohne `SETUID`, `SETGID` oder `SETPCAP`, in manchen Containern), keine weiteren
-Kanäle (`exec_refused`) oder eine verständliche Ablehnung von sudo. Alles andere sagt nichts: keine Antwort in der Zeit, ein Ende ohne Marke (etwa kein Speicher oder
-kein Platz für einen weiteren Prozess), `sudo_failed`. Dann wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
+Kanäle (`exec_refused`, nur wenn das Gerät beim Öffnen einen Grund nennt) oder eine verständliche Ablehnung von sudo. Alles andere sagt nichts: keine Antwort in der Zeit, ein Ende ohne Marke (etwa kein Speicher oder
+kein Platz für einen weiteren Prozess), `sudo_failed`, ein Kanal, in dem nichts startete (`exec_failed`). Dann wird die Änderung abgelehnt (`account_unclear`, ohne Passwort geht es beim nächsten Versuch vielleicht). Mit Passwort lässt
 sich ein Vorratskanal nicht nachholen, dann gilt das wie ein verlorener Kanal. Ebenso, wenn ein Vorratskanal von selbst endet, bevor er gebraucht wurde.
 
 **Eine einzelne Anfrage** darf über den Kanal eines Kontos höchstens 60 Sekunden dauern (sonst 200): Wer dort antwortet, läuft mit den Rechten des Kontos und könnte
@@ -743,8 +743,9 @@ das erste Mal gebraucht wird.
 ### Einzelfälle
 
 - **Gruppe nicht erhaltbar:** Darf der Kanal die Gruppe der alten Datei nicht setzen, wird ein Text nicht gespeichert (`keeps_owner`, die Seite bietet eine Kopie
-  an). Beim Ersetzen und Kopieren gilt die Hauptgruppe, und die Seite sagt es. Diese darf dann nicht mehr als alle anderen, denn in ihr können andere Personen sein
-  als in der alten.
+  an). Beim Ersetzen und Kopieren gilt die Hauptgruppe, und die Seite sagt es. Immer wenn die Gruppe danach eine andere ist, auch weil der Besitzer wechselt,
+  dürfen Gruppe und alle anderen nur noch, was vorher beide durften (aus 0640 und 0604 wird 0600): In der neuen Gruppe können andere Personen sein, und wer in der alten war, zählt
+  jetzt zu allen anderen.
 - **Datei mit Rechten 000,** die dem Konto gehört: Verschieben und Löschen gehen, Lesen nicht. Die Seite rät, erst die Rechte zu ändern. root liest sie nicht.
 - **Ordner von root im Papierkorb des Kontos** (von früher oder vom Konto dorthin gelegt): Das Konto kann ihn nicht leeren. Er bleibt liegen, die Seite
   nennt ihn mit `denied`. Das Aufräumen nach 30 Tagen überspringt ihn.

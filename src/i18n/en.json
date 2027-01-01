@@ -2681,6 +2681,8 @@
   "remote.files.err_no_space": "There is not enough space on the device.",
   "remote.files.err_busy": "Two transfers are already running. Wait until one has finished.",
   "remote.files.err_no_sftp": "This device does not offer file transfer.",
+  "remote.files.err_exec_refused": "The device allows no further connection. Close other terminals to this device and try again.",
+  "remote.files.err_exec_failed": "The device could not start the program for the files, for example because too much is running there. Try again in a moment.",
   "remote.files.err_ended": "Access has ended. Open “Files” again.",
   "remote.files.err_timeout": "The device does not answer.",
   "remote.files.err_closed": "The connection to the device was lost.",

@@ -498,6 +498,22 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         fs.rmSync(f);
       });
 
+      it('another group, whatever the reason: neither it nor everybody else may do what not both could before', async () => {
+        const { narrowed } = require('../src/services/remote/files/staged');
+        assert.deepEqual([0o640, 0o604, 0o664, 0o646, 0o755, 0o777, 0o600].map((m) => narrowed(m).toString(8)), ['600', '600', '644', '644', '755', '777', '600']);
+        if (!way0.bin) return;
+        // an account replaces a file of somebody else in its own folder: owner and group are another one afterwards
+        const home = world.home('gcwadm');
+        const f = path.join(home, 'vonkim');
+        fs.writeFileSync(f, 'alt'); fs.chownSync(f, world.id.gcwkim.uid, world.id.gcwkim.gid); fs.chmodSync(f, 0o664);
+        const { upload: u } = await w.uploadStart(id(home), 'vonkim', 3, 'replace');
+        await w.uploadPart(u, 0, [Buffer.from('NEU')]);
+        const r = await w.uploadFinish(u);
+        const q = fs.statSync(f);
+        assert.deepEqual([q.uid, q.gid, (q.mode & 0o7777).toString(8), r.group], [world.id.gcwadm.uid, world.id.gcwadm.gid, '644', undefined]);
+        fs.rmSync(f);
+      });
+
       it('no bin for the account: a new file can come, one that is there is not replaced, and the bin of root is not used', async () => {
         const c = list.find((x) => x.name === '6 below a folder of a third account');
         put(c, 'da');
@@ -846,7 +862,9 @@ print("ok" if r==0 else "errno %d"%ctypes.get_errno(),flush=True);time.sleep(60)
       };
       // no answer at all; on a connection of root's own it may work the next time, with a password it is over until administrator ends
       assert.deepEqual(await go(() => {}), way0.bin ? [null, true, false] : ['account_unclear', false, true]);
-      assert.deepEqual(await go((cmd, cb) => setImmediate(cb, new Error('no more sessions'))), way0.bin ? [null, false, false] : ['account_none', false, false]);
+      // ssh2: the device says why it opens no channel (MaxSessions), or there is one and nothing starts in it (no room for a process)
+      assert.deepEqual(await go((cmd, cb) => setImmediate(cb, Object.assign(new Error('(SSH) Channel open failure: open failed'), { reason: 2 }))), way0.bin ? [null, false, false] : ['account_none', false, false]);
+      for (const e of [new Error('Unable to exec'), Object.assign(new Error('(SSH) Channel open failure: server closed channel unexpectedly'), { reason: '' })]) assert.deepEqual(await go((cmd, cb) => setImmediate(cb, e)), way0.bin ? [null, true, false] : ['account_unclear', false, true], e.message);
       // an end without a mark, whatever it printed: no word that it cannot; our own mark is one
       const cmd = (text) => (c, cb) => exec.call(client, `/bin/sh -c '${text}'`, cb);
       const mark = (c) => /GC-NONE-[0-9a-f]+/.exec(c)[0];
