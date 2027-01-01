@@ -236,6 +236,7 @@ function createApp() {
 
   // ─── 404 ─────────────────────────────────────────
   app.use((req, res) => {
+    res.locals.unknownPath = true; // (services/ipBlock.js noteOwn404)
     if (req.path.startsWith('/api/')) {
       return res.status(404).json({ error: 'Not found' });
     }
