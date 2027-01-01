@@ -223,6 +223,8 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
     it('the channels of one session: two accounts, each its own; whoever ends its channel is lost, not root', async () => {
       const lost = [];
       const a = new Accounts(client, root, { direct: !way0.bin, onLost: (w) => lost.push(w.name) });
+      assert.ok(!a.can(kim().uid));
+      a.able(true);
       const pw = way0.bin ? Buffer.from(PW) : null;
       assert.equal(await a.spare(pw), way0.bin ? 2 : 0);
       if (pw) assert.equal(pw.toString(), PW, 'the bytes belong to the caller');
@@ -230,6 +232,7 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
       const dienst = { ...world.id.gcwdienst, groups: [world.id.gcwdienst.gid] };
       const [s1, s2] = await Promise.all([a.get(kim()), a.get(kim())]);
       assert.equal(s1, s2);
+      assert.equal(s1.timeoutMs, 20000, 'as long as root has for an answer, not the time for the proof');
       const t = await a.get(tom);
       const uidOf = async (s) => { const h = await s.openFile('/proc/self/status', 'read'); const x = (await s.read(h, 0, 8192)).toString(); await s.closeHandle(h); return Number(/^Uid:\t(\d+)/m.exec(x)[1]); };
       assert.deepEqual([await uidOf(s1), await uidOf(t)], [kim().uid, tom.uid]);
@@ -240,6 +243,8 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
       const closed = new Promise((r) => { s1.onClosed(r); });
       assert.equal(spawnSync('setpriv', [`--reuid=${kim().uid}`, `--regid=${kim().gid}`, '--clear-groups', 'kill', '-9', pid]).status, 0);
       await closed;
+      assert.ok(a.lost(kim().uid), 'at once');
+      await new Promise((r) => { setTimeout(r, 700); }); // it is said when it was not the whole connection
       assert.deepEqual([lost, a.lost(kim().uid), a.can(kim().uid) && !a.lost(kim().uid), a.can(dienst.uid)], [['gcwkim'], true, false, false]);
       assert.equal(await codeOf(a.get(kim())), 'account_lost');
       assert.equal((await t.lstat('/')).type, 'dir', 'the other one goes on');
@@ -251,17 +256,326 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
 
     it('a change that cannot succeed is a loss as well; a wrong password opens nothing and is tried once', async () => {
       const a = new Accounts(client, lying((t) => t.replace(/^CapEff:.*$/m, 'CapEff:\t1')), { direct: !way0.bin });
+      a.able(true);
       await a.spare(way0.bin ? Buffer.from(PW) : null);
       assert.equal(await codeOf(a.get(kim())), 'account_lost');
       assert.ok(a.lost(kim().uid));
       a.end();
       if (!way0.bin) return;
       const b = new Accounts(client, root);
+      b.able(true);
       const { exec } = client;
       let n = 0;
       client.exec = function (...x) { n++; return exec.apply(this, x); };
       try { assert.equal(await b.spare(Buffer.from('falsch')), 0); } finally { client.exec = exec; }
-      assert.deepEqual([n, b.can(kim().uid), await b.spare(null, { able: false }), b.can(kim().uid)], [1, false, 0, false]);
+      b.able(false);
+      assert.deepEqual([n, b.can(kim().uid), await b.spare(null), b.can(kim().uid)], [1, false, 0, false]);
+      b.end();
+    });
+
+    describe('changes in the folders of others', () => {
+      const { Workspace } = require('../src/services/remote/files/workspace');
+      const id = (x) => Buffer.from(x).toString('base64url');
+      const p = (...a) => path.join(dir, ...a);
+      const uidAt = (f) => fs.lstatSync(f).uid;
+      let dev, w, a, log;
+      const bin = (home) => { const d = path.join(home, '.local/share/Trash/files'); return fs.existsSync(d) ? fs.readdirSync(d).map((f) => f.replace(/\.[^.]+$/, '')).sort() : []; };
+      const rootBin = () => bin(p('roothome'));
+      const ok = async (q) => { const r = await q; if (r.failed && r.failed.length) throw new SftpError(r.failed[0].code); if (r.error) throw new SftpError(r.error); return r; };
+      const put = (c, n = 'x', text = 'mein') => { const f = path.join(c.dir, n); fs.writeFileSync(f, text); fs.chownSync(f, c.owner.uid, c.owner.gid); return f; };
+      async function area(write = true) {
+        log = [];
+        w = new Workspace({ person: 1, account: 'gcwadm', write, sudo: !!way0.bin, target: dir, login: `account ${dir}`, rootHome: p('roothome'), connect: () => dev.connect(), audit: (x, d) => log.push([x, d]) });
+        await w.start();
+        if (way0.bin) await w.rootOn(PW);
+        a = way0.bin ? w.root : w;
+        if (!way0.bin) { a.trash.home = Buffer.from(p('roothome')); a.trash.homeBin = Buffer.from(p('roothome/.local/share/Trash')); }
+      }
+      const end = async () => { if (w) { w.close(); await w.ending; w = null; } };
+      before(async () => {
+        fs.mkdirSync(p('roothome'), { mode: 0o700 });
+        const b = path.join(dir, 'bin');
+        dev = await bridge.start({
+          env: { ...process.env, PATH: `${b}:${process.env.PATH}` }, wrap: (cmd) => (way0.bin ? ['runuser', ['-u', 'gcwadm', '--', '/bin/sh', '-c', cmd]] : ['/bin/sh', ['-c', cmd]]),
+          subsystem: way0.bin ? (ch) => { const c = spawn('setpriv', [`--reuid=${world.id.gcwadm.uid}`, `--regid=${world.id.gcwadm.gid}`, '--clear-groups', real.bin], { cwd: world.home('gcwadm'), stdio: ['pipe', 'pipe', 'ignore'] }); c.stdin.on('error', () => {}); c.stdout.on('data', (d) => ch.write(d)); ch.on('data', (d) => c.stdin.write(d)); ch.on('close', () => c.stdin.end()); c.on('close', () => ch.end()); } : true,
+        });
+        fs.mkdirSync(world.home('gcwadm')); fs.chownSync(world.home('gcwadm'), world.id.gcwadm.uid, world.id.gcwadm.gid);
+        await area();
+      });
+      after(async () => { await end(); if (dev) dev.stop(); });
+
+      it('in every row: made, renamed, rights, deleted, back and gone for good — by whom it should be, and into whose bin', async () => {
+        for (const c of list) {
+          const by = c.way === 'account' ? c.owner.name : undefined;
+          const at = id(c.dir);
+          log.length = 0;
+          if (c.own || !by) {
+            await a.mkdir(at, 'neu');
+            // who signs in as root and is not the account: what is made is root's, as before
+            const whose = by || way0.bin ? c.owner.uid : 0;
+            assert.equal(uidAt(path.join(c.dir, 'neu')), whose, c.name);
+            await a.rename(at, id('neu'), 'neu2');
+            assert.equal(uidAt(path.join(c.dir, 'neu2')), whose, c.name);
+            put(c, 'y');
+            await a.chmod(at, id('y'), 0o600, 0o644);
+            assert.equal(fs.statSync(path.join(c.dir, 'y')).mode & 0o777, 0o600, c.name);
+            const mine = () => (by ? bin(world.home(by)) : rootBin());
+            const other = () => (by ? rootBin() : []);
+            const was = mine().length;
+            const others = other().length;
+            const h = await a.hasBin(at);
+            assert.deepEqual([h.bin, h.whose, h.forever], [true, by, !!by], c.name);
+            await ok(a.remove(at, [id('neu2'), id('y')]));
+            assert.deepEqual([fs.existsSync(path.join(c.dir, 'y')), fs.existsSync(path.join(c.dir, 'neu2')), mine().length - was, other().length - others], [false, false, 2, 0], c.name);
+            const items = (await a.bin(at)).items.filter((i) => i.from === c.dir);
+            assert.deepEqual([items.map((i) => i.name).sort(), items.map((i) => i.whose)], [['neu2', 'y'], by ? [by, by] : items.map((i) => i.whose)], c.name);
+            const of = (n) => items.find((i) => i.name === n).id;
+            await ok(a.binDo(at, 'restore', [of('y')]));
+            assert.equal(uidAt(path.join(c.dir, 'y')), c.owner.uid, c.name);
+            await ok(a.binDo(at, 'remove', [of('neu2')]));
+            await ok(a.remove(at, [id('y')]));
+            const left = (await a.bin(at)).items.filter((i) => i.from === c.dir);
+            await ok(a.binDo(at, 'remove', left.map((i) => i.id)));
+            assert.deepEqual([mine().length - was, other().length - others], [0, 0], c.name);
+            assert.deepEqual([...new Set(log.map(([, d]) => `${d.by}/${d.as}`))], [by ? `${by}/undefined` : `undefined/${way0.bin ? 'root' : 'undefined'}`], `${c.name}: ${JSON.stringify(log)}`);
+          } else assert.equal(await codeOf(a.mkdir(at, 'neu')), 'denied', c.name);
+        }
+      });
+
+      it('what is not the account’s in there: a folder of root goes the way of root, rights of a file as well', async () => {
+        const c = list.find((x) => x.name === '6 the home');
+        const n = path.join(c.dir, 'von-root');
+        fs.mkdirSync(n); fs.writeFileSync(path.join(n, 'i'), 'i');
+        const f = path.join(c.dir, 'datei-root'); fs.writeFileSync(f, 'r');
+        log.length = 0;
+        await a.rename(id(c.dir), id('von-root'), 'von-root2');
+        await a.chmod(id(c.dir), id('datei-root'), 0o600, 0o644);
+        const was = rootBin().length;
+        await ok(a.remove(id(c.dir), [id('von-root2'), id('datei-root')]));
+        assert.deepEqual([rootBin().length - was, bin(c.dir).includes('datei-root')], [1, true]);
+        assert.deepEqual(log.map(([x, d]) => [x, d.by]).sort(), [['chmod', undefined], ['rename', undefined], ['trash', 'gcwkim'], ['trash', undefined]].sort());
+        const items = (await a.bin(id(c.dir))).items;
+        assert.deepEqual(items.filter((i) => /root/.test(i.name)).map((i) => [i.name, i.whose]).sort(), [['datei-root', 'gcwkim'], ['von-root2', 'root']]);
+        await a.binDo(id(c.dir), 'empty');
+        assert.deepEqual([(await a.bin(id(c.dir))).items, bin(c.dir)], [[], []]);
+      });
+
+      it('the folder is exchanged at any request: nothing of the system or of another account is ever touched, and root does not go on', async () => {
+        const system = p('system2');
+        const see = () => JSON.stringify(fs.readdirSync(system, { recursive: true }).sort().map((f) => { const s = fs.lstatSync(path.join(system, f)); return [f, s.uid, s.mode, s.size, s.ino]; }));
+        for (const name of ['6 everybody may write as well', '6 below a folder of a third account']) {
+          const c = list.find((x) => x.name === name);
+          for (const [what, op] of Object.entries({ mkdir: () => a.mkdir(id(c.dir), 'n'), rename: () => a.rename(id(c.dir), id('x'), 'y'), chmod: () => a.chmod(id(c.dir), id('x'), 0o666, 0o644), remove: () => ok(a.remove(id(c.dir), [id('x')])), forever: () => ok(a.remove(id(c.dir), [id('x')], { forever: true })) })) {
+            for (const back of [0, 2]) {
+              let k = 1;
+              for (; k < 300; k++) {
+                fs.rmSync(system, { recursive: true, force: true });
+                fs.mkdirSync(system); fs.writeFileSync(path.join(system, 'x'), 'mein'); fs.mkdirSync(path.join(system, 'd'));
+                fs.rmSync(c.dir, { recursive: true, force: true }); fs.mkdirSync(c.dir); fs.chownSync(c.dir, c.owner.uid, c.owner.gid); fs.chmodSync(c.dir, name.includes('everybody') ? 0o777 : 0o755);
+                put(c);
+                const was = see();
+                const rootHad = rootBin().length;
+                log.length = 0;
+                const s = await a.accounts.get({ ...c.owner, groups: [c.owner.gid], home: Buffer.from(world.home(c.owner.name)) });
+                const undo = [a.sftp, s].map((x) => { const { _ask } = x; x._ask = (...y) => { n++; if (n === k) { fs.renameSync(c.dir, c.dir + '-e'); fs.symlinkSync(system, c.dir); } if (back && n === k + back && fs.existsSync(c.dir + '-e')) { fs.unlinkSync(c.dir); fs.renameSync(c.dir + '-e', c.dir); } return _ask.apply(x, y); }; return () => { x._ask = _ask; }; });
+                let n = 0;
+                const code = await codeOf(op());
+                undo.forEach((u) => u());
+                if (fs.existsSync(c.dir + '-e')) { fs.unlinkSync(c.dir); fs.renameSync(c.dir + '-e', c.dir); }
+                const said = `${name}, ${what}, request ${k}, back ${back}: ${code} ${JSON.stringify(log)}`;
+                assert.equal(see(), was, said);
+                assert.equal(rootBin().length, rootHad, said);
+                // the rights of a file: shown one of root for a moment, root does it, with the proof which file it is (rights.js)
+                if (what !== 'chmod') assert.ok(log.every(([, d]) => d.by === c.owner.name), said);
+                if (n < k) { assert.equal(code, 'ok', said); break; }
+              }
+              assert.ok(k > 5 && k < 300, `${what} ${k}`);
+            }
+          }
+          fs.rmSync(path.join(world.home(c.owner.name), '.local'), { recursive: true, force: true });
+        }
+      });
+
+      it('a pipe or a link in the place of an info file: the bin is shown at once, the entry can go, the channel stays', async () => {
+        const c = list.find((x) => x.name === '6 the home');
+        put(c, 'p1'); put(c, 'p2');
+        await ok(a.remove(id(c.dir), [id('p1'), id('p2')]));
+        const info = path.join(c.dir, '.local/share/Trash/info');
+        for (const f of fs.readdirSync(info)) {
+          if (!/^p[12]\./.test(f)) continue;
+          fs.rmSync(path.join(info, f));
+          if (f.startsWith('p1')) { assert.equal(spawnSync('mkfifo', [path.join(info, f)]).status, 0); fs.chownSync(path.join(info, f), c.owner.uid, c.owner.gid); } else fs.symlinkSync('/etc/passwd', path.join(info, f));
+        }
+        const began = Date.now();
+        const items = (await a.bin(id(c.dir))).items.filter((i) => /^p[12]\./.test(i.name));
+        assert.deepEqual([items.length, items.map((i) => i.from), Date.now() - began < 3000], [2, [null, null], true]);
+        await ok(a.binDo(id(c.dir), 'remove', items.map((i) => i.id)));
+        assert.deepEqual([(await a.bin(id(c.dir))).items.filter((i) => /^p[12]/.test(i.name)), a.accounts.lost(c.owner.uid), fs.readdirSync(info).filter((f) => /^p[12]/.test(f))], [[], false, []]);
+      });
+
+      it('what lies in the bin of an account for more than 30 days goes when its channel is used first; what is not from GateControl stays', async () => {
+        const c = list.find((x) => x.name === '6 in a closed home');
+        const home = world.home('gcwtom');
+        for (const n of ['alt', 'fremd', 'jung']) { put(c, n); await ok(a.remove(id(c.dir), [id(n)])); }
+        const info = path.join(home, '.local/share/Trash/info');
+        const day = new Date(Date.now() - 31 * 86400e3);
+        for (const f of fs.readdirSync(info)) {
+          const q = path.join(info, f);
+          if (f.startsWith('jung')) continue;
+          fs.writeFileSync(q, fs.readFileSync(q, 'utf8').replace(/^DeletionDate=.*$/m, `DeletionDate=${day.toISOString().slice(0, 19)}`).replace(/^X-GateControl=.*\n/m, f.startsWith('alt') ? `X-GateControl=${day.toISOString()}\n` : ''));
+          fs.utimesSync(q, day, day);
+        }
+        // who may only look removes nothing, in no bin
+        await end();
+        await area(false);
+        assert.ok((await a.bin(id(c.dir))).items.some((i) => i.name === 'alt' && i.whose === 'gcwtom'));
+        await new Promise((r) => { setTimeout(r, 300); });
+        assert.deepEqual([bin(home).includes('alt'), log.filter(([x]) => x !== 'sudo_on')], [true, []]);
+        await end();
+        await area();
+        await a.mkdir(id(c.dir), 'weckt');
+        for (let i = 0; i < 100 && bin(home).includes('alt'); i++) await new Promise((r) => { setTimeout(r, 20); });
+        assert.deepEqual(bin(home).filter((n) => ['alt', 'fremd', 'jung'].includes(n)), ['fremd', 'jung']);
+        await new Promise((r) => { setTimeout(r, 50); });
+        assert.ok(log.some(([x, d]) => x === 'trash_sweep' && d.by === 'gcwtom' && d.count === 1), JSON.stringify(log));
+        fs.rmSync(path.join(c.dir, 'weckt'), { recursive: true, force: true });
+      });
+
+      it('its home open to others: no bin of its own, the page may ask, and never the one of root', async () => {
+        const c = list.find((x) => x.name === '6 everybody may write as well');
+        const home = world.home('gcwkim');
+        put(c);
+        fs.chmodSync(home, 0o777);
+        try {
+          assert.deepEqual(await a.hasBin(id(c.dir)), { bin: false, forever: true, whose: 'gcwkim' });
+          const was = rootBin().length;
+          assert.equal(await codeOf(ok(a.remove(id(c.dir), [id('x')]))), 'no_trash');
+          assert.ok(fs.existsSync(path.join(c.dir, 'x')));
+          await ok(a.remove(id(c.dir), [id('x')], { forever: true }));
+          assert.deepEqual([fs.existsSync(path.join(c.dir, 'x')), rootBin().length], [false, was]);
+        } finally { fs.chmodSync(home, 0o755); }
+      });
+
+      it('the account puts a drive of its own over its home (FUSE) that root may not look at: refused, and root does not do it', { skip: fs.existsSync('/dev/fuse') ? false : 'no FUSE in this kernel' }, async () => {
+        const c = list.find((x) => x.name === '6 below a folder of a third account');
+        put(c, 'f');
+        const home = world.home('gcwkim');
+        const o = c.owner;
+        const holds = spawn('python3', ['-I', '-c', `import ctypes,os,sys,time
+l=ctypes.CDLL(None,use_errno=True);f=os.open("/dev/fuse",os.O_RDWR)
+r=l.mount(b"gc",sys.argv[1].encode(),b"fuse",6,("fd=%d,rootmode=40000,user_id=%s,group_id=%s"%(f,sys.argv[2],sys.argv[3])).encode())
+print("ok" if r==0 else "errno %d"%ctypes.get_errno(),flush=True);time.sleep(60)`, home, String(o.uid), String(o.gid)], { stdio: ['ignore', 'pipe', 'inherit'] });
+        try {
+          assert.equal(String(await new Promise((r) => { holds.stdout.once('data', r); })).trim(), 'ok');
+          const had = rootBin().length;
+          log.length = 0;
+          for (const [what, q] of Object.entries({ remove: () => ok(a.remove(id(c.dir), [id('f')])), forever: () => ok(a.remove(id(c.dir), [id('f')], { forever: true })), rename: () => a.rename(id(c.dir), id('f'), 'g'), mkdir: () => a.mkdir(id(c.dir), 'n'), chmod: () => a.chmod(id(c.dir), id('f'), 0o600, 0o644) })) assert.equal(await codeOf(q()), 'account_unclear', what);
+          assert.deepEqual([fs.readdirSync(c.dir).sort().includes('f'), rootBin().length - had, log], [true, 0, []]);
+          assert.equal((await a.list(id(c.dir))).entries.length > 0, true, 'looking goes on');
+        } finally { spawnSync('umount', ['-l', home]); holds.kill('SIGKILL'); }
+        await ok(a.remove(id(c.dir), [id('f')]));
+      });
+
+      it('its bin is not in order: the one of root is shown and the rest said, nothing is emptied, entries of root can go one by one', async () => {
+        const c = list.find((x) => x.name === '6 the home');
+        const r = list.find((x) => x.name === '1 only root');
+        const home = world.home('gcwkim');
+        const T = path.join(home, '.local/share/Trash');
+        put(c, 'i'); await ok(a.remove(id(c.dir), [id('i')]));
+        const known = (await a.bin(id(c.dir))).items.find((i) => i.name === 'i').id;
+        const cases = {
+          'others may look into it': [() => fs.chmodSync(T, 0o755), () => fs.chmodSync(T, 0o700)],
+          'an open home': [() => fs.chmodSync(home, 0o777), () => fs.chmodSync(home, 0o755)],
+          'a file in its place': [() => { fs.renameSync(T, `${T}x`); fs.writeFileSync(T, ''); }, () => { fs.rmSync(T); fs.renameSync(`${T}x`, T); }],
+          'nothing allowed to itself': [() => fs.chmodSync(T, 0), () => fs.chmodSync(T, 0o700)],
+        };
+        for (const [what, [spoil, back]] of Object.entries(cases)) {
+          for (const n of ['r1', 'r2']) { put(r, n); await ok(a.remove(id(r.dir), [id(n)])); }
+          const mine = () => rootBin().filter((x) => ['r1', 'r2'].includes(x)).sort();
+          spoil();
+          try {
+            const b = await a.bin(id(c.dir));
+            assert.deepEqual([b.unread, b.items.every((i) => i.whose === 'root'), b.items.filter((i) => ['r1', 'r2'].includes(i.name)).length], ['account_trash', true, 2], what);
+            assert.equal(await codeOf(a.binDo(id(c.dir), 'empty')), 'account_trash', what);
+            assert.deepEqual(mine(), ['r1', 'r2'], what);
+            await ok(a.binDo(id(c.dir), 'remove', [b.items.find((i) => i.name === 'r1').id]));
+            await ok(a.binDo(id(c.dir), 'remove', [b.items.find((i) => i.name === 'r2').id]));
+            assert.deepEqual(mine(), [], what);
+            assert.notEqual(await codeOf(ok(a.binDo(id(c.dir), 'restore', [known]))), 'ok', what);
+          } finally { back(); }
+          assert.ok((await a.bin(id(c.dir))).items.some((i) => i.id === known), what);
+        }
+        await ok(a.binDo(id(c.dir), 'remove', [known]));
+      });
+
+      it('its channel is ended by the account: refused until administrator ends, looking goes on, others go on; then it works again', async () => {
+        const c = list.find((x) => x.name === '6 the home');
+        const t = list.find((x) => x.name === '6 in a closed home');
+        put(c, 'z'); put(t, 'z'); put(c, 'davor');
+        await ok(a.remove(id(c.dir), [id('davor')]));
+        const known = (await a.bin(id(c.dir))).items.find((i) => i.name === 'davor').id;
+        const s = await a.accounts.get({ ...c.owner, groups: [c.owner.gid], home: Buffer.from(c.dir) });
+        const h = await s.openFile('/proc/self/status', 'read');
+        const pid = Number(/^Pid:\t(\d+)/m.exec((await s.read(h, 0, 8192)).toString())[1]);
+        // in the middle of a change
+        const { rename } = s;
+        s.rename = () => { process.kill(pid, 'SIGKILL'); return new Promise((_, no) => { s.onClosed(no); }); };
+        log.length = 0;
+        const code = await codeOf(ok(a.remove(id(c.dir), [id('z')])));
+        s.rename = rename;
+        assert.equal(code, 'account_lost');
+        assert.ok(log.some(([x, d]) => x === 'trash' && d.unclear && d.by === 'gcwkim'), JSON.stringify(log));
+        for (const q of [() => a.mkdir(id(c.dir), 'n'), () => a.rename(id(c.dir), id('z'), 'z2'), () => a.chmod(id(c.dir), id('z'), 0o600, 0o644), () => ok(a.remove(id(c.dir), [id('z')], { forever: true })), () => a.hasBin(id(c.dir))]) assert.equal(await codeOf(q()), 'account_lost');
+        assert.ok(fs.existsSync(path.join(c.dir, 'z')));
+        assert.deepEqual([(await a.list(id(c.dir))).way, (await a.list(id(c.dir))).as], ['lost', 'gcwkim']);
+        // its bin cannot be looked at now, and that is said, for every way to ask
+        const b = await a.bin(id(c.dir));
+        assert.deepEqual([b.unread, b.items.every((i) => i.whose === 'root')], ['account_lost', true]);
+        for (const q of [() => a.binDo(id(c.dir), 'empty'), () => ok(a.binDo(id(c.dir), 'restore', [known])), () => ok(a.binDo(id(c.dir), 'remove', [known]))]) assert.equal(await codeOf(q()), 'account_lost');
+        await ok(a.remove(id(t.dir), [id('z')]));
+        await new Promise((r) => { setTimeout(r, 700); });
+        assert.equal(log.filter(([x, d]) => x === 'account_lost' && d.by === 'gcwkim').length, 1);
+        await end();
+        await area();
+        await ok(a.remove(id(c.dir), [id('z')]));
+        assert.ok(!fs.existsSync(path.join(c.dir, 'z')));
+      });
+    });
+
+    it('a device that only takes too long is not one that cannot: nobody does it instead; one that refuses is', async () => {
+      const { exec } = client;
+      const pw = () => (way0.bin ? Buffer.from(PW) : null);
+      const go = async (fake) => {
+        const a = new Accounts(client, root, { direct: !way0.bin, spareMs: 300 });
+        a.able(true);
+        client.exec = fake;
+        try { await a.spare(pw()); const code = way0.bin ? null : await codeOf(a.get(kim())); return [code, a.lost(kim().uid), a.can(kim().uid)]; } finally { client.exec = exec; a.end(); }
+      };
+      // no answer at all; on a connection of root's own it may work the next time, with a password it is over until administrator ends
+      assert.deepEqual(await go(() => {}), way0.bin ? [null, true, false] : ['account_unclear', false, true]);
+      assert.deepEqual(await go((cmd, cb) => setImmediate(cb, new Error('no more sessions'))), way0.bin ? [null, false, false] : ['account_none', false, false]);
+      // an end without a mark, whatever it printed: no word that it cannot; our own mark is one
+      const cmd = (text) => (c, cb) => exec.call(client, `/bin/sh -c '${text}'`, cb);
+      const mark = (c) => /GC-NONE-[0-9a-f]+/.exec(c)[0];
+      const unclear = way0.bin ? [null, true, false] : ['account_unclear', false, true];
+      const none = way0.bin ? [null, false, false] : ['account_none', false, false];
+      for (const text of ['echo "sh: 1: Cannot fork" >&2; exit 2', 'exit 1', 'exit 127', 'echo "sudo: unable to fork" >&2; exit 1', 'kill -9 $$']) assert.deepEqual(await go(cmd(text)), unclear, text);
+      assert.deepEqual(await go((c, cb) => cmd(`echo ${mark(c)}`)(c, cb)), none);
+      if (way0.bin) assert.deepEqual(await go(cmd('echo "gcwadm is not in the sudoers file." >&2; exit 1')), none);
+      // one that waited and ended by itself
+      if (!way0.bin) return;
+      const a = new Accounts(client, root);
+      a.able(true);
+      assert.equal(await a.spare(pw()), 2);
+      for (const r of a.spares.slice()) r.ch.close();
+      for (let i = 0; i < 100 && a.spares.length; i++) await new Promise((r) => { setTimeout(r, 10); });
+      assert.deepEqual([a.can(kim().uid), a.lost(kim().uid)], [false, true]);
+      a.end();
+      const b = new Accounts(client, root, { reserveMs: 50 });
+      b.able(true);
+      await b.spare(pw());
+      await new Promise((r) => { setTimeout(r, 400); });
+      assert.deepEqual([b.can(kim().uid), b.lost(kim().uid)], [false, false], 'after its time nobody needed it: that is no loss');
       b.end();
     });
 

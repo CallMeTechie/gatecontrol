@@ -89,11 +89,13 @@ async function isOwn(host) {
   }
 }
 async function notOwn(host, ctx) { if (host && !ctx.undo && net.isIPv4(host) && (await isOwn(host)).own) throw new McpError('leads_to_gatecontrol'); }
-/** For `notes` of whatever takes `host`. */
-async function ownNotes(p) {
+/** GateControl listens on these itself: an address in the home network with one of them may be its own computer. */
+const ownPorts = () => [80, 443, Number(config.app.port)];
+/** For `notes` of whatever takes `host`. ports: where it leads to there, without them p.port */
+async function ownNotes(p, _who, ports = [p.port]) {
   if (!p.host || !net.isIPv4(p.host)) return [];
   const { own, known } = await isOwn(p.host);
-  return own ? ['own_target'] : (known ? [] : ['own_not_known']);
+  return own ? ['own_target'] : (known || !ports.some((x) => ownPorts().includes(Number(x))) ? [] : [['own_not_known', { host: p.host }]]);
 }
 
 /** The same as parameters, from what is stored; null when it cannot be said with them. r: a row of routes */
