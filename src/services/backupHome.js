@@ -11,7 +11,7 @@
 // personal key: encrypted.
 //
 //   exportHome(db)     → the above
-//   look(data)         → { homes: [{ key, names, filter, devices, … }], fresh: [name], on: [name] }   what there is to choose
+//   look(data)         → { homes: [{ key, names, filter, devices, … }], fresh: [name], joins: [name], on: [name] }   what there is to choose
 //   choose(data, [key]) → what apply() needs, from before the restore; throws { code: 'home_changed' } when a home is not there any more
 //   apply(data, chosen, at)   after the restore is through, as a step of its own
 //
@@ -136,7 +136,7 @@ const differs = (row, d, owner) => !row || (row.guest === 1) !== d.guest || (row
 
 function look(data) {
   const parts = saved(data);
-  if (!parts.size) return { homes: [], fresh: [], on: [] };
+  if (!parts.size) return { homes: [], fresh: [], joins: [], on: [] };
   const staying = require('./backupKeep').stayingGateways(data);
   // somebody of the file who is nobody of today gets a number of their own here, only to name them
   const sure = require('./backupKeep').samePeople(data);
@@ -163,9 +163,12 @@ function look(data) {
       same: !rest.length && (!settings || JSON.stringify(settings) === JSON.stringify(now)) && rows.every(([d, r]) => !differs(r, d, user(d.person))) };
   });
   const gateways = new Set(list(data.peers).filter((p) => p && p.peer_type === 'gateway').map((p) => p.name));
-  const fresh = [...parts.keys()].filter((name) => gateways.has(name) && !staying.has(name));
+  const added = [...parts.keys()].filter((name) => gateways.has(name) && !staying.has(name));
+  // at home with one that is there today: then it gets the filter and the devices of that one
+  const joins = added.filter((name) => list(data.home.homes).some((h) => list(h).includes(name) && h.some((n) => staying.has(n))));
+  const fresh = added.filter((name) => !joins.includes(name));
   // on: the filter was switched on there, and is not by itself
-  return { homes, fresh, on: fresh.filter((name) => (filterIn(parts.get(name)) || {}).on === true) };
+  return { homes, fresh, joins, on: fresh.filter((name) => (filterIn(parts.get(name)) || {}).on === true) };
 }
 
 /** What a person decided about a device, as in the file. → false: it stays as it is */
@@ -195,11 +198,11 @@ function choose(data, keys) {
   if (chosen.includes(undefined)) throw Object.assign(new Error('the home network is not the one of the preview any more'), { code: 'home_changed' });
   return { staying, ids: new Set(chosen.flatMap((h) => h.home)) };
 }
-/** → { homes: [gateway], fresh: [gateway], left: [device], decide: [gateway] with something to decide there } */
+/** → { homes: [gateway], fresh: [gateway], left: [device], decide: [gateway] with something to decide there, joined: [gateway] that got what holds in its home } */
 function apply(data, { staying, ids }, at) {
   const users = new Map(db().prepare('SELECT username, id FROM users WHERE enabled = 1 AND system_account IS NULL').all().map((u) => [u.username, u.id]));
   const user = (name) => users.get(name) || null;
-  const out = { homes: [], fresh: [], left: [], decide: [] };
+  const out = { homes: [], fresh: [], left: [], decide: [], joined: [] };
   const later = (id, g) => { const P = require('./homeFromBackup'); if (!P.open(id, g).length) return; P.note(id, at, g); out.decide.push(dns().gatewayName(id)); };
   const put = (home, filter, devices) => {
     for (const d of devices) if (!putDevice(home, d, user(d.person))) out.left.push(d.name || d.mac);
@@ -213,6 +216,8 @@ function apply(data, { staying, ids }, at) {
       require('./homeChoice').keepNow(h.home, h.devices.map((d) => d.mac), { filter: !!h.filter, by: T.t(lang, 'st.bk.hm.by', { date: day }), was: T.t(lang, 'st.bk.hm.was') });
       const settings = put(h.home, h.filter, h.devices);
       if (settings) dns().writeHome(h.home, settings);
+      // what an earlier backup put down there is out of date with this one
+      for (const id of h.home) require('./homeFromBackup').forget(id);
       for (const [id, g] of h.rest) later(id, g);
     })();
     out.homes.push(...h.names);
@@ -224,7 +229,7 @@ function apply(data, { staying, ids }, at) {
     // in a home with one of today it gets the filter and the devices that hold there
     const joins = require('./homeNetwork').homeOf(rows[0].id).some((id) => old.has(id));
     db().transaction(() => { const s = joins ? null : put([rows[0].id], filterIn(g), devicesIn([g])); if (s) dns().writeHome([rows[0].id], { ...s, enabled: false }); later(rows[0].id, g); })();
-    if (!joins) out.fresh.push(name);
+    (joins ? out.joined : out.fresh).push(name);
   }
   return out;
 }

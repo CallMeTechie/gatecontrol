@@ -472,7 +472,7 @@ GateControl kennt fünf Sicherungen. Du findest alle unter „Einstellungen“ �
 | `gatecontrol-v…-v…-….db` („Kopien vor Updates und vor dem Einspielen“) | vor jedem Update, das die Datenbank ändert | eine Kopie der Datenbank von GateControl, so wie sie vor dem Update war. Plugin-Daten sind nicht drin. Nur für den Notfall, Zurückspielen geht nur von Hand. |
 | `gatecontrol-restore-v…-….db` (an derselben Stelle) | jedes Mal, bevor eine Sicherung eingespielt wird | eine Kopie der Datenbank von GateControl, so wie sie vorher war. Plugin-Daten und Zugänge für Claude Code sind nicht drin. Klappt die Kopie nicht, spielt GateControl nichts ein. |
 | `gatecontrol-….json` („Lokale Backup-Dateien“) | automatisch nach Zeitplan oder mit „Backup jetzt erstellen“ | alles, was du zum Wiederherstellen brauchst: Geräte, Weiterleitungen, Benutzer, Einstellungen und die Plugins mit ihren Datenbanken und Dateien (bis 512 MB). Passwörter und Schlüssel bleiben verschlüsselt. |
-| `gatecontrol-before-restore-….json` („Lokale Backup-Dateien“) | jedes Mal, bevor eine Sicherung eingespielt wird | dasselbe wie `gatecontrol-….json`. Damit kommst du über die Seite auf den Stand davor zurück. Manches holt nur die Kopie der Datenbank zurück, von Hand: Kameras und Drucker im Heimnetz, Passkeys und verbundene Konten von Gateways und Personen, die in der eingespielten Sicherung fehlten. Die letzten zwei bleiben erhalten, geplante Backups werden dafür nie gelöscht. Klappt dieses Backup nicht, fragt die Seite, ob du nur mit der Kopie der Datenbank weitermachen willst. |
+| `gatecontrol-before-restore-….json` („Lokale Backup-Dateien“) | jedes Mal, bevor eine Sicherung eingespielt wird | dasselbe wie `gatecontrol-….json`. Damit kommst du über die Seite auf den Stand davor zurück. Manches holt nur die Kopie der Datenbank zurück, von Hand: weitere Heimnetz-Einstellungen wie Kameras, Drucker und WLAN-Wächter, Passkeys und verbundene Konten von Gateways und Personen, die in der eingespielten Sicherung fehlten. Die letzten zwei bleiben erhalten, geplante Backups werden dafür nie gelöscht. Klappt dieses Backup nicht, fragt die Seite, ob du nur mit der Kopie der Datenbank weitermachen willst. |
 | `gatecontrol-….gcbk` („Außer Haus“) | nach jedem automatischen Backup, auf deiner NAS oder in der Cloud | dieselbe `.json`, gepackt und mit deiner Passphrase verschlüsselt – deshalb deutlich kleiner. Auf Wunsch mit dem Schlüssel von GateControl, damit ein neuer Server sie lesen kann. |
 
 Auch die **Einstellungen im Heimnetz** stehen drin: Werbefilter mit Profilen und Zeiten, Geräte
@@ -493,6 +493,12 @@ Sicherung“. Dort steht, was sich ändert und was nicht mehr passt. „Überneh
 „Verwerfen“ lässt alles wie heute. Ein- oder ausgeschaltet wird dabei nichts. Die Notleitung gilt
 erst drei Minuten auf Probe: Drückst du nicht „Passt so“, stellt GateControl von selbst zurück.
 Bei der Adressvergabe und beim Haus-Failover übernehmen Geräte die Änderung nach und nach.
+
+**Zurück zum Stand davor:** Spiele das Backup von vorher ein (`gatecontrol-before-restore-….json`)
+und wähle im Heimnetz wieder „Aus der Sicherung“. Werbefilter und Geräte sind dann wie vorher. Was
+du am Gateway schon übernommen hattest, übernimmst du dort noch einmal zurück. War ein Gateway
+zwischendurch weg, schaltest du Werbefilter, Adressvergabe, Haus-Failover und Notleitung dort
+selbst wieder ein, zuerst die Adressvergabe: Das Haus-Failover braucht sie.
 
 Ein Gateway, das es heute nicht gibt, bekommt Werbefilter und Geräte aus der Sicherung. Der
 Werbefilter und alles andere bleibt dort aus, bis du es einschaltest.

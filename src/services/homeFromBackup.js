@@ -42,6 +42,8 @@ function note(peerId, at, parts) {
   for (const k of KINDS) if (parts[k] && typeof parts[k] === 'object' && !Array.isArray(parts[k]) && JSON.stringify(parts[k]).length <= MAX) item[k] = parts[k];
   store([...stored().filter((x) => x.peer_id !== id), item]);
 }
+/** Nothing of an earlier backup is to be decided there any more. */
+function forget(peerId) { const l = stored(); if (l.some((x) => x.peer_id === Number(peerId))) store(l.filter((x) => x.peer_id !== Number(peerId))); }
 function drop(peerId, kind) { store(stored().map((x) => { if (x.peer_id !== Number(peerId)) return x; const { [kind]: _, [`${kind}_trial`]: __, ...rest } = x; return rest; })); }
 
 // ─── What it would be ───────────────────────────────────────────────────
@@ -190,4 +192,4 @@ function discard(peerId, kind) {
   drop(peerId, kind);
 }
 
-module.exports = { ProposalError, KINDS, note, open, view, adopt, discard };
+module.exports = { ProposalError, KINDS, note, forget, open, view, adopt, discard };

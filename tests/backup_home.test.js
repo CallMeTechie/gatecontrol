@@ -114,7 +114,7 @@ describe('a restore', () => {
     change();
     const auto = require('../src/services/autobackup');
     const r = await backup.restoreBackup(then, { before: auto.runBeforeRestore });
-    assert.deepEqual(r.home_put, { homes: [], fresh: [], left: [], decide: [] });
+    assert.deepEqual(r.home_put, { homes: [], fresh: [], left: [], decide: [], joined: [] });
     assert.deepEqual([dns.get(a).allowAll, dns.get(a).profiles.map((p) => p.name).slice(1), rowOf(TABLET).name], [['neu.example.com'], ['Kinder', 'Gäste'], 'Tablet neu']);
     const made = JSON.parse(fs.readFileSync(path.join(auto.BACKUP_DIR, r.backup), 'utf8'));
     assert.deepEqual([of(made, 'pi-keller').filter.on, of(made, 'pi-keller').devices[0].name], [false, 'Tablet neu']);
@@ -199,7 +199,7 @@ describe('a restore', () => {
     for (const x of [undefined, null, 'x', [], { gateways: 'x' }, { version: 9, gateways: [{ gateway: 'pi-keller', filter: {} }] }, { version: 1, gateways: [null, { gateway: 5 }, { gateway: 'pi-keller', filter: 'x', devices: 'x' }] }]) {
       const file = await copy();
       if (x === undefined) delete file.data.home; else file.data.home = x;
-      assert.deepEqual(home().look(file.data), { homes: [], fresh: [], on: [] });
+      assert.deepEqual(home().look(file.data), { homes: [], fresh: [], joins: [], on: [] });
       await backup.restoreBackup(file);
       assert.equal(today().replace(/"owner_user_id":\d+|\\"users\\":\[\d+\]/g, ''), was.replace(/"owner_user_id":\d+|\\"users\\":\[\d+\]/g, ''));
     }

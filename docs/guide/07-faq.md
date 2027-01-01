@@ -368,7 +368,7 @@ GateControl has five kinds of backup. You find them all under “Settings” →
 | `gatecontrol-v…-v…-….db` (“Copies before updates and before a restore”) | before every update that changes the database | a copy of GateControl's database as it was before the update. No plugin data. For emergencies only; restoring it is a manual job. |
 | `gatecontrol-restore-v…-….db` (in the same place) | every time before a backup is restored | a copy of GateControl's database as it was before. Plugin data and accesses for Claude Code are not in it. If the copy fails, GateControl does not restore anything. |
 | `gatecontrol-….json` (“Local backup files”) | on schedule or with “Back up now” | everything you need for a restore: devices, routes, users, settings and the plugins with their databases and files (up to 512 MB). Passwords and keys stay encrypted. |
-| `gatecontrol-before-restore-….json` (“Local backup files”) | every time before a backup is restored | the same as `gatecontrol-….json`. With it you get back to the state before on the page. Some things come back only with the copy of the database, by hand: cameras and printers at home, passkeys and connected accounts of gateways and people that were not in the backup you restored. The last two are kept; scheduled backups are never deleted for them. If this backup fails, the page asks whether to go on with the copy of the database only. |
+| `gatecontrol-before-restore-….json` (“Local backup files”) | every time before a backup is restored | the same as `gatecontrol-….json`. With it you get back to the state before on the page. Some things come back only with the copy of the database, by hand: further settings at home such as cameras, printers and Wi-Fi guard, passkeys and connected accounts of gateways and people that were not in the backup you restored. The last two are kept; scheduled backups are never deleted for them. If this backup fails, the page asks whether to go on with the copy of the database only. |
 | `gatecontrol-….gcbk` (“Off-site”) | after every automatic backup, on your NAS or in the cloud | the same `.json`, compressed and encrypted with your passphrase – that is why it is much smaller. Optionally with GateControl's key, so a new server can read it. |
 
 The **settings of the home network** are in it as well: DNS filter with profiles and times, devices
@@ -390,6 +390,12 @@ that way, “Discard” leaves everything as it is today. Nothing is switched on
 backup line holds for three minutes on trial first: unless you press “Works for me”, GateControl
 puts it back by itself. With address assignment and house failover, devices take the change over
 little by little.
+
+**Back to where you were:** restore the backup from before (`gatecontrol-before-restore-….json`) and
+choose “From the backup” for the home network again. DNS filter and devices are as before then. What
+you had taken over at the gateway already, you take over back there once more. If a gateway was gone
+in between, you switch DNS filter, address assignment, house failover and backup line on again there
+yourself, the address assignment first: the house failover needs it.
 
 A gateway that does not exist today gets DNS filter and devices from the backup. The filter and
 everything else stay off there until you switch them on.

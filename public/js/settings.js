@@ -3128,11 +3128,12 @@
     const c = s.home_choice || {};
     const asked = (c.homes || []).flatMap((x) => x.names);
     const keeps = (h.keeps || []).filter((n) => !asked.includes(n));
-    const bare = (h.bare || []).filter((n) => !(c.fresh || []).includes(n));
+    const bare = (h.bare || []).filter((n) => !(c.fresh || []).includes(n) && !(c.joins || []).includes(n));
     if (has(keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(keeps) }) });
     if (has(s.locked)) out.push({ text: t('st.bk.home_locked', { names: names(s.locked) }) });
     for (const k of ['admins', 'opens', 'bares', 'accesses', 'owners', 'releases', 'ends', 'factors', 'unlocked']) if (has(s[k])) out.push({ warn: true, text: t('st.bk.' + k, { names: names(s[k]) }) });
     if (has(s.people)) out.push({ warn: true, text: t('st.bk.home_people', { names: names(s.people) }) });
+    if (has(c.joins)) out.push({ warn: true, text: t('st.bk.hm.joins', { names: names(c.joins) }) });
     if (has(c.fresh)) out.push({ warn: true, text: t('st.bk.hm.fresh', { names: names(c.fresh) }) });
     if (has(bare)) out.push({ warn: true, text: t('st.bk.home_bare', { names: names(bare) }) });
     if (has(h.bare)) out.push({ warn: true, text: t('st.bk.home_bare_dhcp') });
@@ -3223,7 +3224,7 @@
     if (r.ok) {
       const x = r.restored;
       const put = x.home_put || { homes: [], fresh: [], left: [] };
-      const without = ((x.home && x.home.bare) || []).filter((n) => !put.fresh.includes(n));
+      const without = ((x.home && x.home.bare) || []).filter((n) => !put.fresh.includes(n) && !(put.decide || []).includes(n) && !(put.joined || []).includes(n));
       const bare = without.length ? [t('st.bk.home_done_bare', { names: without.join(', ') })] : [];
       if (put.homes.length) bare.push(t('st.bk.hm.done', { names: put.homes.join(', ') }));
       if (put.fresh.length) bare.push(t('st.bk.hm.done_fresh', { names: put.fresh.join(', ') }));
