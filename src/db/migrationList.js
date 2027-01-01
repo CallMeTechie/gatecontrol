@@ -5465,6 +5465,18 @@ const migrations = [
     sql: `UPDATE mcp_accesses SET areas = json_set(areas, '$.maintenance', 'off') WHERE json_valid(areas) AND json_type(areas) = 'object';`,
     detect: () => false,
   },
+  {
+    version: 198,
+    name: 'mcp_cloud_access',
+    // An access without a computer: Claude in the cloud (docs/feature-mcp-cloud.md, services/mcp/). passkey_id: the one passkey
+    // that confirms for it; expires_at: it ends by itself. One at a time per person. There is no way to make one yet.
+    sql: `
+      ALTER TABLE mcp_accesses ADD COLUMN kind TEXT NOT NULL DEFAULT 'computer';
+      ALTER TABLE mcp_accesses ADD COLUMN passkey_id INTEGER;
+      ALTER TABLE mcp_accesses ADD COLUMN expires_at INTEGER;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_accesses_cloud ON mcp_accesses(owner_user_id) WHERE kind = 'cloud' AND revoked_at IS NULL;`,
+    detect: (db) => hasColumn(db, 'mcp_accesses', 'kind') && hasColumn(db, 'mcp_accesses', 'expires_at'),
+  },
 ];
 
 module.exports = { migrations };
