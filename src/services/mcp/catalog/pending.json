@@ -60,6 +60,8 @@
  "POST /gateways/:id/compose",
  "PUT /gateways/:id/dhcp",
  "POST /gateways/:id/dhcp/ha/take-over",
+ "DELETE /gateways/:id/from-backup/:kind",
+ "POST /gateways/:id/from-backup/:kind",
  "POST /gateways/:id/discover",
  "PUT /gateways/:id/discovery-settings",
  "PUT /gateways/:id/dns",

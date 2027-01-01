@@ -114,7 +114,7 @@ describe('a restore', () => {
     change();
     const auto = require('../src/services/autobackup');
     const r = await backup.restoreBackup(then, { before: auto.runBeforeRestore });
-    assert.deepEqual(r.home_put, { homes: [], fresh: [], left: [] });
+    assert.deepEqual(r.home_put, { homes: [], fresh: [], left: [], decide: [] });
     assert.deepEqual([dns.get(a).allowAll, dns.get(a).profiles.map((p) => p.name).slice(1), rowOf(TABLET).name], [['neu.example.com'], ['Kinder', 'Gäste'], 'Tablet neu']);
     const made = JSON.parse(fs.readFileSync(path.join(auto.BACKUP_DIR, r.backup), 'utf8'));
     assert.deepEqual([of(made, 'pi-keller').filter.on, of(made, 'pi-keller').devices[0].name], [false, 'Tablet neu']);
@@ -180,10 +180,11 @@ describe('a restore', () => {
   it('gateways that do not exist today get filter and devices, and the filter is off', async () => {
     db.prepare("DELETE FROM peers WHERE peer_type = 'gateway'").run();
     for (const x of ['netwatch_devices', 'gateway_dns']) db.prepare(`DELETE FROM ${x}`).run();
+    db.prepare('DELETE FROM gateway_features').run();
     const c = home().look(then.data);
     assert.deepEqual([c.homes, c.fresh.sort(), c.on.sort()], [[], ['pi-dachboden', 'pi-keller'], ['pi-dachboden', 'pi-keller']]);
     const r = await backup.restoreBackup(then);
-    assert.deepEqual(r.home_put.fresh.sort(), ['pi-dachboden', 'pi-keller']);
+    assert.deepEqual([r.home_put.fresh.sort(), r.home_put.decide], [['pi-dachboden', 'pi-keller'], ['pi-keller']]);
     for (const name of ['pi-keller', 'pi-dachboden']) {
       const id = db.prepare('SELECT id FROM peers WHERE name = ?').get(name).id;
       assert.deepEqual([dns.get(id).enabled, dns.get(id).allowAll, prof(id, 'Kinder').users, features.get(id).dhcp.stage], [false, ['schule.example.com'], [person('mia')], 'off']);
@@ -232,7 +233,7 @@ describe('a restore', () => {
     for (const l of ['de', 'en']) {
       const words = require(`../src/i18n/${l}.json`);
       for (const k of ['title', 'lead', 'same', 'keep', 'keep_d', 'take', 'take_d', 'filter', 'devices', 'rest', 'rest_d', 'filter_none', 'profiles', 'unclear', 'url_lost', 'renamed_1', 'renamed_n', 'added_1', 'added_n', 'devices_none', 'back', 'more', 'fresh', 'warn', 'done', 'done_fresh', 'left', 'changed', 'by', 'was']) assert.ok(words[`st.bk.hm.${k}`], `${l} ${k}`);
-      for (const k of js.match(/st\.bk\.hm\.[a-z_]+(?=')/g)) assert.ok(words[k] || k.endsWith('.'), `${l} ${k}`);
+      for (const k of js.match(/st\.bk\.hm\.[a-z_]+(?=')/g)) assert.ok(words[k] || /[._]$/.test(k), `${l} ${k}`);
     }
   });
 });

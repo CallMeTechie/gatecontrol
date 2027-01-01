@@ -90,7 +90,10 @@
   const DH = window.GCGatewayDhcp || null;
   // „Haus-Failover“ (gateway-house.js): the card with router address, roles, devices and status
   const HF = window.GCGatewayHouse || null;
+  // „Aus der Sicherung“ (gateway-from-backup.js): what a restore put down for a person to decide
+  const FB = window.GCGatewayFromBackup || null;
   function reloadPlatform(id) {
+    if (FB) FB.load(id, true).then(redraw, () => {});
     if (!P) return Promise.resolve();
     return Promise.all([P.load(id, true), P.loadOverview(true), DH ? DH.load(id, true) : null, HF ? HF.load(id, true) : null]).catch(() => {});
   }
@@ -310,6 +313,8 @@
     const hr = hero(d);
     if (hr) nodes.push(hr);
     nodes.push(h('div', { class: 'gwl-grid gwu-grid' }, [stateCard(cur.g, d), P ? P.capCard(cur.g) : capCard(cur.g, d)]));
+    const fb = FB ? FB.card(cur.g) : null;
+    if (fb) nodes.push(fb);
     // DHCP (step 3): one gateway hands out the addresses — the card with the assistant; the house failover and
     // DHCP high availability stay a later version (named in the card)
     if (DH) nodes.push(DH.card(cur.g));
@@ -344,6 +349,7 @@
     if (P) P.onChange(redraw);
     if (DH) DH.onChange(redraw);
     if (HF) HF.onChange(redraw);
+    if (FB) { FB.onChange(redraw, () => reload(g.peer_id)); FB.load(g.peer_id, true).then(redraw, () => {}); }
     draw();
     Promise.all([load(g.peer_id, false), loadLog(g.peer_id, false)]).then(() => { redraw(); badges(g.peer_id); schedule(); }, () => redraw());
   }

@@ -170,7 +170,7 @@ function same(db, kind, data) {
 // What a gateway signs in with, and new keys that wait for it
 const SIGN_IN = ['api_token_hash', 'push_token_encrypted', 'rekey_public_key', 'rekey_private_key_encrypted', 'rekey_preshared_key_encrypted', 'rekey_mode', 'rekey_requested_at', 'rekey_done_at', 'rekey_expired_at'];
 // Settings that say how things are today, not how somebody wants them.
-const TODAY = ['dhcp_nobody', 'dhcp_twice', 'home_choice'];
+const TODAY = ['dhcp_nobody', 'dhcp_twice', 'home_choice', 'home_from_backup'];
 /** Does it hand out the addresses at home right now? */
 function assigns(id) { try { return require('./homeDhcp').settingsOf(id).stage === 'on'; } catch { return false; } }
 
