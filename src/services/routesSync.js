@@ -42,8 +42,10 @@ async function withCaddySync(syncFn, rollback, label = 'route mutation') {
       );
     }
     // the web server may have taken it all the same (its answer came too late), and it may start anew before the next change
-    require('./caddyConfig').persistStored();
-    require('./caddySync').noted(false);
+    try {
+      require('./caddyConfig').persistStored();
+      require('./caddySync').noted(false);
+    } catch (e) { logger.warn({ err: e.message, label }, 'the web server is not looked at again by itself'); }
     throw err;
   }
   if (result === false) require('./caddySync').noted(false);

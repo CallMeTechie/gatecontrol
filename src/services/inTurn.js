@@ -14,6 +14,8 @@ function inTurn(keysOf, fn) {
     const box = inside.getStore();
     if (box && box.on) return fn.apply(this, args);
     const keys = new Set(keysOf(...args).map(Number));
+    // held by a step of the assistant: said at once, not after waiting for it
+    require('./routeHold').assertFree([...keys]);
     // only for those that came before: nobody can wait in a circle
     const first = [...atWork].filter((x) => [...x.keys].some((k) => keys.has(k))).map((x) => x.ended);
     let end;

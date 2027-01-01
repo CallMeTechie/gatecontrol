@@ -446,7 +446,7 @@ describe('what the security review found', () => {
       w.lost = () => { if (once && route(d) && route(d).external_enabled) { once = false; return true; } return false; };
       const q = await go(p);
       assert.equal(q.state, 'failed', JSON.stringify(q.steps[0]));
-      assert.equal(serve(w.loaded, { via: '203.0.113.99', name: d, path: '/', method: 'GET' }).status, 404, 'what runs is closed, not only the database');
+      assert.equal(strangerIn(d), false, 'what runs is closed, not only the database');
       assert.equal(auth(d), undefined);
     });
   }
@@ -566,7 +566,8 @@ describe('what the security review found', () => {
     await byHand('post', 'bulk', { ids: [w.alt], set: { external_enabled: false } }).expect(200);
     assert.ok(w.syncs > n);
     gone();
-    await byHand('post', 'bulk', { ids: [w.alt], set: { external_enabled: false } }).expect(502);
+    const r = await byHand('post', 'bulk', { ids: [w.alt], set: { external_enabled: false } }).expect(200);
+    assert.equal(r.body.web_server, 'pending', 'stored, and said that it is not there yet');
     back();
   });
 
