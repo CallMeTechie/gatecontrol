@@ -86,7 +86,7 @@ describe('file area: page', () => {
     for (const k of ['found', 'seen', 'time']) used.add('find_over_' + k);
     for (const k of ['deleted', 'put_away']) { used.add(k + '_one'); used.add(k + '_other'); }
     for (const k of K.KNOWN) used.add('err_' + k);
-    for (const k of ['err_other', 'name_slash', 'name_dots', 'name_long', 'name_empty', 'up_wait', 'up_done', 'up_stopped', 'hidden_show', 'hidden_hide', 'only_hidden', 'empty', 'sort_up', 'sort_down', 'denied_title', 'fault_title', 'root_over_title', 'signed_in', 'signed_root', 'err_denied_root', 'err_no_trash_root', 'link_gone', 'cancel', 'close',
+    for (const k of ['err_other', 'name_slash', 'name_dots', 'name_long', 'name_empty', 'up_wait', 'up_done', 'up_stopped', 'hidden_show', 'hidden_hide', 'only_hidden', 'empty', 'sort_up', 'sort_down', 'denied_title', 'fault_title', 'root_over_title', 'signed_in', 'signed_root', 'err_denied_root', 'err_no_trash_root', 'err_account_lost_root', 'link_gone', 'cancel', 'close',
       ...['name', 'mtime', 'size', 'owner'].flatMap((c) => ['col_' + c, 'sort_' + c])]) used.add(k);
     used.delete('name_'); used.delete('sort_'); used.delete('col_'); used.delete('up_'); used.delete('find_over_');
     assert.deepEqual([...used].filter((k) => !partial.includes(k)), [], 'missing in the partial');
