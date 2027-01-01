@@ -161,14 +161,15 @@ class Job {
         await this.gate.pass();
         const id = paths.idOf(name);
         this.now = id;
+        this.line = { s: null, via: [] };
         try {
           const r = await this._one(name);
           (r === 'skip' ? this.skipped : this.done).push(id);
           if (r === 'kept') this.kept.push(id);
         } catch (err) {
           // the channel of an account ended, that of root is there: only this one failed
-          const lost = this.area.trash.root && (err.code === 'closed' || err.code === 'timeout') && this.area.sftp && !this.area.sftp.closed;
-          const e = lost ? new SftpError('account_lost') : err;
+          const { s, via } = this.line;
+          const e = s && !s.closed && via.some((d) => d.who && d.s.closed) ? new SftpError('account_lost') : err;
           if (this.gate.over || this.area.ended || this.area.closing || !(e instanceof SftpError) || e.code === 'closed' || e.code === 'timeout') throw this.gate.over || e;
           this.failed.push({ id, code: e.code });
         }
@@ -226,6 +227,7 @@ class Job {
     const src = await area._taker(s, this.from, a, this.move);
     let dst = src.foreign ? { s, trash: area.trash } : await area._doer(s, to);
     if (dst.who && replace && (await s.lstat(target).catch(orNull) || {}).uid !== dst.who.uid) dst = { s, trash: area.trash };
+    this.line = { s, via: [src, dst] };
     const party = (d) => (d.who ? d.who.uid : null);
     const [ours, theirs] = await Promise.all([s.space(paths.split(from).dir), s.space(to)]);
     const near = this.move && party(src) === party(dst) && !(ours && theirs && ours.id !== theirs.id) && mounts.same(list, from, to) !== false;

@@ -593,7 +593,7 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
 
       const paste = async (from, n, to, o = {}) => {
         const { job } = await a.paste(id(from), [].concat(n).map(id), id(to), o);
-        for (;;) { const r = await a.pasteGo(job); if (r.state === 'done') return r; assert.notEqual(r.state, 'ask'); }
+        for (;;) { const r = await a.pasteGo(job); if (r.state === 'done') return r; assert.notEqual(r.state, 'ask', `${n}: ${JSON.stringify(r)} ${fs.readdirSync(to)}`); }
       };
       const own = (f) => { const q = fs.lstatSync(f); return [q.uid, q.gid, (q.mode & 0o7777).toString(8)]; };
       const scene = (n) => list.find((x) => x.name === n);
@@ -702,6 +702,7 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         assert.equal(await codeOf(a.downloadAsk(id(c.dir), id('mein')).then((x) => read(x.download))), 'account_lost');
         assert.ok(!a.sftp.closed && s.closed);
         assert.equal((await read((await a.downloadAsk(id(c.dir), id('fremd'))).download)).toString(), 'root');
+        spawnSync('/bin/sh', ['-c', `: > "${path.join(c.dir, 'mein')}"`], { timeout: 5000 }); // who waits at the pipe on the device goes
         for (const n of ['mein', 'fremd']) fs.rmSync(path.join(c.dir, n));
         await end(); await area();
       });
@@ -712,6 +713,7 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         const closed = p('nurroot');
         for (const move of [false, true]) {
           for (const k of [1, 4, 9, 15, 22, 30]) {
+            for (const f of [path.join(o.dir, 'x'), path.join(c.dir, 'r')]) fs.rmSync(f, { force: true });
             put(c, 'x', 'alt'); fs.writeFileSync(path.join(closed, 'r'), 'root');
             const s = await a.accounts.get({ ...o.owner, groups: [o.owner.gid], home: Buffer.from(world.home(o.owner.name)) });
             const { _ask } = s;
