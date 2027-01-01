@@ -83,10 +83,17 @@
     const old = p.was ? el('span', { class: 'clc-was', text: T('mcp.ui.renamed_by_claude', { was: p.was, when: new Date(p.since).toLocaleDateString(lang, { day: 'numeric', month: 'long' }) }) }) : null;
     return [p.rest ? `${p.value}, ${p.rest}` : p.value, old].filter(Boolean);
   }
+  /** Days of the week (1 is Monday) and lists of our words, in the language of the page: „Mo–Fr, So“, „Werbung, Glücksspiel“ */
+  function spelled(p) {
+    const day = (d) => new Date(Date.UTC(2024, 0, Number(d))).toLocaleDateString(lang, { weekday: 'short', timeZone: 'UTC' }); // 1 January 2024 was a Monday
+    const runs = [];
+    (p.days ? p.days.split(',').map(Number) : []).forEach((d) => { const r = runs[runs.length - 1]; if (r && r[1] === d - 1) r[1] = d; else runs.push([d, d]); });
+    return { ...p, ...(p.days ? { days: runs.map(([a, b]) => (a === b ? day(a) : `${day(a)}${b === a + 1 ? ', ' : '–'}${day(b)}`)).join(', ') } : {}), ...(p.what ? { what: p.what.split(',').map((x) => T(`mcp.word.what_${x}`)).join(', ') } : {}) };
+  }
   /** A sentence of GateControl with its first words in bold: **…** */
   const rich = (x) => phrase(x).split(/\*\*(.+?)\*\*/).map((t, i) => (i % 2 ? el('b', { text: t }) : t));
   function stepCard(s, many, warn = true) {
-    const rows = s.texts.lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, }, l.params.word ? [T(l.params.word, { ...l.params, ...(l.params.at ? { when: when(l.params.at) } : {}) })] : valueOf(l.params))]));
+    const rows = s.texts.lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, }, l.params.word ? [T(l.params.word, { ...spelled(l.params), ...(l.params.at ? { when: when(l.params.at) } : {}) })] : valueOf(l.params))]));
     return [
       el('div', { class: 'clc-what' }, [iconOf(s.function), el('h3', { text: phrase(s.texts.title) })]),
       el('section', { class: 'clc-card' }, [el('dl', { class: 'clc-facts' }, rows), many && s.state !== 'waiting' ? el('p', { class: 'clc-muted', text: T(`mcp.ui.did_step.${s.state}`) }) : null]),

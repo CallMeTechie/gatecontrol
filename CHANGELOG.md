@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.395.1] — 2027-01-01
+
+### Fixes
+- Die Zugriffsliste nennt die Person je Gerät, und „wie vorher“ heißt es erst, wenn es stimmt (#775)
+
+---
+
+## [1.395.0] — 2027-01-01
+
+### Features
+- Claude Code stellt Werbefilter und Haushalts-Fernseher ein (#766)
+
+---
+
+## [1.394.2] — 2027-01-01
+
+### Fixes
+- Löschen und Deaktivieren sagen vorher, was weiterläuft und was fehlt (#770)
+
+---
+
 ## [1.394.1] — 2027-01-01
 
 ### Fixes
