@@ -565,7 +565,7 @@ module.exports = (ctx) => {
         const sees = () => page.$$eval('#clc-body .clc-seg button:first-child', (l) => l.map((x) => x.getAttribute('aria-pressed')).join());
         step('claude: cloud: what she chose', (await sees()) === 'true,false,false,true,false', await sees());
         await pics('95-cloud-verbunden');
-        await page.click('#clc-body .clc-seg:nth-of-type(1) button:last-child');
+        await page.click('#clc-body .clc-seg[aria-label="Zustand und Störungen"] button:last-child');
         await page.waitForFunction(() => document.querySelector('#clc-body .clc-seg button:first-child').getAttribute('aria-pressed') === 'false');
         step('claude: cloud: less goes at once', (await sees()) === 'false,false,false,true,false', await sees());
         await page.click('#clc-body .clc-tolog');
