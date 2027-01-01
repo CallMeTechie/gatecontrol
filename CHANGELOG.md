@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.389.1] — 2027-01-01
+
+### Fixes
+- Je Person gibt es eine Obergrenze für Fernsitzungen (#759)
+
+---
+
 ## [1.389.0] — 2027-01-01
 
 ### Features
