@@ -90,9 +90,10 @@ describe('with a backup', () => {
     file.data.settings = file.data.settings.filter((s) => s.key !== KEY);
     await restore(file);
     assert.equal(await told(), now);
-    file.data.settings.push({ key: KEY, value: 'x' });
-    await restore(file);
-    assert.equal(await told(), now);
+    for (const values of [['x'], ['a'.repeat(64), 'x']]) {
+      await restore({ ...file, data: { ...file.data, settings: [...file.data.settings, ...values.map((value) => ({ key: KEY, value }))] } });
+      assert.equal(await told(), now, String(values));
+    }
   });
 });
 

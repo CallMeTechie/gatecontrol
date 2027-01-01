@@ -1607,7 +1607,9 @@ async function putIn(backup, state) {
       }
       insertSetting.run(s.key, s.value);
     }
-    if (own && !settings.some((s) => s.key === own.key && /^[0-9a-f]{64}$/.test(s.value))) insertSetting.run(own.key, own.value);
+    // what is stored now counts, not what the file has somewhere: it may have it twice
+    const held = own && db.prepare('SELECT value FROM settings WHERE key = ?').get(own.key);
+    if (own && !(held && /^[0-9a-f]{64}$/.test(held.value))) insertSetting.run(own.key, own.value);
     // A backup from before the Pi-hole integration was removed: its settings
     // (with the instances' passwords) and token scopes are not taken over.
     try { require('./piholeRemoval').purge(db); }
