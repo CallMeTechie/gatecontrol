@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.402.0] — 2027-01-01
+
+### Features
+- Eigener, enger Schlüssel für den VPN-Dienst eines Windows-PCs (#783)
+
+---
+
+## [1.401.0] — 2027-01-01
+
+### Features
+- Claude Code stellt Adressvergabe, Haus-Failover und WLAN-Wächter ein (#772)
+
+---
+
 ## [1.400.0] — 2027-01-01
 
 ### Features
