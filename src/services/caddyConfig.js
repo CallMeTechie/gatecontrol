@@ -1463,6 +1463,9 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     }
   }
 
+  // the own addresses are logged without what people look for (services/caddyOwnLogs.js)
+  require('./caddyOwnLogs').apply(caddyConfig, [gcHost, ...vpnMgmtHosts, ...portalHosts]);
+
   // L4 config
   if (l4Routes.length > 0) {
     const activeL4Routes = [];

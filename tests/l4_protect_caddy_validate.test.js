@@ -52,6 +52,7 @@ after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { 
 
 function validate(cfg) {
   cfg.logging.logs.access.writer.filename = path.join(tmp, 'caddy', 'access.log');
+  if (cfg.logging.logs.own) cfg.logging.logs.own.writer.filename = cfg.logging.logs.access.writer.filename;
   if (cfg.logging.logs.l4conn) cfg.logging.logs.l4conn.writer.filename = path.join(tmp, 'caddy', 'l4conn.log');
   const file = path.join(tmp, 'caddy.json');
   fs.writeFileSync(file, JSON.stringify(cfg));
