@@ -1656,6 +1656,7 @@ async function putIn(backup, state) {
 
     kept.done({ userIdByName });
     timeRules.done();
+    require('./restoreCounters').goOn(db);
     zones.ways({ peerIdMap, poolId: targets.poolId });
 
     // Tables of the former built-in integrations (kept until imported into

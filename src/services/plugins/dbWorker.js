@@ -63,10 +63,14 @@ db.pragma(`journal_size_limit = ${JOURNAL_SIZE_LIMIT}`);
 db.pragma('foreign_keys = ON');
 db.pragma('trusted_schema = OFF');
 db.pragma(`max_page_count = ${Math.max(256, Math.floor(workerData.maxBytes / db.pragma('page_size', { simple: true })))}`);
+// a file that begins now: its counters go up before the plugin's first start (counters.js)
+const begins = !db.prepare("SELECT 1 FROM sqlite_master WHERE name = '_gc_migrations'").get();
 db.exec(`
   CREATE TABLE IF NOT EXISTS _gc_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS _gc_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS _gc_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (datetime('now')));
+  CREATE TABLE IF NOT EXISTS _gc_state (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+  ${begins ? "INSERT OR REPLACE INTO _gc_state (key, value) VALUES ('new', 1);" : ''}
 `);
 since[0] = Date.now();
 Atomics.store(state, 0, 1);
@@ -145,12 +149,43 @@ function migrate({ list }) {
   return { applied: pending.map((m) => m.version) };
 }
 
-const WRITES = new Set(['exec', 'migrate', 'kv.set', 'kv.delete', 'settings.set']);
+/**
+ * Before the plugin starts (counters.js). due: the file came from a backup; runs: the starts the host counted — a file that counted fewer
+ * is an older one. Then, and when the file is new, every AUTOINCREMENT goes up to `floor`. → { raised: tables, floor, runs }
+ * A table that devices follow by its numbers has `<table>_gaps (lo, hi)` beside it: what was skipped is noted there. follow: tables that
+ * stay as they are without it — the plugin is too old to tell a device that it was ahead of the backup.
+ */
+function counters({ due, runs, floor, follow }) {
+  return db.transaction(() => {
+    const get = (key) => { const r = db.prepare('SELECT value FROM _gc_state WHERE key = ?').get(key); return r ? r.value : 0; };
+    const set = db.prepare('INSERT OR REPLACE INTO _gc_state (key, value) VALUES (?, ?)');
+    const mine = get('runs');
+    let raised = 0;
+    if (due || get('new') || mine < runs) {
+      const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 4) <> '_gc_'").all().filter((t) => /\bAUTOINCREMENT\b/i.test(t.sql || ''));
+      const had = (name) => { const r = db.prepare('SELECT seq FROM sqlite_sequence WHERE name = ?').get(name); return r ? r.seq : 0; };
+      for (const { name } of tables) {
+        const gaps = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(`${name}_gaps`);
+        if (!gaps && (follow || []).includes(name)) continue;
+        if (gaps && had(name) < floor) db.prepare(`INSERT INTO "${gaps.name.replace(/"/g, '""')}" (lo, hi) VALUES (?, ?)`).run(had(name), floor);
+        if (!db.prepare('UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = ?').run(floor, name).changes) db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)').run(name, floor);
+        raised++;
+      }
+      set.run('new', 0);
+    }
+    const now = Math.max(mine, runs) + 1;
+    set.run('runs', now);
+    return { raised, floor, runs: now };
+  })();
+}
+
+const WRITES = new Set(['exec', 'migrate', 'counters', 'kv.set', 'kv.delete', 'settings.set']);
 
 const ops = {
   query,
   exec,
   migrate,
+  counters,
   migrations: () => ({ list: db.prepare('SELECT version, name, applied_at FROM _gc_migrations ORDER BY version').all() }),
   'kv.get': ({ key }) => { const r = db.prepare('SELECT value FROM _gc_kv WHERE key = ?').get(String(key)); return { value: r ? JSON.parse(r.value) : null }; },
   'kv.set': ({ key, value }) => {

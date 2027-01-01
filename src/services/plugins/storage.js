@@ -51,7 +51,7 @@ const SLOW_WINDOW_MS = 5 * 60 * 1000;
 const SLOW_TOP = 5;
 const SLOW_KEYS_MAX = 200;
 // a write: what syncs the disk at a commit (before WAL: every one of these), or what changed rows
-const WRITE_OPS = new Set(['exec', 'migrate', 'kv.set', 'kv.delete', 'settings.set']);
+const WRITE_OPS = new Set(['exec', 'migrate', 'counters', 'kv.set', 'kv.delete', 'settings.set']);
 const WRITE_WORDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'COMMIT', 'END', 'BEGIN', 'CREATE', 'DROP', 'ALTER', 'SAVEPOINT', 'RELEASE']);
 /** The first word of a statement (fingerprint) is one of WRITE_WORDS. */
 function writeSql(sql) {

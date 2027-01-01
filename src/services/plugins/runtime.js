@@ -478,6 +478,8 @@ async function ensureRunning(plugin) {
   if (p && p.plugin.version !== plugin.version) { await p.stop(); procs.delete(plugin.id); p = null; }
   if (!p) { p = new PluginProcess(plugin); procs.set(plugin.id, p); }
   p.plugin = plugin;
+  // not in the restart after a crash: the file is the same one
+  if (!p.child && !p.restartTimer) await require('./counters').ready(plugin.id);
   p.start();
   return p;
 }

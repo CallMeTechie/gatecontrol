@@ -537,6 +537,7 @@ async function removeInstalled(p, mode) {
     require('./legacy').forget(id);
     require('../kiosk').forgetPlugin(id);
     require('./setupNotices').forget(id);
+    require('./counters').forget(id);
   }
   // An uninstalled plugin marks nobody as a kiosk user any more.
   require('../kiosk').invalidate();
