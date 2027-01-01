@@ -223,6 +223,7 @@ router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation(
     res.json({ ok: true, restored: result, csrfToken: newToken });
   } catch (err) {
     if (err.code === 'trial_running') return res.status(409).json({ ok: false, code: err.code, error: req.t('net_trial.err.restore') });
+    if (err.code === 'no_admin') return res.status(409).json({ ok: false, code: err.code, error: req.t('st.bk.no_admin') });
     logger.error({ error: err.message }, 'Failed to restore backup');
     res.status(500).json({ ok: false, error: req.t('error.backup.restore') });
   } finally {

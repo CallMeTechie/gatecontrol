@@ -475,6 +475,11 @@ GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ �
 
 **Nicht drin** sind:
 
+- die **Einstellungen im Heimnetz**: Werbefilter mit Profilen und Zeiten, Geräte mit Namen und
+  Personen, Adressvergabe, Haus-Failover, Notleitung, WLAN-Wächter, Kameras und Drucker.
+  Spielst du die Sicherung auf demselben Server ein, behält jedes Gateway, was heute
+  eingestellt ist. Auf einem neuen Server richtest du das neu ein. Die Seite nennt vor dem
+  Einspielen, welche Gateways es betrifft;
 - die Dateien von Drive und Plugins auf einem **Speicherziel** (NAS, Cloud) –
   sie bleiben dort liegen, das Backup kennt nur ihre Liste;
 - kurzlebige Daten wie Anmeldungen, Protokolle, Login-Versuche und
@@ -490,8 +495,16 @@ GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ �
   Passwort.
 
 **Vor dem Einspielen:** Danach gilt alles so, wie es in der Datei steht. Geräte, die
-du seitdem gesperrt oder gelöscht hast, kommen damit wieder ins VPN. Sperre sie nach
-dem Einspielen noch einmal.
+du seitdem gelöscht hast, kommen damit wieder ins VPN. Lösche sie nach dem Einspielen
+noch einmal. Gesperrte Geräte und Konten bleiben gesperrt, wenn GateControl sie in der
+Sicherung wiedererkennt. Alle anderen nennt die Vorschau. Sie nennt auch, wer wieder
+Administrator wird und was wieder aus dem Internet erreichbar ist. Geräte behalten ihren
+Zugang von heute. Sagt die Seite, dass ein Gateway ohne Einstellungen fürs Heimnetz zurückkommt oder wegfällt, und vergibt es die Adressen,
+schalte zuerst die Adressvergabe (DHCP) im Heimrouter ein.
+
+Auf demselben Server bleiben Zeitregeln, Profile, Passkeys und verbundene Konten (etwa
+Google), wie sie heute sind. Spielst du die Sicherung ein, weil jemand Fremdes Zugang hatte,
+sieh danach die Passkeys und verbundenen Konten deiner Benutzer durch.
 
 **Prüfen:** Unter „Lokale Backup-Dateien“ steht beim neuesten Backup kein ⚠;
 beim Ziel außer Haus meldet „Wiederherstellung testen“ keine Warnung.

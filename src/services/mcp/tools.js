@@ -149,6 +149,7 @@ const STEP = {
   login_not_held: 'It could not be made sure that the login holds, so the address was closed again.',
   not_served: 'It is stored, but the web server did not take it over yet, so the old state may still hold. GateControl keeps trying; tell the person.',
   login_not_sure: 'The sign-in is stored, but it could not be made sure that it holds. Tell the person to open the address and look.',
+  putting_back: 'The web server did not take it, and GateControl is putting the old state back. Until then the change may still hold; tell the person.',
   other_web_server: 'It is stored, but the web server belongs to another GateControl installation and does not take it from this one. Do not try again; tell the person.',
   other_way: 'Somebody switched it at the same moment. Look how it is now with peers.get.',
   not_closed: 'It could not be made sure that the login holds, and the address is not closed for sure yet. GateControl keeps trying. Tell the person.',

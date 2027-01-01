@@ -50,7 +50,7 @@ function webServerNotice(state) {
   setTimeout(() => {
     const text = window.GC.t && window.GC.t[`web_server.${state}`];
     if (!text) return;
-    window.showToast(text, state === 'pending' ? 'warning' : 'info');
+    window.showToast(text, state === 'other_instance' ? 'info' : 'warning');
     // above the place of the others: „Saved“ of the page may come before or after it
     document.body.lastElementChild.classList.add('toast-web-server');
     setTimeout(() => { try { sessionStorage.removeItem(WEB_SERVER_KEY); } catch { /* nothing was kept */ } }, 2500);

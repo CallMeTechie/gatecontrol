@@ -164,6 +164,13 @@ describe('something else happens while the web server is asked', () => {
     assert.deepEqual([listed(id), JSON.parse(row(id).ip_filter_rules).map((x) => x.value)], [[peer], ['203.0.113.5']]);
   });
 
+  it('a change of a device that was not finished itself takes nothing from the list', async () => {
+    const grants = require('../src/services/deviceGrants');
+    const { id } = await made({ acl_enabled: true, acl_peers: [peer, peer2] });
+    await during(() => routes.remove(id), async () => { assert.throws(() => db.transaction(() => { grants.drop([peer2]); throw new Error('no'); })(), /no/); });
+    assert.deepEqual(listed(id), [peer, peer2]);
+  });
+
   it('the other address of the host is deleted as well: the host comes back with the one that stays', async () => {
     const hosts = require('../src/services/hosts');
     const { id } = await made();

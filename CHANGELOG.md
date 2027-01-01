@@ -1,5 +1,47 @@
 # Changelog
 
+## [1.396.0] — 2027-01-01
+
+### Features
+- „Als Administrator“ lädt hoch und speichert in Ordnern anderer mit den Rechten dieses Kontos (#773)
+
+---
+
+## [1.395.4] — 2027-01-01
+
+### Fixes
+- Zeitregeln werden beim Einspielen einer Sicherung zugeordnet (#784)
+
+---
+
+## [1.395.3] — 2027-01-01
+
+### Fixes
+- Beim Ersetzen als Administrator stammen Besitzer und Rechte immer von der ersetzten Datei (#782)
+
+---
+
+## [1.395.2] — 2027-01-01
+
+### Fixes
+- Zwei Gateways im selben Heimnetz vergeben nicht mehr unbemerkt beide Adressen (#774)
+
+---
+
+## [1.395.1] — 2027-01-01
+
+### Fixes
+- Die Zugriffsliste nennt die Person je Gerät, und „wie vorher“ heißt es erst, wenn es stimmt (#775)
+
+---
+
+## [1.395.0] — 2027-01-01
+
+### Features
+- Claude Code stellt Werbefilter und Haushalts-Fernseher ein (#766)
+
+---
+
 ## [1.394.2] — 2027-01-01
 
 ### Fixes

@@ -3080,6 +3080,29 @@
     if (r && (r.code === 'PASSPHRASE_REQUIRED' || r.code === 'DECRYPT_FAILED')) { $('st-rs-passrow').hidden = false; $('st-rs-pass').focus(); }
     return r && r.code ? O.errorText(r, ['offsite.err.generic', r.error || '']) : (r && r.error) || t('st.err.generic');
   }
+  /** What becomes of the home network: its settings are in no backup (services/backupKeep.js) → sentences, `warn` when something is lost */
+  function homeLines(s) {
+    const h = s.home || {};
+    const a = s.accounts || {};
+    const names = (l) => (l || []).join(', ');
+    const has = (l) => Array.isArray(l) && l.length > 0;
+    const out = [];
+    if (has(h.keeps)) out.push({ text: t('st.bk.home_keeps', { names: names(h.keeps) }) });
+    if (has(s.locked)) out.push({ text: t('st.bk.home_locked', { names: names(s.locked) }) });
+    for (const k of ['admins', 'opens', 'bares', 'accesses', 'owners', 'releases', 'ends', 'factors', 'unlocked']) if (has(s[k])) out.push({ warn: true, text: t('st.bk.' + k, { names: names(s[k]) }) });
+    if (has(s.people)) out.push({ warn: true, text: t('st.bk.home_people', { names: names(s.people) }) });
+    if (has(h.bare)) out.push({ warn: true, text: t('st.bk.home_bare', { names: names(h.bare) }) }, { warn: true, text: t('st.bk.home_bare_dhcp') });
+    if (has(h.gone)) out.push({ warn: true, text: t('st.bk.home_gone', { names: names(h.gone) }) });
+    if (has(h.assigns)) out.push({ warn: true, text: t('st.bk.home_gone_dhcp', { names: names(h.assigns) }) });
+    const to = s.targets || {};
+    if (has(to.off)) out.push({ warn: true, text: t('st.bk.targets_off', { names: names(to.off) }) });
+    if (has(to.fewer)) out.push({ warn: true, text: t('st.bk.targets_fewer', { names: names(to.fewer) }) });
+    if (has(to.ways)) out.push({ warn: true, text: t('st.bk.targets_ways', { names: names(to.ways) }) });
+    if (has(to.standing_in)) out.push({ warn: true, text: t('st.bk.targets_standing_in', { names: names(to.standing_in) }) });
+    if (a.passkeys || a.connected) out.push({ text: t('st.bk.keeps_accounts', a) });
+    return out;
+  }
+  let rsHome = [];
   async function previewRestore() {
     if (!rsFile) return;
     $('st-rs-box').hidden = false;
@@ -3100,14 +3123,21 @@
       prev.appendChild(el('div', { class: 'st-warn-text st-incomplete-line', text: t('st.bk.restore_incomplete') + ' ' + O.incompleteItems(inc).join('; ') }));
       prev.dataset.state = 'warn';
     }
+    // what gets lost by it: also in the question before (services/backupKeep.js, backupRules.js)
+    rsHome = homeLines(s);
+    if (s.rules_lost && s.rules_lost.length) rsHome.push({ warn: true, rules: true, text: t('st.bk.rules_lost', { names: s.rules_lost.join(', ') }) });
+    if (s.rules_without) rsHome.push({ warn: true, rules: true, text: t('st.bk.rules_without') });
+    rsHome.forEach((x) => prev.appendChild(el('div', { class: (x.warn ? 'st-warn-text ' : '') + (x.rules ? 'st-rules-line' : 'st-home-line'), text: x.text })));
+    if (rsHome.some((x) => x.warn)) prev.dataset.state = 'warn';
     rsPluginAware = !!s.plugin_aware;
+    if (s.no_admin) { prev.appendChild(el('div', { class: 'st-incomplete-line st-no-admin', text: t('st.bk.no_admin') })); prev.dataset.state = 'crit'; return; }
     rsReady = true;
     $('st-rs-go').hidden = false;
   }
   $('st-rs-go').addEventListener('click', async (e) => {
     if (!rsReady) return;
     const detail = t('settings.restore_warning_detail') + ' ' + t('settings.restore_warning_devices') + (rsPluginAware ? ' ' + t('settings.restore_warning_plugins') : '');
-    if (!(await D.confirm({ danger: true, title: t('settings.restore_confirm'), message: t('settings.restore_warning'), detail, okLabel: t('settings.restore_confirm_ok') }))) return;
+    if (!(await D.confirm({ danger: true, title: t('settings.restore_confirm'), message: [t('settings.restore_warning'), ...rsHome.filter((x) => x.warn).map((x) => x.text)], detail, okLabel: t('settings.restore_confirm_ok') }))) return;
     // „Bist du es?“ before the file goes out (it can be large)
     const btn = $('st-rs-go');
     const token = await window.GCConfirm.ask({ method: 'POST', path: '/api/v1/settings/restore', level: 'admin' });
@@ -3117,7 +3147,19 @@
     busy(btn, false);
     if (r.ok) {
       const x = r.restored;
-      await D.alert({ title: t('settings.restore_done_title'), message: t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }) });
+      const bare = x.home && x.home.bare && x.home.bare.length ? [t('st.bk.home_done_bare', { names: x.home.bare.join(', ') })] : [];
+      if (x.people && x.people.length) bare.push(t('st.bk.home_people', { names: x.people.join(', ') }));
+      if (x.factors && x.factors.length) bare.push(t('st.bk.factors', { names: x.factors.join(', ') }));
+      if (x.ends && x.ends.length) bare.push(t('st.bk.ends', { names: x.ends.join(', ') }));
+      if (x.releases && x.releases.length) bare.push(t('st.bk.releases', { names: x.releases.join(', ') }));
+      if (x.owners && x.owners.length) bare.push(t('st.bk.owners', { names: x.owners.join(', ') }));
+      if (x.accounts && (x.accounts.passkeys || x.accounts.connected)) bare.push(t('st.bk.done_accounts'));
+      if (x.targets && x.targets.off.length) bare.push(t('st.bk.targets_off', { names: x.targets.off.join(', ') }));
+      if (x.targets && x.targets.fewer.length) bare.push(t('st.bk.targets_fewer', { names: x.targets.fewer.join(', ') }));
+      if (x.targets && x.targets.ways.length) bare.push(t('st.bk.targets_ways', { names: x.targets.ways.join(', ') }));
+      if (x.targets && x.targets.standing_in.length) bare.push(t('st.bk.targets_standing_in', { names: x.targets.standing_in.join(', ') }));
+      if (x.rules_lost && x.rules_lost.length) bare.push(t('st.bk.rules_done', { names: x.rules_lost.join(', ') }));
+      await D.alert({ title: t('settings.restore_done_title'), message: [t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }), ...bare] });
       window.location.reload();
     } else { $('st-rs-preview').textContent = restoreError(r); $('st-rs-preview').dataset.state = 'crit'; }
   });

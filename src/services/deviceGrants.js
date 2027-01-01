@@ -8,6 +8,8 @@
 //   assign(ids, userId)   every way to give a device to a person or to nobody → what it lost
 //   withToken(token, …)   the access of an app goes to somebody else: the device with it, when nobody else uses it
 //   losing(ids, userId)   the same, only looked up, to ask before
+//   fromFile(id, user, last)   a backup goes in: whose it is by the file; its entries are not there yet
+//   settled([{ id, allowed }]) … and now they are: of these devices only what they have today (backupKeep.js holders)
 //   drop(ids)             for good: inside the transaction of whoever deletes devices or their person
 //   grantsOf(id)          → names of web addresses
 //
@@ -41,14 +43,14 @@ const listsWith = (id) => getDb().prepare('SELECT r.id, r.domain, r.label FROM r
 const peer = (id) => getDb().prepare('SELECT id, name, allowed_ips, peer_type, user_id, last_user_id FROM peers WHERE id = ?').get(id);
 function grantsOf(id) { const p = peer(id); return p ? names([...listsWith(p.id), ...filtersFor(ipOf(p))]) : []; }
 
-// What devices lost lately, for a change of a web address that is taken back afterwards (rowsUndo.js). In memory: such a change
-// does not outlive the process.
-const lately = []; // { n, id, ip }
+// What devices lost lately, for a change of a web address that is taken back afterwards (rowsUndo.js). In a table of this
+// connection only: such a change does not outlive the process, and what a transaction did not finish is not in it.
 let count = 0;
+const lately = () => { const db = getDb(); db.exec('CREATE TEMP TABLE IF NOT EXISTS lately_lost (n INTEGER, id INTEGER, ip TEXT)'); return db; };
 const mark = () => count;
 /** Everything lost since mark() also goes out of these web addresses. */
 function again(since, routeIds) {
-  for (const { id, ip } of lately.filter((x) => x.n > since)) {
+  for (const { id, ip } of lately().prepare('SELECT id, ip FROM temp.lately_lost WHERE n > ?').all(since)) {
     for (const r of routeIds) getDb().prepare('DELETE FROM route_peer_acl WHERE peer_id = ? AND route_id = ?').run(id, r);
     for (const r of filtersFor(ip).filter((x) => routeIds.includes(x.id))) getDb().prepare('UPDATE routes SET ip_filter_rules = ? WHERE id = ?').run(JSON.stringify(r.rest), r.id);
   }
@@ -59,8 +61,8 @@ function drop(ids) {
   for (const id of ids) {
     const p = peer(id);
     if (!p) continue;
-    lately.push({ n: ++count, id: p.id, ip: ipOf(p) });
-    if (lately.length > 1000) lately.shift();
+    lately().prepare('INSERT INTO temp.lately_lost (n, id, ip) VALUES (?, ?, ?)').run(++count, p.id, ipOf(p));
+    getDb().prepare('DELETE FROM temp.lately_lost WHERE n <= ?').run(count - 1000);
     const [lists, filters] = [listsWith(p.id), filtersFor(ipOf(p))];
     if (!lists.length && !filters.length) continue;
     getDb().prepare('DELETE FROM route_peer_acl WHERE peer_id = ?').run(p.id);
@@ -88,6 +90,28 @@ function assign(ids, userId, { keepUnknown = false } = {}) {
     for (const p of rows) set.run(userId, isPerson(userId) ? userId : former(p), p.id);
     return lost;
   })();
+}
+
+const fromFile = (id, userId, last) => { getDb().prepare('UPDATE peers SET user_id = ?, last_user_id = ? WHERE id = ?').run(userId, last, id); };
+/** Web addresses a device may reach because of itself → Set of their numbers */
+function routesOf(id) { const p = peer(id); return new Set(p ? [...listsWith(p.id), ...filtersFor(ipOf(p))].map((r) => r.id) : []); }
+/**
+ * A device has the entries of the file now. They were meant for whoever had it then; when that is not surely who had it until today,
+ * whoever has it in the hand gets none that it does not have today: allowed, numbers of entries.
+ */
+function settled(list) {
+  for (const { id, allowed } of list) {
+    const p = peer(id);
+    if (!p) continue;
+    for (const r of listsWith(p.id)) if (!allowed.has(r.id)) getDb().prepare('DELETE FROM route_peer_acl WHERE peer_id = ? AND route_id = ?').run(p.id, r.id);
+    for (const r of filtersFor(ipOf(p))) if (!allowed.has(r.id)) getDb().prepare('UPDATE routes SET ip_filter_rules = ? WHERE id = ?').run(JSON.stringify(r.rest), r.id);
+  }
+}
+/** Does this row of a backup, no entry yet, let in a device by its name or address? */
+function letsInByFile(r, name, address) {
+  if (Array.isArray(r.acl_peer_names) && r.acl_peer_names.includes(name)) return true;
+  const { toRange } = require('./l4');
+  return letsIn(r) && parse(r.ip_filter_rules).some((x) => x && ['ip', 'cidr'].includes(x.type) && toRange(x.value) === toRange(address));
 }
 
 /** Are there web addresses released for this person, and does their list let in the devices of people? Whoever uses such a device gets in there. */
@@ -153,4 +177,4 @@ async function settle(lost, { by = null } = {}) {
   return require('./caddySync').syncUntilDone('device_grants');
 }
 
-module.exports = { mark, again, assign, give, deviceOf, withToken, losing, look, drop, grantsOf, shutBy, settle };
+module.exports = { fromFile, settled, routesOf, letsInByFile, mark, again, assign, give, deviceOf, withToken, losing, look, drop, grantsOf, shutBy, settle };
