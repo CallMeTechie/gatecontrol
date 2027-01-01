@@ -281,6 +281,10 @@ describe('what is refused before anything is made', () => {
       assert.equal(e.field, 'address');
       assert.ok(e.holds === 'Es wurde nichts angelegt.' && e.helps && !e.helps.startsWith('assistant.'));
     }
+    // the gateway's second address, once it reports it
+    const net1 = { lan_ip: '192.168.7.2', lan_subnets: [{ cidr: '192.168.7.0/24', primary: true }] };
+    w.telemetry({ ...net1, lan_addresses: ['192.168.7.2', '192.168.7.3'] });
+    try { assert.equal((await refusedWith({ address: '192.168.7.3' })).reason, 'host_own'); } finally { w.telemetry({ lan_ip: '192.0.2.2', lan_subnets: [{ cidr: '192.0.2.0/24', primary: true }] }); }
     os.networkInterfaces = () => ({ eth0: [{ family: 'IPv4', address: '192.0.2.44', internal: false }] });
     assert.equal((await refusedWith({ address: '192.0.2.44' })).reason, 'host_own');
     // a name of GateControl leads into the same home network

@@ -256,7 +256,7 @@ function homeNet(peerId) {
   const s = g.settings;
   const net = parseSubnet(s.net.subnet);
   if (!net) return null;
-  return { subnet: s.net.subnet, router: s.net.router, net, range: { start: s.rangeStart, end: s.rangeEnd }, reservations: s.reservations || [], dhcpOn: s.stage === 'on',
+  return { subnet: s.net.subnet, router: s.net.router, net, range: { start: s.rangeStart, end: s.rangeEnd }, pools: dhcp().pools(s, s.net).list, reservations: s.reservations || [], dhcpOn: s.stage === 'on',
     primary: g.primary, members: g.members, ha: !!s.ha, leaseKnownH: s.leaseKnownH, dnsServers: s.dns === 'custom' ? s.dnsServers : [] };
 }
 
@@ -326,7 +326,8 @@ function vipProblems(vip, peerId, n, now = Date.now(), own = null, other = null)
   if (!usableHost(vip) || !inNet(vip, n.net)) return ['vip_outside'];
   if (edgeOf(vip, n.net)) return ['vip_outside'];
   const out = [];
-  if (n.range.start && n.range.end && v4Int(vip) >= v4Int(n.range.start) && v4Int(vip) <= v4Int(n.range.end)) out.push('vip_in_range');
+  // an address that is left out of the range is not handed out
+  if (n.pools.some(([a, b]) => v4Int(vip) >= v4Int(a) && v4Int(vip) <= v4Int(b))) out.push('vip_in_range');
   const why = takenAddresses(peerId, n, now).get(vip);
   if ((why && !(own && vip === own && why === 'device')) || (other && vip === other)) out.push('vip_taken');
   return out;
@@ -1145,7 +1146,7 @@ function badge(peerId) {
 
 module.exports = {
   normalizeSettings, parsePatch, save, enable, disable, tick, configPayload, dhcpPart, ipv4OnlyFor, parseEvent, onEvent, view, badge, status,
-  houseOf, candidate, vipProblems, suggestVip, readiness, drainState, pushFor, houseTel, vridFor,
+  houseOf, homeNet, candidate, vipProblems, suggestVip, readiness, drainState, pushFor, houseTel, vridFor,
   lbEnable, lbDisable, lbReadiness, lbDrainState, lbCapable, proposal, keepVia, vridBFor, potOf, blockFor, potTick,
   newAuth, HouseError, DEFAULTS, CAPABILITY, CAPABILITY_LB, MIN_GATEWAY, MIN_GATEWAY_LB, PRIOS, PRIOS_B, LB_PREEMPT_S, MAX_DEVICES, MAX_MEMBERS, _homeState: homeState,
   _pot: { told: potTold, blocked: potBlocked },

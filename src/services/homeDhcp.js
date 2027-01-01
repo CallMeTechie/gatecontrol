@@ -62,6 +62,16 @@ const DEFAULTS = Object.freeze({
   reservations: [], reservationsChecked: false, net: null, gen: 0, stageAt: 0, ha: null,
 });
 
+/** What the API answers with, by the word of the error (also of PUT …/features). Anything else is a fault: 500. */
+const HTTP_STATUS = {
+  not_found: 404, invalid: 400, duplicate_mac: 400, duplicate_ip: 400, range_required: 400, range_outside: 400, range_order: 400,
+  self_in_range: 400, router_in_range: 400, exclude_outside: 400, reservation_outside: 400, reservation_taken: 400, dns_required: 400,
+  range_empty: 400, gateway_in_range: 409, house_in_range: 409, reservation_gateway: 409, reservation_house: 409, ha_first_offline: 409, no_net: 409, not_capable: 409, role_taken: 409, no_static: 409, platform_no_dhcp: 409, no_service: 409, prepare_first: 409,
+  // step 4: failover
+  ha_backup_needs_standby: 400, ha_same: 400, ha_needs_on: 409, ha_not_capable: 409, ha_platform: 409, ha_not_in_home: 409, ha_other_net: 409,
+  ha_self_in_range: 409, ha_self_reserved: 409, ha_off: 409, ha_no_backup: 409, ha_partners_online: 409, ha_too_soon: 409, ha_backup_offline: 409,
+};
+
 class DhcpError extends Error {
   constructor(code, message) { super(message || code); this.code = code; }
 }
@@ -284,7 +294,8 @@ function problemsOf(s, net) {
   if (!hostIn(s.rangeStart, n) || !hostIn(s.rangeEnd, n)) out.push({ code: 'range_outside' });
   else if (v4Int(s.rangeStart) > v4Int(s.rangeEnd)) out.push({ code: 'range_order' });
   else {
-    const inRange = (ip) => v4Int(ip) >= v4Int(s.rangeStart) && v4Int(ip) <= v4Int(s.rangeEnd);
+    // left out is not handed out: a partner whose place was left out may be the one that hands out now
+    const inRange = (ip) => v4Int(ip) >= v4Int(s.rangeStart) && v4Int(ip) <= v4Int(s.rangeEnd) && !s.excludes.some((x) => v4Int(ip) >= v4Int(x.start) && v4Int(ip) <= v4Int(x.end));
     if (inRange(net.self)) out.push({ code: 'self_in_range' });
     if (inRange(net.router)) out.push({ code: 'router_in_range' });
   }
@@ -417,6 +428,54 @@ function needReady(r) {
   if (!r.net) throw new DhcpError('no_net', 'the gateway did not report its home network yet');
 }
 
+/** Addresses of the home network that belong to something which keeps them: → [{ ip, what: 'gateway' | 'house', fixed }] */
+function keptAddresses(peerId) {
+  const out = [];
+  for (const id of homeIds(peerId)) {
+    const t = id === Number(peerId) ? {} : telemetryOf(id);
+    // one that gets its address by DHCP may have it from this very range
+    if (usableHost(t.lan_ip)) out.push({ ip: t.lan_ip.trim(), what: 'gateway', fixed: (addressState(t) || {}).ok === true });
+  }
+  let house = null;
+  try { house = require('./homeFailover').houseOf(peerId); } catch { house = null; }
+  if (house && house.settings.stage !== 'off') for (const ip of [house.settings.vip, house.settings.vipB]) if (ip) out.push({ ip, what: 'house', fixed: true });
+  return out;
+}
+const SEEN_MS = 30 * 24 * 3600 * 1000;
+/**
+ * Is this the MAC of whoever has the address there now? A gateway may have a reservation of its own. By a lease that runs, else
+ * by the device the network watch saw there last, not too long ago.
+ */
+function isAt(peerId, mac, ip, now = Date.now()) {
+  const ids = homeIds(peerId);
+  const marks = ids.map(() => '?').join(',');
+  const leases = db().prepare(`SELECT data FROM dhcp_leases WHERE peer_id IN (${marks})`).all(...ids).flatMap((r) => json(r.data, []) || []);
+  if (leases.some((l) => l && l.ip === ip && normMac(l.mac) === mac && (!l.expires || l.expires > now))) return true;
+  const last = db().prepare(`SELECT mac FROM netwatch_devices WHERE ip = ? AND last_seen >= ? AND peer_id IN (${marks}) ORDER BY last_seen DESC, id DESC LIMIT 1`).get(ip, now - SEEN_MS, ...ids);
+  return !!last && normMac(last.mac) === mac;
+}
+const within = (list, ip) => list.some(([a, b]) => v4Int(ip) >= v4Int(a) && v4Int(ip) <= v4Int(b));
+/** What must not be handed out a second time, for what this change turns. Throws DhcpError. */
+function needFree(peerId, before, out, reservations) {
+  const given = out.stage !== 'off' && out.net ? pools(out, out.net).list : [];
+  // whatever brings it in: the range, an exception, or a DNS server of its own that kept its place free until now. What was
+  // handed out already holds nobody up; beginning to hand out counts as new
+  const was = before.net && (before.stage === 'on' || before.stage === out.stage) && before.stage !== 'off' ? pools(before, before.net).list : [];
+  const turned = JSON.stringify(given) !== JSON.stringify(was);
+  const kept = turned || reservations ? keptAddresses(peerId) : [];
+  if (turned) {
+    const hit = kept.find((k) => k.fixed && within(given, k.ip) && !within(was, k.ip));
+    if (hit) throw new DhcpError(`${hit.what}_in_range`, `dhcp: the address of ${hit.what === 'house' ? 'the house failover' : 'another gateway'} is in the range`);
+  }
+  if (reservations) {
+    const had = new Set(before.reservations.map((r) => `${r.mac} ${r.ip}`));
+    for (const r of out.reservations) {
+      const hit = had.has(`${r.mac} ${r.ip}`) ? null : kept.find((k) => k.ip === r.ip);
+      if (hit && !(hit.what === 'gateway' && isAt(peerId, r.mac, r.ip))) throw new DhcpError(`reservation_${hit.what}`, `dhcp: a reservation uses the address of ${hit.what === 'house' ? 'the house failover' : 'another gateway'}`);
+    }
+  }
+}
+
 /**
  * After a patch: stage changes (prepare needs a ready gateway and valid settings; on only after prepare),
  * the network taken from the gateway when preparing, a new `gen` whenever what the gateway gets changes.
@@ -448,6 +507,11 @@ function finalize(peerId, before, after, patch, tel, now = Date.now()) {
     const net = out.stage !== 'off' ? out.net : (netOf(tel) || out.net);
     const probs = out.stage === 'off' && !net ? [] : problemsOf(out, net).filter((p) => p.code !== 'range_required' || out.stage !== 'off');
     if (probs.length) throw new DhcpError(probs[0].code, `dhcp: ${probs[0].code}`);
+  }
+  needFree(peerId, before, out, !!patch && patch.reservations !== undefined);
+  // while the primary is away a partner hands out the addresses, by what this gateway's settings tell it: it would stop at once
+  if (haReq && before.ha && !alive(peerId, now).online && (haReq.standby !== before.ha.standby.id || haReq.backup !== (before.ha.backup ? before.ha.backup.id : null))) {
+    throw new DhcpError('ha_first_offline', 'the gateway that hands out the addresses is not reachable: its partner would stop at once');
   }
   // step 4: partners of the failover (only while the primary hands out the addresses)
   if (haReq) out.ha = buildHa(peerId, out, before.ha, haReq, tel, now);
@@ -655,7 +719,7 @@ function haCandidate(primaryId, id, d) {
   const net = netOf(tel);
   if (!net) reasons.push('no_net');
   else if (d && d.net && (net.subnet !== d.net.subnet || net.router !== d.net.router)) reasons.push('ha_other_net');
-  else if (d && d.rangeStart && d.rangeEnd && v4Int(net.self) >= v4Int(d.rangeStart) && v4Int(net.self) <= v4Int(d.rangeEnd)) reasons.push('ha_self_in_range');
+  else if (d && d.net && within(pools(d, d.net).list, net.self)) reasons.push('ha_self_in_range');
   if (net && d && d.reservations.some((r) => r.ip === net.self)) reasons.push('ha_self_reserved');
   if (Number(id) !== Number(primaryId) && settingsOf(id).stage !== 'off') reasons.push('role_taken');
   return { id: Number(id), name: gatewayName(id), online: alive(id).online, ok: !reasons.length, reasons, self: net ? net.self : null, platformReason: pf.reason };
@@ -1262,5 +1326,5 @@ module.exports = {
   // step 4: failover
   groupOf, roleOf, haCandidate, haView, haBlock, haStatusOf, haLive, certOf, parseCert, afterSet, notifyGroup, backupState, activateBackup, normHa,
   _channel: channel, _lastHaState: lastHaState,
-  DhcpError, DEFAULTS, MIN_GATEWAY, MIN_GATEWAY_HA, CAPABILITY, HA_CAPABILITY, HA_PORT, BACKUP_AFTER_MS, CHANNEL_TROUBLE_MS, RETENTION_DAYS, MAX_EVENTS, UNREACHABLE_MS, STATES,
+  DhcpError, HTTP_STATUS, DEFAULTS, MIN_GATEWAY, MIN_GATEWAY_HA, CAPABILITY, HA_CAPABILITY, HA_PORT, BACKUP_AFTER_MS, CHANNEL_TROUBLE_MS, RETENTION_DAYS, MAX_EVENTS, UNREACHABLE_MS, STATES,
 };
