@@ -225,7 +225,7 @@ router.post('/', async (req, res) => {
 router.get('/unassigned-tokens', (req, res) => {
   try {
     const list = withPeers(tokens.toAdminList(tokens.listUnassigned()));
-    res.json({ ok: true, tokens: list, here: require('../../services/deviceAccess').deviceAt(req.ip), machine_binding: tokens.machineBindingState() });
+    res.json({ ok: true, tokens: list, here: require('../../services/deviceAccess').deviceAt(require('../../utils/doors').sender(req)), machine_binding: tokens.machineBindingState() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to list unassigned tokens');
     res.status(500).json({ ok: false, error: req.t('error.users.unassigned_tokens') });
@@ -297,7 +297,7 @@ router.get('/:id', (req, res) => {
       .all(id).map((p) => ({ id: p.id, name: p.name, ip: String(p.allowed_ips || '').split('/')[0] }));
     const enabledAdmins = getDb().prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND enabled = 1").get().c;
     res.json({
-      here: require('../../services/deviceAccess').deviceAt(req.ip),
+      here: require('../../services/deviceAccess').deviceAt(require('../../utils/doors').sender(req)),
       ok: true,
       // administrators always see the picture; avatarHidden: "für andere verborgen" (who sees it is the person's choice)
       user: { ...user, ...lookOf(avatars.info(id)), ...hiddenOf(avatars.info(id)) },

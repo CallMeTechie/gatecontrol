@@ -1894,6 +1894,7 @@
         a.retired ? el('p', { class: 'pgx-hint', 'data-retired': a.area, text: t('plugins.areas.retired_hint', { at: fmtDateTime(a.retired.at) })
           + (a.retired.only.count ? ' ' + t('plugins.areas.retired_only', { count: a.retired.only.count, size: P.fmtBytes(a.retired.only.bytes) }) : '') }) : null,
         a.state === 'unreachable' && a.error && !a.retired ? el('p', { class: 'pgx-stg-err', text: stgErrorText(a.error) }) : null,
+        a.state === 'moving' && a.error === 'no_room' ? el('p', { class: 'pgx-hint', 'data-no-room': a.area, text: t('plugins.areas.no_room') }) : null,
         a.sealed ? el('p', { class: 'pgx-hint', 'data-sealed': a.area, text: t('plugins.areas.sealed_hint') }) : null,
         scanBox,
         el('div', { class: 'pgx-inline pgx-area-ctl' }, [

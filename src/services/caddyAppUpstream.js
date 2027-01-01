@@ -1,5 +1,7 @@
 'use strict';
 
+const { APP_SOCKET, PROBE_SOCKET, SENDER, PORTAL_PEER } = require('../utils/doors');
+
 /**
  * Upstream block for every reverse_proxy that targets the local Node app
  * (management UI, portal, route-auth pages, forward-auth subrequest).
@@ -36,11 +38,44 @@ const APP_KEEP_ALIVE_MS = 130 * 1000;
 const CADDY_UPSTREAM_IDLE_MS = 120 * 1000;
 const APP_TRY_INTERVAL = '250ms';
 
-function appUpstream(port = 3000) {
+/**
+ * Where the app is: its socket (utils/doors.js). Never its port as a second choice: while the app starts, another program on this server
+ * could have that.
+ */
+function appUpstream(port = 3000, socket = APP_SOCKET) {
   return {
-    upstreams: [{ dial: `127.0.0.1:${port}` }],
+    upstreams: [{ dial: socket ? `unix/${socket}` : `127.0.0.1:${port}` }],
     load_balancing: { try_duration: APP_TRY_DURATION, try_interval: APP_TRY_INTERVAL },
   };
 }
 
-module.exports = { appUpstream, APP_TRY_DURATION, APP_TRY_INTERVAL, APP_KEEP_ALIVE_MS, CADDY_UPSTREAM_IDLE_MS };
+const REMOTE = '{http.request.remote.host}';
+/**
+ * The reverse_proxy to the app, the only way there. It says who is connected to Caddy — set, so that nothing a client sent is left — and
+ * under which name the page was asked for (Caddy itself would take both from a proxy it trusts, and it trusts every private address).
+ * portal: the page that may name the device (caddyConfig.js, portal); every other one takes such a header away, and every one
+ * what only the check before a route says (caddyAuthSubroute.js). more: further fields.
+ * Caddy deletes after it has set: one header is never in both.
+ */
+function appProxy(more = {}, { portal = false, set = {}, port } = {}) {
+  return {
+    handler: 'reverse_proxy',
+    ...appUpstream(port),
+    ...more,
+    headers: {
+      request: {
+        set: { ...set, 'X-Forwarded-Host': ['{http.request.hostport}'], [SENDER]: [REMOTE], ...(portal ? { [PORTAL_PEER]: [REMOTE] } : {}) },
+        delete: [...(portal ? [] : [PORTAL_PEER]), ...['X-Route-Domain', 'X-Forwarded-Method', 'X-Forwarded-Uri'].filter((h) => !(h in set))],
+      },
+    },
+  };
+}
+
+/** A server of its own at a socket: GateControl asks itself through Caddy (routes/index.js /health), the way every page goes. */
+const probeServer = () => (PROBE_SOCKET ? {
+  listen: [`unix/${PROBE_SOCKET}|0600`],
+  automatic_https: { disable: true },
+  routes: [{ handle: [appProxy({ rewrite: { method: 'GET', uri: '/health/app' } })], terminal: true }],
+} : null);
+
+module.exports = { appProxy, probeServer, appUpstream, APP_TRY_DURATION, APP_TRY_INTERVAL, APP_KEEP_ALIVE_MS, CADDY_UPSTREAM_IDLE_MS };

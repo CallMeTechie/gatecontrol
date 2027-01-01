@@ -180,7 +180,9 @@ target and seen by the other, both ways round.
   first (`gone-…`, noted in `plugin_media_gone.parked` before). Is the file
   still at the other target then, in its full size and readable, it goes; else
   it gets its name back. Not clear, or a target does not answer: later again.
-  After a crash the noted names are given back first.
+  After a crash the noted names are given back first. Found nowhere, a name is
+  only forgotten when the file is surely at its new place: the disk may not be
+  mounted yet.
 - Is it gone with the other name and there again with its own, the two are one
   place: nothing with the same key is deleted between them any more.
 - Cloud storage cannot rename: a mark beside the file is looked for at the other
@@ -191,7 +193,7 @@ target and seen by the other, both ways round.
 **Room on this server:** files that lie only at the old target come through the
 cache, 25 at a time, never over its limit and never into the last 512 MB of the
 disk; what has arrived leaves before the next ones. Is there no room, the move
-waits. One file larger than the whole cache comes alone.
+waits, and the page says so (`no_room`). One file larger than the whole cache comes alone.
 
 ## Is everything there?
 

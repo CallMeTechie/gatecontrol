@@ -1,4 +1,4 @@
-# 13. Claude Code
+# 13. MCP-Zugang für Claude Code
 
 [← KI-Assistent](12-ki-assistent.md) · [Inhaltsverzeichnis](README.md)
 
@@ -6,6 +6,9 @@
 ihm erlauben, in GateControl nachzusehen und Änderungen vorzuschlagen. Dann
 fragst du es zum Beispiel: „Warum ist das Gateway weg?“ oder sagst: „Schalte die
 Vorschau für den Kunden ein.“
+
+**MCP** ist die Schnittstelle, über die solche KI-Werkzeuge mit GateControl
+sprechen. Deshalb heißt die Seite dazu **„MCP-Zugang“**.
 
 > **Gut zu wissen:** Was ins Internet geht, bestätigst du **immer selbst** mit
 > Passkey oder 2FA-Code. Felder mit Schlüsseln oder Passwörtern bekommt Claude
@@ -21,9 +24,9 @@ Vorschau für den Kunden ein.“
 
 ## Verbinden
 
-1. Klicke im Menü auf **„Claude Code“**. Hast du mehrere Linux-Rechner, wähle
-   den richtigen aus. Du kommst auch über **Peers / Clients** hin: beim Rechner
-   auf „⋯“ und **„Claude Code“**.
+1. Öffne **Einstellungen → MCP-Zugang** und klicke beim Linux-Rechner auf
+   **„Öffnen“**. Du kommst auch über **Peers / Clients** hin: beim Rechner
+   auf „⋯“ und **„MCP-Zugang“**.
 2. Klicke auf **„Claude Code verbinden“**.
 3. Gib das Konto ein, unter dem Claude Code auf dem Rechner läuft. `root` geht nicht.
 4. Bestätige mit deinem Passkey oder dem Code deiner 2FA-App. Das geht nicht
@@ -244,7 +247,8 @@ noch einmal auf **„Behalten“**.
 ## Wenn Claude um Erlaubnis bittet
 
 1. Dein Handy meldet sich mit „Claude bittet um Erlaubnis“. Tippe auf **„Ansehen“**
-   und melde dich an. Du findest die Anfrage auch auf der Seite „Claude Code“.
+   und melde dich an. Du findest die Anfrage auch unter
+   **Einstellungen → MCP-Zugang**.
 2. Lies, was sich ändert. Diese Angaben schreibt GateControl. Was Claude dazu
    schreibt, steht getrennt darunter.
 3. Tippe auf **„Mit Passkey bestätigen“** oder auf **„Ablehnen“**.
