@@ -174,6 +174,19 @@ function parseDevice(d, now) {
   };
 }
 
+/** Did it get rows of a deleted gateway and nothing of its own? Those have no address yet. */
+function bequeathed(peerId) { return !db().prepare('SELECT 1 FROM netwatch_devices WHERE peer_id = ? AND ip IS NOT NULL').get(peerId); }
+/**
+ * A device only a gateway that is being deleted has seen, on another gateway of the home: with what was decided about it, as not seen
+ * yet. When it is seen there, it is this very row. → id of the row
+ */
+function takeOver(row, peerId) {
+  const now = Date.now();
+  return Number(db().prepare(`INSERT INTO netwatch_devices (peer_id, mac, ip, vendor, hostname, random_mac, online, first_seen, last_seen, status, name, owner_user_id, presence, guest, decided_at, notified_at, created_at, updated_at)
+    VALUES (?, ?, NULL, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(peerId, row.mac, row.vendor, row.hostname, row.random_mac, row.first_seen, row.last_seen, row.status === 'new' ? 'known' : row.status, row.name, row.owner_user_id,
+    row.presence, row.guest, row.decided_at, row.notified_at, now, now).lastInsertRowid);
+}
+
 /** POST /api/v1/gateway/netwatch — { scanAt, full, devices: [...] } → { devices: n } */
 function ingest(peerId, body) {
   const b = body && typeof body === 'object' ? body : null;
@@ -197,7 +210,9 @@ function ingest(peerId, body) {
   let inherited = false;
   db().transaction(() => {
     // in the transaction: two gateways of one home network reporting at the same moment see each other's rows
-    baseline = db().prepare('SELECT COUNT(*) AS n FROM netwatch_devices WHERE peer_id = ?').get(peerId).n === 0;
+    // it has not looked around yet: no rows, or only such as came from a deleted gateway (takeOver())
+    baseline = db().prepare('SELECT COUNT(*) AS n FROM netwatch_devices WHERE peer_id = ?').get(peerId).n === 0
+      || (bequeathed(peerId) && !(db().prepare('SELECT netwatch_scan_at AS at FROM gateway_features WHERE peer_id = ?').get(peerId) || {}).at);
     const seen = new Set();
     for (const d of devices) {
       if (seen.has(d.mac)) continue;
@@ -455,12 +470,12 @@ function update(peerId, deviceId, patch, { ip, user } = {}) {
     const rows = rowsOfMac(ids, cur.mac);
     if (!rows.some((r) => r.id === cur.id)) rows.push(cur);
     // whose device it is, is still asked (homeChoice.js): only who says that answers it. Anything else, as its name, goes to the
-    // other gateways alone, and they keep the rest
+    // other gateways alone, and they keep the rest. It decides nothing about whose it is either
     const answers = p.ownerUserId !== undefined || p.guest !== undefined || !require('./homeChoice').resting(ids).has(cur.mac);
     for (const r of rows) {
       const next = answers || r.id === cur.id ? all : onlyNamed(r, p);
       const pc = next.presence !== (r.presence === 1) || next.owner !== r.owner_user_id;
-      set.run(next.name, next.owner, next.status, next.presence ? 1 : 0, next.guest ? 1 : 0, pc ? 1 : 0, pc ? 1 : 0, next.status, now, now, now, r.id);
+      set.run(next.name, next.owner, next.status, next.presence ? 1 : 0, next.guest ? 1 : 0, pc ? 1 : 0, pc ? 1 : 0, next.status, now, answers ? now : r.decided_at, now, r.id);
       if (pc) touched.push(r);
     }
   })();
@@ -619,6 +634,6 @@ async function scan(peerId) {
 function _resetForTest() { for (const t of timers.values()) clearTimeout(t); timers.clear(); }
 
 module.exports = {
-  NetwatchError, MAX_DEVICES, NOTICE_GAP_MS, ingest, list, update, remove, losesWith, scan, scheduleNotice, sendNotice, flushPending, reconcileHomes,
+  NetwatchError, MAX_DEVICES, NOTICE_GAP_MS, ingest, list, update, remove, takeOver, losesWith, scan, scheduleNotice, sendNotice, flushPending, reconcileHomes,
   homeIds, stopTimers: _resetForTest, _resetForTest, _gapMs: null,
 };
