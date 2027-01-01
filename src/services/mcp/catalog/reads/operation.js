@@ -6,7 +6,7 @@
 // opened or when they signed in is `personal`. No parameter searches in the raw entries: whoever may ask „is there one with
 // …?“ reads what the answer hides. `find` looks through the answer, after it was cleaned (../../read.js).
 
-const { f, all, map, PERIOD } = require('../fields');
+const { f, all, map, notice, PERIOD } = require('../fields');
 
 const LEVEL = Object.freeze(['error', 'warn']); // the rest is what somebody did: `people: '0'` leaves it out
 const SOURCE = Object.freeze(['server', 'plugins']);
@@ -17,7 +17,7 @@ const FIELDS = { ...all('trace', 'code status count action kind type state step 
 /** What a plugin writes is not ours and may be anything: that it did, when and which known error it is, but not the text. */
 const own = (x) => (x.source === 'plugins' ? { ...x, msg: undefined, text_of_plugin: true } : x);
 const PROBLEM = f('code known level count first last status mutedUntil notifyOnReturn guarded', { title: 'trace', sources: map(), plugins: map(), samples: [EVENT], flags: f('new returned quiet') });
-const NOTE = { ...f('id event_id topic priority source created_at recipients_label delivered total read silent status'), title: 1, body: 1 };
+const NOTE = { ...f('id event_id topic priority source created_at recipients_label delivered total read silent status text_left_out'), title: 1, body: 1 };
 
 module.exports = {
   'status.problems': { route: 'GET /dashboard/problems', effect: 'read', de: 'Störungen und Hinweise', en: 'Problems and notices', out: { generated_at: 1, summary: f('total error warning on_demand'),
@@ -47,8 +47,8 @@ module.exports = {
   'logs.saved_views': { route: 'GET /logs/saved', effect: 'read', de: 'Gespeicherte Protokollansichten', en: 'Saved log views', out: { saved: [f('id kind name createdAt')] } },
 
   'notices.devices': { route: 'GET /notify/devices', effect: 'personal', de: 'Geräte, die Mitteilungen bekommen', en: 'Devices that get notifications', out: { devices: [f('token_id name platform app_version state via connected_since last_seen queued', { user: f('id name role') })] } },
-  'notices.history': { route: 'GET /notify/history', effect: 'personal', de: 'Mitteilungsverlauf', en: 'History of notifications', query: { limit: 'int', before: 'int', days: 'int' }, out: { items: [NOTE], next_before: 1 } },
-  'notices.get': { route: 'GET /notify/history/:id', effect: 'personal', de: 'Eine Mitteilung', en: 'One notification', out: { notification: NOTE, deliveries: [f('device_name user_name state via queued_at delivered_at read_at')] } },
+  'notices.history': { route: 'GET /notify/history', effect: 'personal', de: 'Mitteilungsverlauf', en: 'History of notifications', query: { limit: 'int', before: 'int', days: 'int' }, rows: { items: notice }, out: { items: [NOTE], next_before: 1 } },
+  'notices.get': { route: 'GET /notify/history/:id', effect: 'personal', de: 'Eine Mitteilung', en: 'One notification', rows: { notification: notice }, out: { notification: NOTE, deliveries: [f('device_name user_name state via queued_at delivered_at read_at')] } },
   'notices.overview': { route: 'GET /notify/overview', effect: 'read', de: 'Mitteilungszentrale: Überblick', en: 'Notification centre: overview', out: { kpis: f('devices_total'), hub: f('enabled retention_h max_queue allow_direct') } },
   'notices.rules': { route: 'GET /notify/rules', effect: 'read', de: 'Mitteilungszentrale: Regeln', en: 'Notification centre: rules', out: { rules: [f('event_id group label priority ch_app ch_email ch_webhook delay_s bundle_s recovery enabled plugin_id', { recipients: f('admins owner subscribers', { users: [1], groups: [1], person_groups: [1] }) })] } },
   'notices.settings': { route: 'GET /notify/settings', effect: 'read', de: 'Mitteilungszentrale: Einstellungen', en: 'Notification centre: settings', out: f('enabled retention_h history_days max_queue allow_direct email_fallback_s') },

@@ -2,7 +2,7 @@
 
 // Web addresses, domains, certificates, the web firewall, plugins, AI. See ../index.js for the form of a row.
 
-const { f, map } = require('../fields');
+const { f, map, pluginLine } = require('../fields');
 
 const RULES = { rules: [f('id target_type target_id mode schedule valid_from valid_until label enabled created_at updated_at')], state: 1 };
 // left out on purpose: basic_auth_user, custom_headers (carry keys), mirror_targets and backends (raw JSON), PEMs
@@ -43,7 +43,7 @@ module.exports = {
 
   'plugins.list': { route: 'GET /plugins', effect: 'read', de: 'Installierte Plugins', en: 'Installed plugins', out: { allowUnsigned: 1, autoUpdate: 1, catalogCheck: 1, serverVersion: 1, plugins: [PLUGIN] } },
   'plugins.get': { route: 'GET /plugins/:id', effect: 'read', de: 'Ein Plugin', en: 'One plugin', out: { plugin: PLUGIN } },
-  'plugins.logs': { route: 'GET /plugins/:id/logs', effect: 'personal', de: 'Protokoll eines Plugins', en: 'Log of a plugin', out: { logs: [{ level: 1, message: 'trace', created_at: 1 }] } },
+  'plugins.logs': { route: 'GET /plugins/:id/logs', effect: 'personal', de: 'Protokoll eines Plugins', en: 'Log of a plugin', rows: { logs: (x, p) => pluginLine(x, p.id) }, out: { logs: [{ level: 1, message: 'trace', created_at: 1, text_of_plugin: 1 }] } },
   'plugins.settings': { route: 'GET /plugins/:id/settings', effect: 'read', de: 'Einstellungen eines Plugins, Geheimes verborgen', en: 'Settings of a plugin, secrets hidden', out: { defs: [f('key type label help min max group')], groups: [f('id label')], values: map('flat'), status: [f('group tone text')] } },
   'plugins.legacy': { route: 'GET /plugins/:id/legacy', effect: 'read', de: 'Übernahme alter Daten in ein Plugin', en: 'Taking old data into a plugin', out: { legacy: f('dataset eligible reason available running dismissed', { counts: map() }) } },
   'plugins.storage_areas': { route: 'GET /plugins/:id/media/areas', effect: 'read', de: 'Dateibereiche eines Plugins', en: 'File areas of a plugin', out: { areas: [f('area label form bytes count quota state error encrypted free', { target: f('id kind label') })] } },
@@ -60,7 +60,7 @@ module.exports = {
   'edge.gateways': { route: 'GET /edge/gateways', effect: 'read', de: 'Plugin-Teile auf den Gateways', en: 'Plugin parts on the gateways', out: { gateways: [f('id name edgeEnabled mqttEnabled mqttTls allowUnsignedEdge', { connection: f('online lastSeen reason'), plugins: f('assigned enabled attention'), mqtt: { accounts: 1, status: f('running clients') } })] } },
   'edge.gateway': { route: 'GET /edge/gateways/:id', effect: 'read', de: 'Plugin-Teile eines Gateways', en: 'Plugin parts of a gateway', out: { gateway: f('id name', { settings: f('edgeEnabled mqttEnabled mqttTls allowUnsignedEdge'), connection: f('online connectedAt lastSeen reason'),
     plugins: [f('id name version verified enabled', { assignment: f('enabled state reason', { status: f('state version rssMb restarts at') }) })], mqtt: { status: f('running clients') } }) } },
-  'edge.logs': { route: 'GET /edge/gateways/:id/logs', effect: 'personal', de: 'Protokoll der Plugin-Teile eines Gateways', en: 'Log of the plugin parts of a gateway', query: { limit: 'int', before: 'int', plugin: 'word', kind: 'word' }, out: { entries: [{ ...f('id pluginId kind level at'), message: 'trace' }] } },
+  'edge.logs': { route: 'GET /edge/gateways/:id/logs', effect: 'personal', de: 'Protokoll der Plugin-Teile eines Gateways', en: 'Log of the plugin parts of a gateway', query: { limit: 'int', before: 'int', plugin: 'word', kind: 'word' }, rows: { entries: (x) => (x.pluginId ? pluginLine(x, x.pluginId) : x) }, out: { entries: [{ ...f('id pluginId kind level at text_of_plugin'), message: 'trace' }] } },
   'edge.mqtt_accounts': { route: 'GET /edge/gateways/:id/mqtt/accounts', effect: 'read', de: 'MQTT-Konten eines Gateways, ohne Passwort', en: 'MQTT accounts of a gateway, without the password', out: { accounts: [f('id gatewayId username label pluginId locked createdAt', { acl: [f('access topic')] })] } },
   'edge.plugin': { route: 'GET /edge/plugins/:pluginId', effect: 'read', de: 'Gateway-Teil eines Plugins', en: 'Gateway part of a plugin', out: { plugin: f('id name version verified enabled', { gateways: [f('id name edgeEnabled online reason', { assignment: f('enabled state reason') })] }) } },
 

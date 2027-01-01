@@ -422,6 +422,40 @@ describe('looking something up', () => {
     assert.deepEqual(line, { value: { entries: [{ msg: 'x', fields: { err: 'y', peerId: 3 } }] }, hidden: ['entries[].fields.accessToken', 'entries[].fields.ip', 'entries[].fields.username'] });
   });
 
+  it('notices of plugins and people, and the logs of plugins nobody looked at, go out without their text', async () => {
+    const read = require('../src/services/mcp/read');
+    const { LOG_OPEN } = require('../src/services/mcp/catalog/fields');
+    const ute = await w.person('ute');
+    const look = async (id, params) => (await read.run(catalog.get(id), params, { accessId: 1, userId: ute.id })).result;
+    const add = (source) => Number(w.db.prepare("INSERT INTO notifications (event_id, event_type, source, priority, title, body, created_at) VALUES ('x', 'plugin_notice', ?, 'normal', 'KOEDER-Betreff', 'KOEDER-Text', ?)").run(source, new Date().toISOString()).lastInsertRowid);
+    const ids = Object.fromEntries(['system', 'plugin:gatecontrol-mail', 'plugin:gatecontrol-dns', `manual:${ute.id}`].map((s) => [s, add(s)]));
+    const all = (await look('notices.history', { limit: 50 })).items;
+    for (const [source, id] of Object.entries(ids)) {
+      for (const n of [all.find((x) => x.id === id), (await look('notices.get', { id })).notification]) {
+        assert.equal(n.source, source);
+        assert.deepEqual([n.title, n.body, n.text_left_out], source === 'system' ? ['KOEDER-Betreff', 'KOEDER-Text', undefined] : [undefined, undefined, true], source);
+      }
+    }
+    // a closed list: what is not on it is closed, whatever it is called
+    assert.ok(LOG_OPEN.every((x) => !/mail|messenger|vault|notizen|drive|gatedrop|schule|familie|alltag/.test(x)));
+    require('../src/services/license')._overrideForTest({ api_tokens: true, vpn_peers: -1, gateway_peers: 40 });
+    const gateway = (await require('../src/services/gateways').createGateway({ name: 'haus-protokoll' })).peer.id;
+    const edge = require('../src/services/edge/store');
+    edge.addLog(gateway, null, 'system', 'info', 'disconnected');
+    const closed = ['gatecontrol-mail', 'gatecontrol-vault', 'gatecontrol-hello2', 'fremd'];
+    const registry = require('../src/services/plugins/registry');
+    for (const id of [...closed, 'gatecontrol-dns']) {
+      if (!registry.get(id)) { const c = w.db.prepare('PRAGMA table_info(plugins)').all().filter((x) => x.notnull && x.dflt_value === null && !x.pk); w.db.prepare(`INSERT INTO plugins (id${c.map((x) => `, ${x.name}`).join('')}) VALUES (?${', ?'.repeat(c.length)})`).run(id, ...c.map((x) => (/INT/i.test(x.type) ? 1 : (/manifest|json|permissions/i.test(x.name) ? '{}' : '1.0.0')))); }
+      registry.addLog(id, 'warn', 'KOEDER-Zeile');
+      edge.addLog(gateway, id, 'log', 'warn', 'KOEDER-Zeile');
+      const open = id === 'gatecontrol-dns';
+      for (const line of [(await look('plugins.logs', { id })).logs[0], (await look('edge.logs', { id: gateway, plugin: id })).entries[0]]) {
+        assert.deepEqual([line.message, line.text_of_plugin, line.level], open ? ['KOEDER-Zeile', undefined, 'warn'] : [undefined, true, 'warn'], id);
+      }
+    }
+    assert.ok((await look('edge.logs', { id: gateway })).entries.some((x) => x.message === 'disconnected'), 'what GateControl writes itself');
+  });
+
   it('asks the stage of the access first', async () => {
     const read = require('../src/services/mcp/read');
     const lena = await w.person('lena');
