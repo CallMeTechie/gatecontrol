@@ -265,6 +265,7 @@ function exportTables(db) {
     entry.group_name = p.group_id
       ? (db.prepare('SELECT name FROM peer_groups WHERE id = ?').get(p.group_id)?.name || null)
       : null;
+    entry.access_rules = require('./backupRules').rulesOf(db, 'peer', p.id);
     delete entry.id;
     delete entry.group_id;
     delete entry.announce_by;
@@ -289,6 +290,7 @@ function exportTables(db) {
     try {
       entry.group_refs = db.prepare('SELECT group_id FROM route_group_acl WHERE route_id = ? ORDER BY group_id').all(r.id).map(g => g.group_id);
     } catch { entry.group_refs = []; }
+    entry.access_rules = require('./backupRules').rulesOf(db, 'route', r.id);
     delete entry.id;
     delete entry.peer_id;
     delete entry.target_peer_id;
@@ -907,6 +909,11 @@ function validateBackup(backup) {
 /**
  * Get summary of backup contents
  */
+function rulesLook(data) {
+  const { lost, without } = require('./backupRules').look(data);
+  return { rules_lost: lost, rules_without: without };
+}
+
 function getBackupSummary(backup) {
   const d = backup.data || {};
   return {
@@ -939,8 +946,8 @@ function getBackupSummary(backup) {
     plugin_aware: backup.version >= 5 && Array.isArray(d.plugins),
     // the messenger bridges' state: { snapshot, at, bytes, rooms } or null
     bridges: require('./bridges/backup').summaryOf(d.bridges),
-    // devices and entries whose time rules find nobody in this file (backupRules.js)
-    rules_lost: require('./backupRules').look(d),
+    // devices and entries whose time rules may find nobody in this file, and a file that has none (backupRules.js)
+    ...rulesLook(d),
   };
 }
 
@@ -1095,10 +1102,10 @@ async function restoreBackup(backup) {
   // the off-site targets stay; the peer / route of their "Verbindung" is found again by name / domain
   let offsiteVia = [];
   try { offsiteVia = require('./offsite').viaSnapshot(db); } catch (err) { logger.warn({ err: err.message }, 'backup restore: off-site connections not noted'); }
-  const rulesLost = require('./backupRules').look(backup.data);
+  const rulesLooked = rulesLook(backup.data);
   const restore = db.transaction(() => {
     // the times in which devices and entries may be reached go along to their new numbers (backupRules.js)
-    const settleRules = require('./backupRules').keep(db);
+    const timeRules = require('./backupRules').keep(db);
     // Plans of the assistant: no open one survives, the emergency stop does (docs/feature-ki-assistent-plaene.md)
     const settlePlans = require('./assistant/plans').beforeRestore();
     // addresses in the VPN of today: not for a new device until the web server has the restored lists
@@ -1161,6 +1168,7 @@ async function restoreBackup(backup) {
       row.announce_by = null; // a restored device is no new one (newDeviceNotice.js)
       const result = dynamicInsert(db, 'peers', ['group_name', 'private_key', 'preshared_key'], row);
       peerIdMap.set(p.name, result.lastInsertRowid);
+      timeRules.row('peer', result.lastInsertRowid, p.access_rules);
     }
 
     // Restore users — with their original id when the backup has it
@@ -1324,6 +1332,7 @@ async function restoreBackup(backup) {
       row.user_ids = remapIdList(row.user_ids, remapUsers);
       const excluded = ['peer_name', 'target_peer_name', 'acl_peer_names', 'group_refs'];
       const result = dynamicInsert(db, 'routes', excluded, row);
+      timeRules.row('route', result.lastInsertRowid, r.access_rules);
       if (Array.isArray(r.group_refs) && r.group_refs.length) {
         const insGroupAcl = db.prepare('INSERT OR IGNORE INTO route_group_acl (route_id, group_id) VALUES (?, ?)');
         const groupExists = db.prepare('SELECT 1 FROM groups WHERE id = ?');
@@ -1480,7 +1489,7 @@ async function restoreBackup(backup) {
       }
     }
 
-    settleRules();
+    timeRules.done();
 
     // Tables of the former built-in integrations (kept until imported into
     // their plugins): replaced only when the backup carries them.
@@ -1544,6 +1553,8 @@ async function restoreBackup(backup) {
   require('./unusedRedirects').report();
   require('./emptyLists').report();
   require('./deviceAccess').reportEnded();
+  // other numbers now
+  require('./accessReconciler').renumbered();
 
   // The restored settings may name another zone for the device names.
   try {
@@ -1610,7 +1621,7 @@ async function restoreBackup(backup) {
     plugins_skipped: pluginResult.skipped,
     plugins_removed: pluginResult.removed,
     bridges: bridgesResult,
-    rules_lost: rulesLost,
+    ...rulesLooked,
   };
 }
 

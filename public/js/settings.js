@@ -3103,6 +3103,7 @@
     }
     // what gets lost by it: also in the question before (services/backupRules.js)
     rsWarn = s.rules_lost && s.rules_lost.length ? [t('st.bk.rules_lost', { names: s.rules_lost.join(', ') })] : [];
+    if (s.rules_without) rsWarn.push(t('st.bk.rules_without'));
     rsWarn.forEach((text) => prev.appendChild(el('div', { class: 'st-warn-text st-rules-line', text })));
     if (rsWarn.length) prev.dataset.state = 'warn';
     rsPluginAware = !!s.plugin_aware;
