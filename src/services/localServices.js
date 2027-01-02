@@ -1,8 +1,8 @@
 'use strict';
 
-// guacd (remote desktop) and the virus scanner on this server listen on the server itself only (docs/feature-local-services.md). They ask
-// nobody who is there. So only GateControl itself reaches them: two rules of the server's firewall, in a chain of their own (GC_LOCAL), for
-// these ports and for connections from the server itself only. No other rule is touched, no policy is changed.
+// guacd (remote desktop) and the virus scanner on this server listen on the server itself only (docs/feature-local-services.md).
+// Only GateControl itself reaches them: two rules of the server's firewall, in a chain of their own (GC_LOCAL), for these ports and for
+// connections from the server itself only. No other rule is touched, no policy is changed.
 //
 //   * Root may connect; GateControl, its web server and its connections to both services run as root (in the container, which shares the
 //     network of the host).

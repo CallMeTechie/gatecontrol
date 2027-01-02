@@ -1,6 +1,6 @@
 #!/bin/bash
 # The rules of src/services/localServices.js in a network of its own, never in that of the machine: it ends at once when it is not in one.
-#   sudo unshare -n bash tests/live/local-services.sh
+#   sudo unshare -n bash tests/live/local-services.sh        GC_TEST_IPV6=required: without IPv6 it fails (CI)
 # Root reaches both ports; another account connects (the health check of guacd does no more) but gets no data through; other ports and other
 # rules stay as they are; everything is gone after the clean-up.
 set -euo pipefail
@@ -31,7 +31,7 @@ setTimeout(() => end(up ? "silent" : "refused"), 3000);' "$2" "$3" "$4"
 is() { local got; got="$(talk "$1" "$2" "$3" "$4")"; [ "$got" = "$5" ] || { echo "account $1, $2 port $3, $4 bytes: $got, expected $5"; exit 1; }; }
 
 is 65534 127.0.0.1 4822 5 back
-hosts=127.0.0.1; if [ "$(talk 0 ::1 4822 5)" = back ]; then hosts="127.0.0.1 ::1"; else echo "(no IPv6 here)"; fi
+hosts=127.0.0.1; if [ "$(talk 0 ::1 4822 5)" = back ]; then hosts="127.0.0.1 ::1"; elif [ "${GC_TEST_IPV6:-}" = required ]; then echo "no IPv6 here, but it has to be tested"; exit 1; else echo "(no IPv6 here)"; fi
 guard() { NODE_ENV=test node --require "$ROOT/tests/helpers/test-env.js" -e '
 const S = require(process.argv[1] + "/src/services/localServices"); require(process.argv[1] + "/src/services/scan").getConfig = () => ({ engine: process.argv[2] });
 S.apply().then((s) => { console.log(JSON.stringify(s)); process.exit(s.on ? 0 : 1); });' "$ROOT" "$1"; }

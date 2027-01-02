@@ -190,7 +190,7 @@ jobs:
           FROM gatecontrol:security-scan
           RUN apk add --no-cache bash setpriv iproute2 python3
           EOF
-          docker run --rm --privileged --pid host --network none --entrypoint bash -v "$PWD/tests:/app/tests:ro" gc:local-services /app/tests/live/local-services.sh
+          docker run --rm --privileged --pid host --network none -e GC_TEST_IPV6=required --entrypoint bash -v "$PWD/tests:/app/tests:ro" gc:local-services /app/tests/live/local-services.sh
 
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
