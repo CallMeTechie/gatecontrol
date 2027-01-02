@@ -1967,7 +1967,22 @@
       renderProfile();
     }).catch(function () { pf.loading = false; pf.failed = true; renderProfile(); });
   }
-  onPanel(function (id) { if (id === 'profil') loadProfile(false); });
+  // own files that are nowhere any more (GET …/profile/missing-files): said only when there are any
+  function loadMissing() {
+    var box = $('pt-pf-missing');
+    if (!box || !TABS.profile) return;
+    getJson(PROFILE_API + '/missing-files').then(function (res) {
+      var b = res.status === 200 && res.body && res.body.ok ? res.body : null;
+      clear(box);
+      show(box, !!(b && b.count));
+      if (!b || !b.count) return;
+      box.appendChild(el('h2', { class: 'pt-h2', id: 'pt-h-missing' }, T('myprofile.missing.title')));
+      box.appendChild(el('p', { class: 'pt-card-lead' }, T('myprofile.missing.lead')));
+      box.appendChild(el('ul', { class: 'pt-missing' }, b.files.map(function (f) { return el('li', {}, [el('b', {}, f.path || '–'), el('span', { class: 'pt-small pt-muted pt-block' }, f.plugin)]); })));
+      if (b.count > b.files.length) box.appendChild(el('p', { class: 'pt-small pt-muted' }, T('myprofile.missing.more', { n: b.count - b.files.length })));
+    }).catch(function () { show(box, false); });
+  }
+  onPanel(function (id) { if (id === 'profil') { loadProfile(false); loadMissing(); } });
 
   // ═══ Mein Profil › Meine Orte (docs/feature-user-profile.md "Meine Orte") ═══
   // A page without a tab (#orte). Left the list of the own places — or the

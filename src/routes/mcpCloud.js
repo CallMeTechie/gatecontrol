@@ -9,13 +9,15 @@ const { mcpCloudLimiter, mcpCloudTokenLimiter } = require('../middleware/rateLim
 const signIn = require('../services/mcp/cloudSignIn');
 const protocol = require('../services/mcp/protocol');
 const store = require('../services/mcp/store');
-const { fromClaude } = require('../services/mcp/cloudRange');
-const { sender, CLOUD } = require('../utils/doors');
+const { isClaude } = require('../services/mcp/cloudRange');
+const { CLOUD } = require('../utils/doors');
 const logger = require('../utils/logger');
 const config = require('../../config/default');
 
 const router = express.Router({ caseSensitive: true, strict: true });
-const nothing = (res) => res.status(404).end();
+/** Without what the rest of the app says about itself in every answer. */
+const bare = (res) => { for (const h of res.getHeaderNames()) res.removeHeader(h); return res; };
+const nothing = (res) => bare(res).status(404).end();
 const manages = () => String(config.app.baseUrl).replace(/\/+$/, '');
 
 // issuer and resource are the same address: what is issued there is good for nothing else
@@ -104,5 +106,6 @@ function named(sent, name) {
 module.exports = (req, res, next) => {
   const name = signIn.domain();
   if (req.headers[CLOUD.toLowerCase()] === undefined) return name && [req.headers.host, req.headers['x-forwarded-host']].some((h) => named(h, name)) ? nothing(res) : next();
-  return name && fromClaude(sender(req)) ? router(req, res, next) : nothing(res);
+  bare(res);
+  return name && isClaude(req) ? router(req, res, next) : nothing(res);
 };
