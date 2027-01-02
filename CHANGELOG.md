@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.416.0] — 2027-01-02
+
+### Features
+- Liste verlorener Dateien nennt Namen nur, wem sie gehören (#823)
+
+---
+
 ## [1.415.0] — 2027-01-02
 
 ### Features
