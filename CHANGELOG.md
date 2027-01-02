@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.418.0] — 2027-01-02
+
+### Features
+- Rückfrage, wenn auf dem Speicherziel schon Dateien liegen (#816)
+
+---
+
+## [1.417.0] — 2027-01-02
+
+### Features
+- Claude über das Internet verbinden, ohne Rechner (#826)
+
+---
+
 ## [1.416.0] — 2027-01-02
 
 ### Features
