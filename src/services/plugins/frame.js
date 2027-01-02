@@ -297,6 +297,9 @@ const BRIDGE_CLIENT = `(function(){
       inboxLast = m.inbox;
       var ls = inboxListeners.slice();
       for (var k = 0; k < ls.length; k++) { try { ls[k](m.inbox); } catch (e) { /* the plugin's listener */ } }
+    } else if (m.type === 'gc-unsaved-ask') {
+      // the frame has loaded and the page has forgotten what was open: say it again
+      if (unsavedNow) send({ type: 'gc-unsaved', is: true });
     } else if (m.type === 'gc-theme') {
       document.documentElement.setAttribute('data-theme', m.theme === 'light' ? 'light' : 'dark');
     } else if (m.type === 'gc-viewport') {

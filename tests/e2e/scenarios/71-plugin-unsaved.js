@@ -29,8 +29,10 @@ module.exports = (ctx) => {
         const asked = [];
         let stay = true;
         p.on('dialog', async (d) => { asked.push([d.type(), d.message()]); if (stay) await d.dismiss(); else await d.accept(); });
-        await p.route('http://unsaved.test/**', (route) => {
+        let slow = 0; // ms until plugin-bridge.js is there
+        await p.route('http://unsaved.test/**', async (route) => {
           const { pathname } = new URL(route.request().url());
+          if (slow && pathname === '/js/plugin-bridge.js') await new Promise((r) => { setTimeout(r, slow); });
           if (pathname.startsWith('/js/')) return route.fulfill({ contentType: 'application/javascript', body: js(path.basename(pathname)) });
           if (pathname.startsWith('/api/')) return route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
           return route.fulfill({ contentType: 'text/html', body: pathname === '/' ? html() : `<h1>${pathname}</h1>` });
@@ -80,12 +82,21 @@ module.exports = (ctx) => {
         await go();
         step('plugin unsaved: a new document in the frame starts with nothing', asked.length === 0 && where() === '/weg', JSON.stringify(asked));
 
-        await open();
-        await say('fa', true);
-        await p.evaluate(() => { document.getElementById('fa').removeAttribute('srcdoc'); document.getElementById('fa').src = 'about:blank'; });
-        await p.waitForTimeout(600);
-        await go();
-        step('plugin unsaved: nor does an empty one', asked.length === 0 && where() === '/weg', JSON.stringify(asked));
+        // the frames are done before plugin-bridge.js runs (it never sees their first load), or after it
+        for (const [ms, name] of [[0, ''], [800, ', the script of the page being late']]) {
+          slow = ms;
+          await open();
+          await say('fa', true);
+          await p.evaluate(() => { document.getElementById('fa').dispatchEvent(new Event('load')); });
+          await p.waitForTimeout(150);
+          await go();
+          step(`plugin unsaved: a document that has loaded later than it said so keeps its question${name}`, asked.length === 1 && where() === '/', JSON.stringify(asked));
+          await p.evaluate(() => { document.getElementById('fa').removeAttribute('srcdoc'); document.getElementById('fa').src = 'about:blank'; });
+          await p.waitForTimeout(600);
+          await go();
+          step(`plugin unsaved: an empty document starts with nothing${name}`, asked.length === 1 && where() === '/weg', JSON.stringify(asked));
+        }
+        slow = 0;
 
         // a plugin page of the administration: a frame that wants to change the page all the time
         admin = true;
