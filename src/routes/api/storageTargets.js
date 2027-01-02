@@ -18,7 +18,7 @@
  *   GET    /api/v1/storage-targets/:id/usage    what keeps it in use: per area files, and which exist only there
  *   POST   /api/v1/storage-targets/:id/retire       stop using a target that is gone (409 reachable while it answers)
  *   POST   /api/v1/storage-targets/:id/reactivate   use it again (409 unreachable | files_missing { areas })
- *   GET    /api/v1/storage-targets/:id/lost.csv     the files that are only there (area, path, version, bytes, date, SHA-256)
+ *   GET    /api/v1/storage-targets/:id/lost.csv     what is only there: how many files of whom, and the administrator's own by name
  *   POST   /api/v1/storage-targets/:id/remove-for-good { name, to, filesGone?, copiesGone? } remove a target that is gone although it is used:
  *                                               the areas go on at `to` (null = this server), files without a copy here go
  *   POST   /api/v1/storage-targets/:id/check    check the stored target (result kept on it)
@@ -195,11 +195,11 @@ router.get('/:id/lost.csv', async (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="lost-files.csv"');
   res.setHeader('Cache-Control', 'no-store');
-  const cols = ['plugin', 'area', 'path', 'version', 'bytes', 'date', 'sha256'];
+  const cols = ['plugin', 'area', 'person', 'count', 'path', 'version', 'bytes', 'date', 'sha256'];
   res.write('\ufeff' + cols.map((c) => cell(tr(req, `plugins.stg.csv_${c}`, c))).join(';') + '\r\n');
   try {
-    await require('../../services/plugins/mediaAreas').lostFiles(t.id, async (rows) => {
-      const text = rows.map((r) => [r.plugin, r.label || r.area, r.path, r.version, r.bytes, r.created_at, r.sha256].map(cell).join(';') + '\r\n').join('');
+    await require('../../services/plugins/mediaAreas').lostFiles(t.id, require('../../utils/principal').personId(req), async (rows) => {
+      const text = rows.map((r) => [r.plugin, r.label || r.area, r.count ? r.person || tr(req, 'plugins.stg.csv_nobody', 'no account') : null, r.count || null, r.path, r.version, r.bytes, r.created_at, r.sha256].map(cell).join(';') + '\r\n').join('');
       if (!res.write(text) && !res.destroyed) await new Promise((resolve) => { res.once('drain', resolve); res.once('close', resolve); });
     });
     res.end();

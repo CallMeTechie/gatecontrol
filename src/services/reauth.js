@@ -19,6 +19,7 @@
 //                                         where a password alone must not decide. true, or (kind, since) => boolean: a
 //                                         factor that does not count there is passed over for one that does.
 //                                         Without any: methods.none
+//   begin(user, purpose, { factor, passkey })  nothing but this one passkey (its id), no code: the access of Claude in the cloud
 //   verifyDirect(user, body)                password or code without a ticket (2) → the same answer
 //   verifyLocalPassword(user, password)      the stored password, before it is replaced
 //   grant(user, sid, target, method) / takeGrant(...)       a single-use proof of a confirmation for one request of that session
@@ -189,11 +190,12 @@ function failed(userId, sid = null) {
 
 const no = (why, reason) => ({ code: 'failed', why, ...(reason ? { reason } : {}) });
 
-async function byPasskey(u, challenge, b) {
+async function byPasskey(u, challenge, b, only = null) {
   if (!b.passkey || typeof b.passkey !== 'object' || !challenge) return no('passkey missing');
   let res;
   try { res = await require('./adminPasskeys').finishAuthentication({ response: b.passkey, expectedChallenge: challenge }); } catch { return no('passkey not verified'); }
   if (!res || !res.user || res.user.id !== u.id) return no('passkey of another account');
+  if (only !== null && res.passkey.id !== only) return no('another passkey than the one asked for');
   return counts(res.passkey.created_at) ? { method: 'passkey', factorSince: sqlMs(res.passkey.created_at) } : no('passkey set up too recently', 'waiting');
 }
 function byCode(u, b) {
@@ -241,21 +243,28 @@ async function counted(userId, sid, fn) {
   return r;
 }
 
+/** Nothing but this one passkey of the person, while `factor` says that it counts. */
+function onePasskey(userId, id, factor) {
+  const f = factorList(userId).find((x) => x.kind === 'passkey' && x.ref === id);
+  const ok = !!f && (typeof factor !== 'function' || factor('passkey', f.since));
+  return { passkey: ok, totp: false, password: false, ...(ok ? {} : { none: true }) };
+}
+
 // ─── Tickets ───
 
 /**
  * purpose: any string; finish() takes exactly the same one. any: (2) instead of (1), with its level (strong / admin);
  * target: what a grant of it is for (handed back by finish).
  */
-async function begin(userId, purpose, { any = false, strong = false, admin = false, factor = false, target = null } = {}) {
-  const m = factor ? factorMethods(userId, factor) : (any ? accountMethods(userId, { strong, admin }) : methodsFor(userId));
+async function begin(userId, purpose, { any = false, strong = false, admin = false, factor = false, passkey = null, target = null } = {}) {
+  const m = passkey !== null ? onePasskey(userId, passkey, factor) : factor ? factorMethods(userId, factor) : (any ? accountMethods(userId, { strong, admin }) : methodsFor(userId));
   const methods = any ? m : { ...m, totp: m.totp && !m.passkey }; // (1): the one that is asked for
-  const c = methods.passkey ? await require('./adminPasskeys').beginAuthentication() : null;
+  const c = methods.passkey ? await require('./adminPasskeys').beginAuthentication(passkey) : null;
   const now = Date.now();
   for (const [id, t] of tickets) if (now - t.at > TTL_MS || (t.userId === userId && t.purpose === purpose)) tickets.delete(id);
   while (tickets.size >= MAX_TICKETS) tickets.delete(tickets.keys().next().value);
   const id = crypto.randomBytes(24).toString('hex');
-  tickets.set(id, { userId, purpose, challenge: c ? c.challenge : null, any, strong, admin, factor, target, at: now });
+  tickets.set(id, { userId, purpose, challenge: c ? c.challenge : null, any, strong, admin, factor, passkey, target, at: now });
   return { id, methods, ...(c ? { passkeyOptions: c.options } : {}) };
 }
 
@@ -265,6 +274,7 @@ async function finish(id, userId, purpose, body, { sid = null } = {}) {
   if (!mayTry(userId, sid)) return { code: 'locked', why: 'too many failed confirmations' };
   if (!t || t.userId !== userId || t.purpose !== purpose || Date.now() - t.at > TTL_MS) return { code: 'expired', why: 'no confirmation begun for this' };
   const r = await counted(userId, sid, (u) => {
+    if (t.passkey !== null) return onePasskey(u.id, t.passkey, t.factor).none ? no('the passkey does not count', 'no_method') : byPasskey(u, t.challenge, body && typeof body === 'object' ? body : {}, t.passkey);
     // asked again: the factor may be gone since begin(), and check() would take the password then
     if (t.factor) {
       const m = factorMethods(u.id, t.factor);

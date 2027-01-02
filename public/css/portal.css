@@ -754,4 +754,5 @@ a.pt-user-link:hover { border-color: var(--accent-bd); }
 }
 
 /* own files that are nowhere any more (profile) */
+.pt-missing ~ .pt-btn{margin-top:14px}
 .pt-missing{margin:10px 0 0; padding:0; list-style:none; display:flex; flex-direction:column; gap:10px; overflow-wrap:anywhere}

@@ -70,7 +70,7 @@ function remember(key, entry) {
 // ─── Core events ────────────────────────────────────────────────────────
 
 const NAMED_TYPES = new Set([
-  'account_locked', 'waf_ip_banned', 'ip_blocked_day', 'vpn_key_shared', 'vpn_new_country', 'malware_found', 'peer_connected', 'peer_disconnected', 'peer_created', 'peer_deleted',
+  'account_locked', 'waf_ip_banned', 'ip_blocked_day', 'ip_blocked_admin', 'vpn_key_shared', 'vpn_new_country', 'malware_found', 'peer_connected', 'peer_disconnected', 'peer_created', 'peer_deleted',
   'peer_expired', 'gateway_down', 'gateway_alive', 'gateway_offline', 'gateway_recovered', 'route_down',
   'route_up', 'route_created', 'route_deleted', 'resource_alert', 'resource_recovered',
   'support_bundle_uploaded', 'storage_target_unreachable', 'storage_target_recovered', 'storage_files_missing',
@@ -131,7 +131,7 @@ function coreContext(type, details) {
   else if (type.startsWith('resource_') && d.resource) collapseKey = `resource:${sanitize.line(d.resource, 20)}`;
   else if (['login_failed', 'login_2fa_failed', 'passkey_login_failed', 'app_signin_failed'].includes(type)) collapseKey = 'login_failed';
   else if (type === 'waf_ip_banned') collapseKey = 'waf_ban';
-  else if (type === 'ip_blocked_day' || type === 'ip_block_mass') collapseKey = 'ip_block';
+  else if (type === 'ip_blocked_day' || type === 'ip_blocked_admin' || type === 'ip_block_mass') collapseKey = 'ip_block';
   else if ((type === 'vpn_key_shared' || type === 'vpn_new_country') && peerId) collapseKey = `vpn_misuse:${peerId}`;
   else if ((type === 'peer_connected' || type === 'peer_disconnected') && peerId) collapseKey = `peer:${peerId}`;
   else if (type === 'backup_reminder' || type === 'autobackup_failed' || type === 'autobackup_incomplete') collapseKey = 'backup';
@@ -258,6 +258,13 @@ function coreFacts(lang, type, details, ctx) {
         f('route', d.host || d.domain || null),
         f('port', num(d.port)),
         f('duration', num(d.duration_h) ? text.t(lang, 'push.fact.hours', { count: String(num(d.duration_h)) }) : null),
+      ].filter(Boolean);
+    }
+    if (type === 'ip_blocked_admin') {
+      return [
+        f('ip', d.ip),
+        f('hits', num(d.hits)),
+        f('duration', num(d.duration_min) ? text.t(lang, 'push.fact.minutes', { count: String(num(d.duration_min)) }) : null),
       ].filter(Boolean);
     }
     if (type === 'ip_blocked_day') {

@@ -5,12 +5,25 @@
     It shows only what can be used so far. -#}
 
 {% block content %}
-{% if claudeRequest or claudeTimePage %}
-<div class="clc clc-ask" id="clc"{% if claudeRequest %} data-request="{{ claudeRequest }}"{% else %} data-access="{{ claudeTimePage.id }}" data-what="{{ claudeTimePage.what }}"{% endif %}>
+{% if claudeRequest or claudeTimePage or claudeConnect %}
+<div class="clc clc-ask" id="clc"{% if claudeRequest %} data-request="{{ claudeRequest }}"{% elif claudeConnect %} data-connect="{{ claudeConnect }}"{% else %} data-access="{{ claudeTimePage.id }}" data-what="{{ claudeTimePage.what }}"{% endif %}>
   <header class="clc-askhead">
     <a class="clc-x" id="clc-x" href="/settings/mcp" aria-label="{{ t('mcp.ui.back') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></a>
-    <h2 class="clc-title" id="clc-asktitle">{{ t('mcp.ui.ask') if claudeRequest else t('mcp.ui.time') }}</h2>
+    <h2 class="clc-title" id="clc-asktitle">{{ t('mcp.ui.ask') if claudeRequest else (t('mcp.cloud.connect') if claudeConnect else t('mcp.ui.time')) }}</h2>
     <time class="clc-muted" id="clc-time"></time>
+  </header>
+  <div class="clc-body" id="clc-body" aria-busy="true"><p class="clc-muted">{{ t('common.loading') }}</p></div>
+  <p class="st-sr" id="clc-live" aria-live="polite"></p>
+</div>
+{% elif claudeCloud %}
+<div class="clc" id="clc" data-cloud="1">
+  <a class="clc-back" href="/settings/mcp"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>{{ t('st.nav.mcp') }}</a>
+  <header class="clc-head">
+    <span class="clc-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4.500 4.500 0 0 1-.5-9 6 6 0 0 1 11.500 1.500A3.800 3.800 0 0 1 17.500 18z"/></svg></span>
+    <div>
+      <h2 class="clc-name">{{ t('st.mcp.cloud') }}</h2>
+      <p class="clc-sub">{{ t('st.mcp.cloud_desc') }}</p>
+    </div>
   </header>
   <div class="clc-body" id="clc-body" aria-busy="true"><p class="clc-muted">{{ t('common.loading') }}</p></div>
   <p class="st-sr" id="clc-live" aria-live="polite"></p>
@@ -29,10 +42,10 @@
   <p class="st-sr" id="clc-live" aria-live="polite"></p>
 </div>
 {% endif %}
-<script type="application/json" id="clc-i18n" data-prefixes="mcp.ui. mcp.area. mcp.ask. mcp.line. mcp.word. mcp.warn. mcp.did. mcp.fn." nonce="{{ cspNonce }}">{{ claudeI18n | default('{}') | safe }}</script>
+<script type="application/json" id="clc-i18n" data-prefixes="mcp.ui. mcp.area. mcp.ask. mcp.line. mcp.word. mcp.warn. mcp.did. mcp.fn. mcp.cloud." nonce="{{ cspNonce }}">{{ claudeI18n | default('{}') | safe }}</script>
 {% endblock %}
 
 {% block scripts %}
 <script src="/js/webauthn.js?v={{ appVersion }}"></script>
-<script src="/js/claude-code.js?v={{ appVersion }}"></script>
+<script src="/js/{{ 'claude-connect' if claudeConnect else 'claude-code' }}.js?v={{ appVersion }}"></script>
 {% endblock %}

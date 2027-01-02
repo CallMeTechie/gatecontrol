@@ -5466,6 +5466,72 @@ const migrations = [
     detect: () => false,
   },
   {
+    version: 198,
+    name: 'mcp_cloud_access',
+    // An access without a computer: Claude in the cloud (docs/feature-mcp-cloud.md, services/mcp/). passkey_id: the one passkey
+    // that confirms for it; expires_at: it ends by itself. One at a time per person. There is no way to make one yet.
+    sql: `
+      ALTER TABLE mcp_accesses ADD COLUMN kind TEXT NOT NULL DEFAULT 'computer';
+      ALTER TABLE mcp_accesses ADD COLUMN passkey_id INTEGER;
+      ALTER TABLE mcp_accesses ADD COLUMN expires_at INTEGER;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_accesses_cloud ON mcp_accesses(owner_user_id) WHERE kind = 'cloud' AND revoked_at IS NULL;`,
+    detect: (db) => hasColumn(db, 'mcp_accesses', 'kind') && hasColumn(db, 'mcp_accesses', 'expires_at'),
+  },
+  {
+    version: 199,
+    name: 'mcp_cloud_sees',
+    // What an access without a computer may look up, by section (services/mcp/cloud.js). Empty: nothing.
+    sql: 'ALTER TABLE mcp_accesses ADD COLUMN sees TEXT;',
+    detect: (db) => hasColumn(db, 'mcp_accesses', 'sees'),
+  },
+  {
+    version: 200,
+    name: 'mcp_cloud_sign_in',
+    // How Claude in the cloud gets in (services/mcp/cloudSignIn.js): the one row of the door (its own name, switched on when),
+    // the address of a person while she lets Claude in, codes and pairs of keys, of both only the hash. In no backup.
+    sql: `
+      CREATE TABLE IF NOT EXISTS mcp_cloud (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        domain TEXT NOT NULL,
+        on_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS mcp_cloud_links (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        path TEXT NOT NULL UNIQUE,
+        passkey_id INTEGER NOT NULL,
+        until INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mcp_cloud_codes (
+        hash TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        passkey_id INTEGER NOT NULL,
+        person_basis TEXT NOT NULL,
+        sees TEXT NOT NULL,
+        areas TEXT NOT NULL DEFAULT '{}',
+        challenge TEXT NOT NULL,
+        made_at INTEGER NOT NULL,
+        used_at INTEGER,
+        access_id INTEGER REFERENCES mcp_accesses(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS mcp_cloud_tokens (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        prev INTEGER,
+        access_hash TEXT NOT NULL UNIQUE,
+        refresh_hash TEXT NOT NULL UNIQUE,
+        issued_at INTEGER NOT NULL,
+        access_until INTEGER NOT NULL,
+        refresh_until INTEGER NOT NULL,
+        seen_at INTEGER,
+        spent_at INTEGER,
+        salt TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_mcp_cloud_tokens_prev ON mcp_cloud_tokens(prev);
+      ALTER TABLE mcp_accesses ADD COLUMN cloud_path TEXT;`,
+    detect: (db) => hasColumn(db, 'mcp_accesses', 'cloud_path') && ['mcp_cloud', 'mcp_cloud_links', 'mcp_cloud_codes', 'mcp_cloud_tokens'].every((t) => tableExists(db, t)),
+  },
+  {
     version: 204,
     name: 'plugin_media_gone_parked',
     // the name an old copy has while it is looked whether the file is at its new place (services/plugins/mediaAreas.js removeOld)
@@ -5481,6 +5547,23 @@ const migrations = [
       ALTER TABLE plugin_media_areas ADD COLUMN check_result TEXT;
       ALTER TABLE plugin_media_areas ADD COLUMN check_retry TEXT;`,
     detect: (db) => hasColumn(db, 'plugin_media_areas', 'check_retry'),
+  },
+  {
+    version: 206,
+    name: 'plugin_media_lost',
+    // names of files that went with a storage target, for whoever they belonged to (services/plugins/mediaCheck.js keepName)
+    sql: `CREATE TABLE IF NOT EXISTS plugin_media_lost (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        plugin TEXT NOT NULL,
+        path TEXT,
+        version_at TEXT,
+        bytes INTEGER NOT NULL DEFAULT 0,
+        at TEXT NOT NULL,
+        told INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_plugin_media_lost_user ON plugin_media_lost(user_id);`,
+    detect: (db) => tableExists(db, 'plugin_media_lost'),
   },
 ];
 
