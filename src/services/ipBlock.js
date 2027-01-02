@@ -10,10 +10,12 @@
 //   route_auth   the login of protected routes (same hook, type route_auth)
 //   share_link   wrong PIN of a public link (Drive, GateDrop — routes/publicLinks.js)
 //   waf          every request the WAF blocked (waf.ingestLines)
-//   scan         404s of one address: a probe path (/.env, /wp-admin …) counts
-//                at once, any other ten 404s count once (access.log tail);
-//                request bodies that are no JSON count like those other 404s
-//                (noteSuspiciousRequest, from the error handler in app.js)
+//   scan         looking for what nobody offers: a probe path (/.env, /wp-admin …)
+//                counts at once, of anything else ten DIFFERENT paths count once —
+//                what counts at all, and why ordinary 404s do not, stands in
+//                services/ipBlockScan.js (access.log tail for Caddy and the
+//                services, middleware() for GateControl itself); ten request
+//                bodies that are no JSON count once (noteSuspiciousRequest)
 //   rate_limit   429 answers (off by default — own apps can hit it)
 //
 // Unknown names (login, route_auth): a failed login with a name or e-mail
@@ -47,7 +49,8 @@
 // ban takes effect within seconds and never reloads Caddy (a reload
 // re-provisions every app, the WAF rule sets included). GateControl itself
 // checks the same set (middleware()) — that covers a Caddy without the
-// module and requests that reach the app directly. Layer-4 routes get the
+// module and requests that reach the app directly. Own gateways and apps with
+// a valid token get through (services/ipBlockPass.js). Layer-4 routes get the
 // bans (not the lists) through the WAF ban route of their listeners.
 
 const fs = require('node:fs');
@@ -82,7 +85,10 @@ const LIST_REFRESH_MS = 24 * 3600e3;
 const LIST_MIN_GAP_MS = 3600e3;
 const SWEEP_MS = 60e3;
 const TAIL_MS = 15e3;
-const SCAN_404_PER_FAILURE = 10;
+const KNOWN_ADMIN_MS = 7 * 86400e3;
+// What a program gets from a blocked address (under /api/; a browser gets a page with 403). Not 401 or 403: the apps take those for „your
+// access is gone“ and stop for good, and the block ends by itself. 503 they ask again after a while, the gateways and the Linux agent too.
+const API_BLOCKED = { status: 503, retryS: 300, body: '{"ok":false,"error":"address_blocked","code":"address_blocked"}' };
 
 const DEFAULTS = Object.freeze({
   enabled: true,
@@ -103,8 +109,8 @@ const LIST_SOURCES = {
   tor: { urls: ['https://check.torproject.org/torbulkexitlist'], format: 'lines' },
 };
 
-// Paths only a scanner asks for — one 404 there is one failure.
-const PROBE_RE = /^\/(?:\.env|\.git\/|\.aws\/|\.ssh\/|\.DS_Store|wp-admin|wp-login\.php|wp-content|wp-includes|xmlrpc\.php|phpmyadmin|pma\/|myadmin|admin\.php|cgi-bin\/|boaform|HNAP1|vendor\/phpunit|actuator\/|server-status|config\.json|backup\.(?:zip|sql|tar)|\.well-known\/security\.txt\.php|owa\/|ecp\/|autodiscover\/|solr\/|console\/|manager\/html|setup\.cgi|shell|eval-stdin\.php)/i;
+const scan = require('./ipBlockScan');
+const pass = require('./ipBlockPass');
 
 class IpBlockError extends Error {
   constructor(code, message, status = 400, field = null) { super(message || code); this.code = code; this.statusCode = status; this.field = field; }
@@ -379,7 +385,6 @@ const _state = {
   tailTimer: null,
   listTimer: null,
   tail: null,
-  scan404: new Map(),
   massAt: 0,
   massNotified: 0,
   testMode: process.env.NODE_ENV === 'test',
@@ -567,8 +572,20 @@ function caddyRoute() {
   if (!engineAvailable()) return null;
   return {
     '@id': 'gc_ip_block',
-    match: [{ gc_ipblock: { file: blockFile() }, not: [{ path: ['/.well-known/acme-challenge/*'] }] }],
+    match: [{ gc_ipblock: { file: blockFile() }, not: [{ path: ['/.well-known/acme-challenge/*'] }, ...ownDevices()] }],
     handle: [{
+      handler: 'subroute',
+      routes: [{
+        match: [{ path: ['/api/*'] }],
+        handle: [{
+          handler: 'static_response',
+          status_code: API_BLOCKED.status,
+          headers: { 'Content-Type': ['application/json; charset=utf-8'], 'Cache-Control': ['no-store'], 'Retry-After': [String(API_BLOCKED.retryS)], 'X-Gc-Block': ['1'] },
+          body: API_BLOCKED.body,
+        }],
+        terminal: true,
+      }],
+    }, {
       handler: 'static_response',
       status_code: 403,
       headers: { 'Content-Type': ['text/plain; charset=utf-8'], 'Cache-Control': ['no-store'], 'X-Gc-Block': ['1'] },
@@ -576,6 +593,14 @@ function caddyRoute() {
     }],
     terminal: true,
   };
+}
+
+/** What Caddy lets pass to the app, which then asks for a valid token (ipBlockPass.js): only under GateControl's own name. */
+function ownDevices() {
+  try {
+    const host = new URL(config.app.baseUrl).hostname.toLowerCase();
+    return host ? [{ host: [host], path: pass.PATHS.slice() }] : [];
+  } catch { return []; }
 }
 
 /** Bans as CIDR ranges for the layer-4 listeners (lists stay HTTP-only). */
@@ -635,6 +660,17 @@ function publish(kind, ip) {
   } catch { /* best-effort */ }
 }
 
+/** Did an administrator sign in from this address within the last days? Then somebody of the house is probably shut out. */
+function adminWasHere(ip, at) {
+  try {
+    const since = new Date(at - KNOWN_ADMIN_MS).toISOString().slice(0, 19).replace('T', ' ');
+    const rows = db().prepare(`SELECT DISTINCT event_type, message FROM activity_log WHERE event_type IN ('login', 'passkey_login', 'app_signin') AND ip_address IN (?, ?) AND created_at >= ?`).all(ip, `::ffff:${ip}`, since);
+    if (!rows.length) return false;
+    const admins = db().prepare("SELECT username FROM users WHERE role = 'admin' AND enabled = 1").all().map((u) => u.username);
+    return rows.some((x) => admins.some((n) => x.message.startsWith(x.event_type === 'app_signin' ? `User "${n}" signed in` : `User ${n} logged in`)));
+  } catch (err) { logger.warn({ err: err.message }, 'ip block: sign-ins not read'); return false; }
+}
+
 /** Ban `ip` automatically after its failures. → the ban row or null. */
 function autoBan(ip, rows, at) {
   const cfg = getConfig();
@@ -646,11 +682,12 @@ function autoBan(ip, rows, at) {
   const level = strikeLevel(ip, at);
   const minutes = DURATIONS_MIN[level - 1];
   const sum = summary(rows);
+  const top = sum.by.scan ? scan.top(ip) : [];
   const row = {
     ip, manual: 0, level, reason: sum.main || 'login',
     detail: JSON.stringify({
       by: sum.by, targets: sum.targets, targetCount: sum.targetCount,
-      attempts: sum.attempts, unknown: sum.unknown, unknownPoints: sum.unknownPoints, unknownMain: sum.unknownMain,
+      attempts: sum.attempts, unknown: sum.unknown, unknownPoints: sum.unknownPoints, unknownMain: sum.unknownMain, ...(top.length ? { top } : {}),
     }),
     hits: sum.points, created_at: at, expires_at: at + minutes * 60e3, created_by: null,
   };
@@ -663,10 +700,12 @@ function autoBan(ip, rows, at) {
   })();
   rebuild();
   publish('ban', ip);
-  const details = { ip, level, reason: row.reason, hits: row.hits, duration_min: minutes, sources: sum.by, targets: sum.targets };
+  scan.forget(ip);
+  const details = { ip, level, reason: row.reason, hits: row.hits, duration_min: minutes, sources: sum.by, targets: sum.targets, ...(top.length ? { top } : {}) };
   if (sum.unknown) { details.unknown_users = sum.unknown; details.unknown_main = sum.unknownMain; }
   const msg = `IP ${ip} blocked for ${minutes} min (${row.hits} failures, ${row.reason}${sum.unknownMain ? ', mostly unknown user names' : ''})`;
   if (level === 3 && cfg.notify) activity('ip_blocked_day', msg, details, 'warning');
+  else if (cfg.notify && adminWasHere(ip, at)) activity('ip_blocked_admin', `${msg} — an administrator signed in from there lately`, details, 'warning');
   else activity('ip_blocked', msg, details, level === 3 ? 'warning' : 'info');
   noteMass(at, cfg);
   lookupCountryLater(ip);
@@ -784,6 +823,7 @@ function toApi(r) {
   return {
     ip: r.ip, manual: !!r.manual, level: r.level, reason: r.reason, hits: r.hits == null ? null : r.hits,
     sources: d.by || {}, targets: Array.isArray(d.targets) ? d.targets : [], targetCount: d.targetCount || 0,
+    top: Array.isArray(d.top) ? d.top.filter((x) => x && typeof x.where === 'string').slice(0, 5).map((x) => ({ where: x.where.slice(0, 200), n: Number(x.n) || 0 })) : [],
     attempts: Number.isInteger(d.attempts) ? d.attempts : null,
     unknownUsers: Number.isInteger(d.unknown) ? d.unknown : 0, unknownMain: d.unknownMain === true,
     note: d.note || '', country: d.country || null,
@@ -942,7 +982,6 @@ async function refreshLists({ only = null, force = false } = {}) {
 
 function noteAccessLines(lines, at = now()) {
   const cfg = getConfig();
-  const counts = new Map();
   let blocked = 0;
   for (const line of lines) {
     let e;
@@ -950,53 +989,51 @@ function noteAccessLines(lines, at = now()) {
     const status = Number(e.status);
     const req = e.request || {};
     const ip = req.client_ip || req.remote_ip;
-    if (status === 403 && e.resp_headers && e.resp_headers['X-Gc-Block']) { blocked++; continue; }
+    const head = e.resp_headers || {};
+    if (head['X-Gc-Block']) { blocked++; continue; }
     if (!ip || !cfg.enabled) continue;
     if (status === 404 && cfg.sources.scan) {
-      const uri = String(req.uri || '').split('?')[0];
-      const host = String(req.host || '').split(':')[0].toLowerCase();
-      if (PROBE_RE.test(uri)) noteFailure(ip, 'scan', `${host}${uri}`.slice(0, 120), { at });
-      else {
-        const k = `${ip}`;
-        const c = (counts.get(k) || 0) + 1;
-        counts.set(k, c);
-      }
+      if (!head['X-Gc-App']) countScan(ip, (canon, o) => scan.foreign404(canon, req.host, req.uri, o), cfg, at); // (the app counts its own)
     } else if (status === 429 && cfg.sources.rate_limit) {
       noteFailure(ip, 'rate_limit', String(req.host || '').split(':')[0].toLowerCase().slice(0, 120), { at });
     }
   }
-  // any other 404s: every ten from one address count once (kept across ticks)
-  for (const [ip, c] of counts) countScanRequests(ip, c, at);
   if (blocked) addBlockedHits(blocked, at);
   return blocked;
 }
 
-/** `c` suspicious requests of `ip` that are not a probe path: every ten count once (source scan). */
-function countScanRequests(ip, c = 1, at = now()) {
-  const total = (_state.scan404.get(ip) || 0) + c;
-  const n = Math.floor(total / SCAN_404_PER_FAILURE);
-  _state.scan404.set(ip, total % SCAN_404_PER_FAILURE);
-  if (_state.scan404.size > 20000) _state.scan404.clear();
-  return n > 0 ? noteFailure(ip, 'scan', null, { weight: n, at }) : false;
+/** Ask ipBlockScan.js, and note the failure when it says so. → true when that banned the address. */
+function countScan(ip, ask, cfg, at) {
+  try {
+    const canon = canonIp(ip);
+    if (!canon || !isPublicIp(canon) || isExempt(canon) || check(canon)) return false;
+    const r = ask(canon, { now: at, windowMs: cfg.window_min * 60e3 });
+    return !!(r && r.points) && noteFailure(canon, 'scan', r.where, { at });
+  } catch (err) {
+    logger.warn({ err: err.message }, 'ip block: 404 not counted');
+    return false;
+  }
+}
+
+/** A 404 of GateControl itself (middleware): of somebody signed in it says nothing, under /api only a path that does not exist. */
+function noteOwn404(req, res, at = now()) {
+  const cfg = getConfig();
+  if (!cfg.enabled || !cfg.sources.scan) return false;
+  if ((req.session && req.session.userId) || req.tokenAuth || req.gateway) return false;
+  const uri = req.originalUrl || req.url;
+  if (/^\/api\//i.test(uri) && !(res.locals && res.locals.unknownPath)) return false;
+  return countScan(req.ip, (canon, o) => scan.own404(canon, req.headers.host, uri, o), cfg, at);
 }
 
 /**
  * A request GateControl itself turned away as a scanner's (a body that is no
- * JSON — app.js): counted like a 404 of an unknown path, every ten from one
- * address once (source scan). Caddy's access log shows these requests as
- * 400, not 404, so none is counted twice. → true when the address was banned.
+ * JSON — app.js): every ten from one address within the window count once
+ * (source scan). → true when the address was banned.
  */
 function noteSuspiciousRequest(ip, at = now()) {
-  try {
-    const cfg = getConfig();
-    if (!ip || !cfg.enabled || !cfg.sources.scan) return false;
-    const canon = canonIp(ip);
-    if (!canon || !isPublicIp(canon) || isExempt(canon)) return false;
-    return countScanRequests(canon, 1, at);
-  } catch (err) {
-    logger.warn({ err: err.message }, 'ip block: failure not counted');
-    return false;
-  }
+  const cfg = getConfig();
+  if (!ip || !cfg.enabled || !cfg.sources.scan) return false;
+  return countScan(ip, (canon, o) => ({ points: scan.odd(canon, o) ? 1 : 0, where: null }), cfg, at);
 }
 
 // Requests turned away by the block, per hour (last 25 hours), for the tile.
@@ -1036,6 +1073,7 @@ function sweep(at = now()) {
     }
     db().prepare('DELETE FROM ip_block_failures WHERE at < ?').run(at - 2 * 3600e3);
     db().prepare('DELETE FROM ip_block_strikes WHERE last_ban_at < ?').run(at - 30 * 86400e3);
+    scan.sweep(at, getConfig().window_min * 60e3);
     return gone.length;
   } catch (err) {
     logger.warn({ err: err.message }, 'ip block: sweep failed');
@@ -1094,10 +1132,29 @@ function view() {
 function middleware(req, res, next) {
   let hit = null;
   try { hit = check(req.ip); } catch { hit = null; }
-  if (!hit) return next();
+  if (!hit) {
+    res.setHeader('X-Gc-App', '1'); // for the access log: this answer is the app's own
+    if (typeof res.once === 'function') res.once('finish', () => { if (res.statusCode === 404) noteOwn404(req, res); });
+    return next();
+  }
+  if (pass.own(req, req.ip)) return next();
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Gc-Block', '1');
+  if (/^\/api\//i.test(req.originalUrl || req.url || '')) {
+    res.setHeader('Retry-After', String(API_BLOCKED.retryS));
+    return res.status(API_BLOCKED.status).type('application/json').send(API_BLOCKED.body);
+  }
   return res.status(403).type('text/plain').send('Forbidden — this address is blocked. / Gesperrt — diese Adresse ist gesperrt.\n');
+}
+
+/** May this WebSocket open? From a blocked address only the one of an own device (tunnel/upgrade.js). */
+function mayUpgrade(req) {
+  let ip;
+  try {
+    ip = require('../utils/doors').claimed(req);
+    if (!check(ip)) return true;
+  } catch { return true; }
+  return pass.own(req, ip);
 }
 
 // ─── Lifecycle ─────────────────────────────────────────
@@ -1142,17 +1199,18 @@ function _resetForTest({ fetch = null, blockFile: bf = null, dataDir: dd = null,
   _state.listSets.clear();
   _state.listText.clear();
   _state.listed.clear();
-  _state.scan404.clear();
+  scan.reset();
+  pass.reset();
   _state.massNotified = 0;
   _hits.clear();
   rebuild();
 }
 
 module.exports = {
-  SOURCES, LISTS, DURATIONS_MIN, MANUAL_HOURS, UNKNOWN_WEIGHTS, LIST_SOURCES, PROBE_RE, IpBlockError,
+  API_BLOCKED, SOURCES, LISTS, DURATIONS_MIN, MANUAL_HOURS, UNKNOWN_WEIGHTS, LIST_SOURCES, IpBlockError,
   getConfig, setConfig, getNever, addNever, removeNever, exceptions,
   noteFailure, banManual, unban, listBans, check, isExempt, exportBackup, restoreBackup,
-  refreshLists, parseList, parseListAsync, noteAccessLines, noteSuspiciousRequest, sweep, stats, view,
+  refreshLists, parseList, parseListAsync, noteAccessLines, noteSuspiciousRequest, noteOwn404, mayUpgrade, sweep, stats, view,
   caddyRoute, l4Ranges, blockFile, fileContent, writeNow, engineAvailable,
   middleware, start, stop, rebuild, PrefixSet, _resetForTest, _state,
 };

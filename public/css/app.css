@@ -7819,6 +7819,8 @@ a.stx-tile:hover{border-color:var(--pg-acc-bd)}
 .ipb-ip{flex:0 0 160px; min-width:0; display:flex; flex-direction:column; gap:2px}
 .ipb-ip b{font:600 13.5px var(--font-mono); color:var(--pg-text); overflow-wrap:anywhere}
 .ipb-ip small{font-size:13px; color:var(--pg-muted)}
+.ipb-ban .stx-nm small{overflow-wrap:anywhere}
+#ipb-threshold-low{margin:0 20px 16px}
 .ipb-until{flex:0 0 120px; font-size:13px; color:var(--pg-muted)}
 .ipb-list-meta{flex:0 1 auto; text-align:left}
 .stx-aside .stx-cht{flex-basis:0; flex-grow:1}

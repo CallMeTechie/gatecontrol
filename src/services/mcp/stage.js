@@ -26,6 +26,11 @@ const AREAS = Object.freeze({
  * The page shows nothing else and stores the rest as „off“, so that nothing starts to count later that nobody saw.
  */
 const USABLE = Object.freeze({ read: ['alone', 'off'], vpn_own: ['alone', 'ask', 'off'], outward: ['ask', 'off'], devices: ['alone', 'ask', 'off'], home: ['alone', 'ask', 'off'], maintenance: ['ask', 'off'], server: ['ask', 'off'], personal: ['ask', 'off'] });
+/**
+ * What an access without a computer may be set to (docs/feature-mcp-cloud.md): every change is asked, nothing runs for a
+ * while without asking, and what is not named here does not exist for it, whatever is stored. Reading comes with its sections.
+ */
+const CLOUD = Object.freeze({ outward: ASK_ONLY, devices: ASK_ONLY, home: ASK_ONLY });
 const EFFECTS = Object.freeze(['read', 'vpn_own', 'change', 'outward', 'hard', 'identity', 'personal', 'unknown']);
 // whatever the area says: these need a person, also with access for a while
 const NEVER_ALONE = Object.freeze(['identity', 'personal', 'unknown']);
@@ -58,6 +63,9 @@ function readAreas(json) {
   const ok = v && typeof v === 'object' && !Array.isArray(v);
   return Object.fromEntries(Object.entries(AREAS).map(([a, [modes]]) => [a, ok && Object.hasOwn(v, a) && modes.includes(v[a]) ? v[a] : 'off']));
 }
+
+/** The areas of an access without a computer: anything it cannot have is off, „alone“ is asked. */
+const cloudAreas = (areas) => Object.fromEntries(Object.keys(AREAS).map((a) => [a, !Object.hasOwn(CLOUD, a) || !['alone', 'ask'].includes(areas[a]) ? 'off' : 'ask']));
 
 /** Does `after` allow more than `before` anywhere? */
 const looser = (before, after) => Object.keys(AREAS).some((a) => RANK[after[a]] < RANK[before[a]]);
@@ -94,4 +102,4 @@ function stageOfAll(fns, areas, full = false) {
 /** How much a step weighs on the page of a confirmation. */
 const severity = (effect) => ['read', 'vpn_own', 'change', 'hard', 'outward', 'personal', 'identity', 'unknown'].indexOf(effect);
 
-module.exports = { USABLE, severity, AREAS, MODES, EFFECTS, NEVER_ALONE, defaults, mergeAreas, readAreas, looser, stageOf, stageOfAll };
+module.exports = { CLOUD, cloudAreas, USABLE, severity, AREAS, MODES, EFFECTS, NEVER_ALONE, defaults, mergeAreas, readAreas, looser, stageOf, stageOfAll };

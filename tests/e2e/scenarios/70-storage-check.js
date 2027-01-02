@@ -104,7 +104,7 @@ module.exports = (ctx) => {
         try {
           const context = await browser.newContext({ viewport: { width: 390, height: 844 }, bypassCSP: true, locale: 'de-DE' });
           await context.route((u) => u.hostname === host, (route) => route.continue({ headers: { ...route.request().headers(), 'x-gc-portal-peer-ip': ctx.FIXTURES.portal.ip } }));
-          await context.route((u) => u.pathname === '/api/v1/portal/me/profile/missing-files', (route) => route.fulfill({ json: { ok: true, count: 2, files: [{ plugin: 'Drive', path: 'Urlaub/Strand.jpg', bytes: 2400000 }, { plugin: 'Drive', path: 'Verträge/Mietvertrag.pdf', bytes: 180000 }] } }));
+          await context.route((u) => u.pathname === '/api/v1/portal/me/profile/missing-files', (route) => route.fulfill({ json: route.request().method() === 'DELETE' ? { ok: true, cleared: 1 } : { ok: true, count: 2, gone: 1, files: [{ plugin: 'Drive', path: 'Urlaub/Strand.jpg', bytes: 2400000 }, { plugin: 'Drive', path: 'Verträge/Mietvertrag.pdf', bytes: 180000, goneAt: '2026-12-30T10:00:00.000Z' }] } }));
           const p = await context.newPage();
           const link = await (await fetch(BASE + '/api/v1/client/portal-link', { method: 'POST', headers: { Authorization: `Bearer ${ctx.FIXTURES.portal.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ next: '/portal#profil' }) })).json();
           const u = new URL(link.url);
@@ -113,6 +113,14 @@ module.exports = (ctx) => {
           await p.evaluate(() => window.scrollTo(0, document.getElementById('pt-pf-missing').getBoundingClientRect().top + window.scrollY - 90));
           await p.waitForTimeout(600);
           await shot(p, 'storagecheck-4-person-handy', false);
+          const sent = p.waitForRequest((r) => r.method() === 'DELETE' && r.url().endsWith('/missing-files'), { timeout: 8000 }).catch(() => null);
+          step('storagecheck: the one that went with its storage target says so', await p.evaluate(() => [...document.querySelectorAll('#pt-pf-missing li')].map((x) => x.querySelectorAll('.pt-gone').length).join() === '0,1'));
+          await p.click('#pt-pf-missing-clear');
+          await p.waitForSelector('.pt-dialog', { timeout: 4000 });
+          await p.waitForTimeout(400);
+          await shot(p, 'storagecheck-5-leeren-handy', false);
+          await p.click('.pt-dialog .pt-btn-danger-solid');
+          step('storagecheck: „Liste leeren“ asks the server to forget the names', !!(await sent));
         } finally { await browser.close(); }
 
         // not one of an area, and nothing else there: the wrong disk?

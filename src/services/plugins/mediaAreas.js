@@ -2087,6 +2087,7 @@ async function removeStep(id) {
         if (!now || now.target_id !== id) continue; // deleted meanwhile
         // its bytes came back while we looked, or are coming: the next run
         if (now.local !== r.local || fetching.has(r.id) || wholeHereSync(r)) continue;
+        require('./mediaCheck').keepName(r); // for whoever it belonged to
         media().forget(r.plugin, r.id);
         lost++;
         if (r.area == null || r.ref_count < 1) continue;
@@ -2105,6 +2106,7 @@ async function removeStep(id) {
     }
     await new Promise((r) => setImmediate(r));
   }
+  try { require('./mediaCheck').tellKept(); } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: owners of lost files not told'); }
   const row = targets().rowOf(id);
   if (!row) return;
   // the pass went through: an earlier stop is over
@@ -2128,12 +2130,29 @@ async function removeStep(id) {
   kick();
 }
 
-/** The files that are only on target `id`, in rowid pages: onRows([{ plugin, area, label, path, version, bytes, created_at, sha256 }]). */
-async function lostFiles(id, onRows) {
-  const q = db().prepare(`SELECT pm.plugin, a.label, pm.area, COALESCE(pm.path, pm.version_of, pm.name) AS path, pm.version_at AS version, pm.bytes, pm.created_at, pm.sha256
-    FROM plugin_media pm LEFT JOIN plugin_media_areas a ON a.plugin = pm.plugin AND a.area = pm.area
-    WHERE pm.rowid > ? AND pm.rowid <= ? AND pm.target_id = ? AND pm.local = 0 ORDER BY pm.rowid`);
-  await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => q.all(lo, hi, Number(id)), async (list) => { if (list.length) await onRows(list); });
+/**
+ * What is only at target `id`, for the list of the administrator `viewer`: of every area and person how many and how large, names only of their
+ * own files (mediaCheck.js lost). onRows gets { plugin, label, person, count, bytes } first, then { plugin, label, path, version, bytes, created_at, sha256 }.
+ */
+async function lostFiles(id, viewer, onRows) {
+  const tid = Number(id);
+  const JOIN = 'FROM plugin_media pm LEFT JOIN plugin_media_areas a ON a.plugin = pm.plugin AND a.area = pm.area WHERE pm.rowid > ? AND pm.rowid <= ? AND pm.target_id = ? AND pm.local = 0';
+  const sum = db().prepare(`SELECT pm.plugin, pm.area, a.label, pm.owner_user_id AS owner, COUNT(*) AS n, SUM(pm.bytes) AS b ${JOIN} GROUP BY pm.plugin, pm.area, pm.owner_user_id`);
+  const sums = new Map();
+  await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => sum.all(lo, hi, tid), (list) => {
+    for (const r of list) {
+      const k = JSON.stringify([r.plugin, r.area, r.owner]);
+      const x = sums.get(k) || { ...r, n: 0, b: 0 };
+      x.n += r.n; x.b += r.b;
+      sums.set(k, x);
+    }
+  });
+  const nameOf = db().prepare("SELECT COALESCE(NULLIF(display_name, ''), username) AS name FROM users WHERE id = ?").pluck();
+  if (sums.size) await onRows([...sums.values()].map((x) => ({ plugin: x.plugin, label: x.label || x.area, person: x.owner == null ? null : nameOf.get(x.owner) || null, count: x.n, bytes: x.b })));
+  if (!Number.isSafeInteger(viewer)) return;
+  const own = db().prepare(`SELECT pm.plugin, a.label, pm.area, COALESCE(pm.path, pm.version_of, pm.name) AS path, pm.version_at AS version, pm.bytes, pm.created_at, pm.sha256
+    ${JOIN} AND pm.owner_user_id = ? AND COALESCE(a.sealed, 0) = 0 ORDER BY pm.rowid`);
+  await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => own.all(lo, hi, tid, viewer), async (list) => { if (list.length) await onRows(list); });
 }
 
 /** The bytes of `r` cannot be read: no copy here, and its target is retired. */
