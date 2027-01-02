@@ -89,6 +89,7 @@ before(async () => {
 
   const { logging } = buildCaddyConfig();
   logging.logs.access.writer.filename = path.join(tmp, 'access.log');
+  if (logging.logs.own) logging.logs.own.writer.filename = logging.logs.access.writer.filename;
   logging.logs.tls.writer.filename = path.join(tmp, 'tls.log');
   // stderr in the image; a file here so the test can read it
   logging.logs.default.writer = { output: 'file', filename: path.join(tmp, 'default.log') };
