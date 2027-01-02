@@ -87,7 +87,7 @@ const CORE_DEFAULTS = {
 };
 
 // Event types that end an alarm of their row (same collapse key).
-const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up', 'wlan_clear', 'wlan_sensor_up', 'uplink_restored', 'uplink_backup_up', 'dhcp_ok', 'dhcp_ha_back', 'dhcp_ha_ok', 'house_normal',
+const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'webserver_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up', 'wlan_clear', 'wlan_sensor_up', 'uplink_restored', 'uplink_backup_up', 'dhcp_ok', 'dhcp_ha_back', 'dhcp_ha_ok', 'house_normal',
   'gateway_flap_ended', 'offsite_backup_recovered', 'tls_recovered', 'gateway_disk_recovered']);
 
 const BY_TYPE = new Map();

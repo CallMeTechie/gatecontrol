@@ -7,6 +7,7 @@
 #   2. update.sh → this version: healthy, pages come, the administration of Caddy is not reachable on the host
 #   3. update.sh → a version whose app Caddy does not reach: update.sh goes back, pages come again
 #   4. update.sh → the version before on the same data, and this one again
+#   5. port 443 is taken while it starts: it says so, and comes by itself once the port is free
 set -euo pipefail
 NEW_IMAGE="$1"; OLD_COMMIT="$2"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -86,4 +87,29 @@ docker exec gatecontrol sh -c 'stat -c "%a %U" /run/gatecontrol' | grep -qx '700
 say "3. update to one that cannot be opened"; update gc:broken rolled_back; check "after going back" 000
 say "4. the version before on the same data, and this one again"; update gc:old updated; check old 200
 update "$NEW_IMAGE" updated; check "new again" 000
+say "5. another program has port 443 while it starts, longer than supervisord would try"
+docker stop -t 20 gatecontrol >/dev/null
+IN python3 -c 'import socket, time
+s = socket.socket(socket.AF_INET6); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1) # connections of before may still be in TIME-WAIT
+s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0); s.bind(("::", 443)); s.listen(); time.sleep(75)' &
+sleep 2
+IN ss -ltnpH 'sport = :443' | grep python || { echo "the other program did not get port 443"; false; }
+docker start gatecontrol >/dev/null
+# how often the log says it; read to its end: a grep that stops early ends `docker logs` with an error
+says() { docker logs --since 120s gatecontrol 2>&1 | grep -c "$1" || true; }
+for _ in $(seq 30); do [ "$(says 'port 443 is taken by another program')" -gt 0 ] && break; sleep 1; done
+echo "the log says it: $(says 'port 443 is taken by another program')"
+[ "$(says "sudo ss -ltnp 'sport = :443'")" -gt 0 ] || { echo "the log does not say that port 443 is taken, or not how to look"; false; }
+[ "$(docker inspect -f '{{.State.Health.Status}}' gatecontrol)" != healthy ] || { echo "healthy without a web server"; false; }
+[ "$(page)" != 200 ] || { echo "a page, although another program has port 443"; false; }
+sleep 15 # longer than supervisord tried before
+IN ss -ltnpH 'sport = :443' | grep python >/dev/null || { echo "the other program is gone too early"; false; }
+[ "$(docker inspect -f '{{.State.Health.Status}} {{.RestartCount}}' gatecontrol)" != "healthy 0" ] || { echo "healthy without a web server"; false; }
+tries="$(says 'Caddy ended right after its start')"; echo "tries so far: $tries"
+[ "$tries" -ge 4 ] || { echo "it did not go on trying"; false; }
+wait; freed=$SECONDS
+# up to 30 s until the next try, and up to 30 s more until Docker looks at the health again
+for _ in $(seq 120); do [ "$(page)" = 200 ] && [ "$(docker inspect -f '{{.State.Health.Status}}' gatecontrol)" = healthy ] && break; sleep 1; done
+check "port free again" 000
+echo "came by itself after $((SECONDS - freed)) s"
 say "done"

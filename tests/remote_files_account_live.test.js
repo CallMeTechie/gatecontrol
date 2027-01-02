@@ -47,6 +47,9 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
     const alive = (pid) => ![null, 'Z', 'X'].includes(state(pid));
     const gone = async (pid) => { for (let i = 0; i < 200 && alive(pid); i++) await new Promise((r) => { setTimeout(r, 10); }); return !alive(pid); };
 
+    /** What comes by itself a moment later: waited for, never a fixed time. Whether it came is for the check after it to say. */
+    const until = async (is, ms = 5000) => { for (const end = Date.now() + ms; !is() && Date.now() < end;) await new Promise((r) => { setTimeout(r, 10); }); };
+
     before(async () => {
       helper.remove();
       dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-account-')));
@@ -244,7 +247,8 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
       assert.equal(spawnSync('setpriv', [`--reuid=${kim().uid}`, `--regid=${kim().gid}`, '--clear-groups', 'kill', '-9', pid]).status, 0);
       await closed;
       assert.ok(a.lost(kim().uid), 'at once');
-      await new Promise((r) => { setTimeout(r, 700); }); // it is said when it was not the whole connection
+      await until(() => lost.length); // it is said when it was not the whole connection
+      await new Promise((r) => { setTimeout(r, 200); }); // … and once
       assert.deepEqual([lost, a.lost(kim().uid), a.can(kim().uid) && !a.lost(kim().uid), a.can(dienst.uid)], [['gcwkim'], true, false, false]);
       assert.equal(await codeOf(a.get(kim())), 'account_lost');
       assert.equal((await t.lstat('/')).type, 'dir', 'the other one goes on');
@@ -434,10 +438,11 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         await end();
         await area();
         await a.mkdir(id(c.dir), 'weckt');
-        for (let i = 0; i < 100 && bin(home).includes('alt'); i++) await new Promise((r) => { setTimeout(r, 20); });
+        // first the entry goes, then the log says so
+        const swept = () => log.some(([x, d]) => x === 'trash_sweep' && d.by === 'gcwtom' && d.count === 1);
+        await until(() => !bin(home).includes('alt') && swept());
         assert.deepEqual(bin(home).filter((n) => ['alt', 'fremd', 'jung'].includes(n)), ['fremd', 'jung']);
-        await new Promise((r) => { setTimeout(r, 50); });
-        assert.ok(log.some(([x, d]) => x === 'trash_sweep' && d.by === 'gcwtom' && d.count === 1), JSON.stringify(log));
+        assert.ok(swept(), JSON.stringify(log));
         fs.rmSync(path.join(c.dir, 'weckt'), { recursive: true, force: true });
       });
 
@@ -853,8 +858,9 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
           assert.ok(line.length === 1 && line[0][1].by === c.owner.name && fs.readFileSync(line[0][1].in_bin, 'utf8') === 'alt', JSON.stringify(log));
           if (way0.bin) {
             await w.rootOn(PW); a = w.root;
-            for (let i = 0; i < 100 && !fs.existsSync(f); i++) await new Promise((q) => { setTimeout(q, 20); });
-            assert.deepEqual([at(c, 'x')[3], log.some(([x, d]) => x === 'restore' && d.by === c.owner.name)], ['alt', true], JSON.stringify(log));
+            const restored = () => log.some(([x, d]) => x === 'restore' && d.by === c.owner.name);
+            await until(() => fs.existsSync(f) && restored());
+            assert.deepEqual([at(c, 'x')[3], restored()], ['alt', true], JSON.stringify(log));
           } else { await end(); await area(); }
         }
       });
@@ -1052,8 +1058,10 @@ print("ok" if r==0 else "errno %d"%ctypes.get_errno(),flush=True);time.sleep(60)
         assert.deepEqual([b.unread, b.items.every((i) => i.whose === 'root')], ['account_lost', true]);
         for (const q of [() => a.binDo(id(c.dir), 'empty'), () => ok(a.binDo(id(c.dir), 'restore', [known])), () => ok(a.binDo(id(c.dir), 'remove', [known]))]) assert.equal(await codeOf(q()), 'account_lost');
         await ok(a.remove(id(t.dir), [id('z')]));
-        await new Promise((r) => { setTimeout(r, 700); });
-        assert.equal(log.filter(([x, d]) => x === 'account_lost' && d.by === 'gcwkim').length, 1);
+        const said = () => log.filter(([x, d]) => x === 'account_lost' && d.by === 'gcwkim').length;
+        await until(said);
+        await new Promise((r) => { setTimeout(r, 200); });
+        assert.equal(said(), 1, 'said, and once');
         await end();
         await area();
         await ok(a.remove(id(c.dir), [id('z')]));
@@ -1089,13 +1097,13 @@ print("ok" if r==0 else "errno %d"%ctypes.get_errno(),flush=True);time.sleep(60)
       a.able(true);
       assert.equal(await a.spare(pw()), 2);
       for (const r of a.spares.slice()) r.ch.close();
-      for (let i = 0; i < 100 && a.spares.length; i++) await new Promise((r) => { setTimeout(r, 10); });
+      await until(() => !a.spares.length);
       assert.deepEqual([a.can(kim().uid), a.lost(kim().uid)], [false, true]);
       a.end();
       const b = new Accounts(client, root, { reserveMs: 50 });
       b.able(true);
       await b.spare(pw());
-      await new Promise((r) => { setTimeout(r, 400); });
+      await until(() => !b.can(kim().uid));
       assert.deepEqual([b.can(kim().uid), b.lost(kim().uid)], [false, false], 'after its time nobody needed it: that is no loss');
       b.end();
     });
