@@ -11725,7 +11725,7 @@ html.as-sizing iframe{pointer-events:none}
 .clc-stay{padding:0; list-style:none; display:grid; gap:8px; overflow-wrap:anywhere}
 .clc-stay li{display:flex; flex-wrap:wrap; gap:2px 12px}
 .clc-check{display:flex; align-items:center; gap:12px; min-height:44px; cursor:pointer}
-.clc-check input{width:20px; height:20px; flex:none}
+.clc-check input{width:20px; height:20px; flex:none; accent-color:var(--teal)}
 .rt-ee-claude{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; margin-bottom:16px}
 .rt-ee-claude[hidden]{display:none}
 .rt-ee-claude span{flex:1 1 260px}
@@ -11749,6 +11749,8 @@ html.as-sizing iframe{pointer-events:none}
 .clc-was{display:block; margin-top:2px; color:var(--amber); font-size:14px; font-weight:500}
 .clc-note.warn{border-color:var(--amber); background:var(--amber-bg); color:var(--text)}
 .clc-note.warn svg{color:var(--amber)}
+.clc-note[hidden], .clc-asks[hidden]{display:none}
+.clc-asks{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px}
 .clc-reason{margin:0; color:var(--text); overflow-wrap:anywhere}
 .clc-askbuttons{display:flex; flex-direction:column; gap:12px}
 .clc-askbuttons:empty{display:none}

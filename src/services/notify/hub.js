@@ -137,6 +137,7 @@ function coreContext(type, details) {
   else if (type === 'backup_reminder' || type === 'autobackup_failed' || type === 'autobackup_incomplete') collapseKey = 'backup';
   else if (type.startsWith('offsite_backup_') && num(d.target_id)) collapseKey = `offsite:${num(d.target_id)}`;
   else if (['tls_renewal_failed', 'tls_expiring', 'tls_recovered'].includes(type)) collapseKey = 'tls';
+  else if (type === 'webserver_down' || type === 'webserver_up') collapseKey = 'webserver';
   else if (type.startsWith('storage_target_') && num(d.targetId)) collapseKey = `storage:${num(d.targetId)}`;
   else if (type === 'storage_files_missing' && num(d.targetId)) collapseKey = `storage_files:${num(d.targetId)}`;
   else if (type === 'netwatch_new_device' && peerId) collapseKey = `netwatch:${peerId}`;
@@ -468,7 +469,7 @@ function emitActivity(type, message, opts = {}) {
   }, { rule, route: only ? { users: only } : { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
 }
 
-const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high', mcp_access_on: 'high', mcp_access_off: 'high', mcp_factor_new_passkey: 'high', mcp_factor_new_totp: 'high', mcp_factor_stays: 'high', mcp_full_on: 'high', mcp_full_still: 'normal', mcp_full_ended: 'normal', mcp_full_brake: 'high' });
+const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high', mcp_access_on: 'high', mcp_access_off: 'high', mcp_access_server: 'high', mcp_factor_new_passkey: 'high', mcp_factor_new_totp: 'high', mcp_factor_stays: 'high', mcp_full_on: 'high', mcp_full_still: 'normal', mcp_full_ended: 'normal', mcp_full_brake: 'high' });
 /**
  * A notice of the access for Claude Code (services/mcp/notices.js, docs/feature-mcp.md), to one person. It is in no
  * catalogue and has no rule: whoever could switch it off would let Claude work unseen. So it also passes by a

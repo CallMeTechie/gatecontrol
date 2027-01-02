@@ -241,9 +241,9 @@
       if (t.stuck) return 'stuck';
       if (t.state !== 'trial' || t.whyNot === 'over') return 'back';
       if (t.waits) return 'main_line';
-      return t.can.keep ? 'works' : (['not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'gateway_waits', 'gateway_offline'].includes(t.whyNot) ? t.whyNot : 'not_yours');
+      return t.can.keep ? 'works' : (['not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'over_vpn', 'gateway_waits', 'gateway_offline'].includes(t.whyNot) ? t.whyNot : 'not_yours');
     }
-    const CLOCK = ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'gateway_waits', 'gateway_offline', 'not_yours', 'offline'];
+    const CLOCK = ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'over_vpn', 'gateway_waits', 'gateway_offline', 'not_yours', 'offline'];
     /** Words of this place, else the ones for every trial. */
     const ours = (key) => (L[`${key}.${r.trial.place}`] ? `${key}.${r.trial.place}` : key);
     function drawTrial(offline = false) {
@@ -263,7 +263,7 @@
       const keep = button(T('mcp.ui.trial.keep'), 'ok', (e) => press(e, async () => { drawn = null; await call('POST', `/api/v1/net-trial/${t.id}/keep`, {}); }), 'btn-primary');
       keep.disabled = !['works', 'main_line'].includes(which) || !t.can.keep;
       const back = button(T(t.onBackupLine ? 'mcp.ui.trial.return_anyway' : 'mcp.ui.trial.return'), null, (e) => press(e, async () => { drawn = null; await call('POST', `/api/v1/net-trial/${t.id}/return`, t.onBackupLine ? { anyway: true } : {}); }), 'clc-red');
-      const mine_ = !['not_yours', 'same_computer'].includes(which);
+      const mine_ = !['not_yours', 'same_computer', 'over_vpn'].includes(which);
       const focused = body.contains(document.activeElement);
       body.replaceChildren(...[
         face ? el('section', { class: face.cls }, [...face.kids, words]) : el('section', { class: 'clc-card' }, [words]),
@@ -412,8 +412,11 @@
     if (!state.computer.agent) return card(h(T('mcp.ui.agent_none')), el('p', { class: 'clc-muted', text: T('mcp.ui.none') }));
     if (!state.computer.ready) return agentOld();
     if (!state.factor.ready) return factorNote();
-    return card(h(T('mcp.ui.first')), el('p', { class: 'clc-muted', text: T('mcp.ui.first_sub', { computer }) }), el('div', {}, [button(T('mcp.ui.connect'), null, () => connect(), 'btn-primary')]));
+    return card(h(T('mcp.ui.first')), el('p', { class: 'clc-muted', text: T('mcp.ui.first_sub', { computer }) }), state.computer.onServer === 'yes' ? onServer() : null, el('div', {}, [button(T('mcp.ui.connect'), null, () => connect(), 'btn-primary')]));
   }
+
+  /** GateControl runs on this computer as well: what that means, before anybody connects it and as long as it is connected. */
+  const onServer = () => el('div', { class: 'clc-note warn', 'data-on-server': '' }, [icon(...IC.warn), el('span', { text: T('mcp.ui.on_server') })]);
 
   /** Copies text; where the clipboard is closed the text is selected instead. */
   function copyButton(text, code) {
@@ -458,6 +461,7 @@
       works && !a.lastUsedAt && own && state.computer.ready ? button(T('mcp.ui.command'), null, () => connect(a)) : null,
       button(T('mcp.ui.log'), 'log', () => { window.location.hash = `log-${a.id}`; }, 'clc-tolog'), sw),
     a.enabled && a.problem && a.problem !== 'stopped' ? el('p', { class: 'clc-muted', text: T(`mcp.ui.problem.${a.problem}`) }) : null)];
+    if (a.onServer) out.push(onServer());
     if (works) out.push(...forAWhile(a));
     const areas = state.areas.filter((x) => x.usable.length);
     if (a.enabled) {
@@ -564,6 +568,7 @@
 
     function rest(access) {
       submit = () => {};
+      d.body.querySelectorAll('.clc-asks').forEach((n) => { n.hidden = true; });
       const code = el('code', { text: COMMAND });
       const copy = copyButton(COMMAND, code);
       const waits = el('div', { class: 'clc-note', role: 'status' }, [icon(...IC.wait), el('span', { text: T('mcp.ui.waits') })]);
@@ -592,6 +597,19 @@
     const err = el('p', { class: 'clc-err', id: 'clc-err', role: 'alert' });
     const ok = button(T('mcp.ui.next'), null, () => submit(), 'btn-primary');
     list.append(step(1, T('mcp.ui.step1'), el('label', { class: 'clc-muted', for: 'clc-account', text: T('mcp.ui.step1_sub', { computer }) }), input, err, note(T('mcp.ui.sees'))));
+    // GateControl may not be able to see it (services/mcp/onServer.js): the person says so then
+    const asks = state.computer.onServer === 'ask';
+    let here = null; // the answer: true, false, null as long as there is none
+    const warns = onServer();
+    warns.hidden = state.computer.onServer !== 'yes';
+    const answers = [true, false].map((v) => el('button', { type: 'button', 'aria-pressed': 'false', text: T(v ? 'mcp.ui.yes' : 'mcp.ui.no'), on: { click: () => {
+      here = v;
+      answers.forEach((b, i) => b.setAttribute('aria-pressed', (i === 0) === v ? 'true' : 'false'));
+      warns.hidden = !v;
+      err.textContent = '';
+    } } }));
+    if (asks) list.before(el('div', { class: 'clc-asks', id: 'clc-on-server' }, [el('b', { id: 'clc-on-server-q', text: T('mcp.ui.on_server_ask') }), el('div', { class: 'clc-seg', role: 'group', 'aria-labelledby': 'clc-on-server-q' }, answers)]));
+    list.before(warns);
     d.foot.append(button(T('mcp.ui.cancel'), null, () => d.close(null), 'btn-ghost'), ok);
     input.addEventListener('input', () => { err.textContent = ''; });
     input.focus();
@@ -600,11 +618,12 @@
       err.textContent = '';
       if (account === 'root') { err.textContent = T('mcp.ui.no_root'); input.focus(); return; }
       if (!ACCOUNT_RE.test(account)) { err.textContent = T('mcp.ui.no_account'); input.focus(); return; }
+      if (asks && here === null) { err.textContent = T('mcp.ui.on_server_choose'); answers[0].scrollIntoView({ block: 'nearest' }); return; } // not the focus: a framed answer looks like a chosen one
       ok.disabled = true;
       // what the page does not show yet is off: it does not start to count one day without anybody having seen it
       const areas = Object.fromEntries(state.areas.map((x) => [x.id, x.usable.includes(x.default) ? x.default : 'off']));
       try {
-        const r = await confirmed('POST', '/accesses', '/accesses/confirm', { peerId, account, areas }, T('mcp.ui.confirm_new', { account, computer }));
+        const r = await confirmed('POST', '/accesses', '/accesses/confirm', { peerId, account, areas, ...(asks ? { onServer: here } : {}) }, T('mcp.ui.confirm_new', { account, computer }));
         if (r) { rest(r.access); return; }
       } catch (e) { err.textContent = e.message; }
       ok.disabled = false;
@@ -944,7 +963,7 @@
       out.push(card(two(h(P(c.on ? 'on' : 'off'), c.on ? 'green' : 'grey'), c.on ? P(!n ? 'on_none' : n === 1 ? 'on_one' : 'on_many', { n }) : P('off_sub'), go, c.on ? button(P('off_do'), null, turnOff, 'clc-red') : null),
         a || c.waiting ? null : el('dl', { class: 'clc-facts' }, ['look', 'change', 'never', 'to'].map((k) => el('div', {}, [el('dt', { text: P(`about.${k}`) }), el('dd', { text: P(`about.${k}_what`) })])))));
       if (can && !c.waiting && !ready().length) out.push(keyless());
-      else if (can && c.elsewhere) out.push(note(P('elsewhere')));
+      else if (can && c.elsewhere) out.push(note(c.overVpn ? c.overVpn.text : P('elsewhere')));
       if (c.waiting) out.push(waiting());
       if (c.accesses.length) out.push(card(h(P('people')), ...c.accesses.map(person)));
       if (a && works(a)) out.push(sections(a), changes(a), note(P('each', { passkey: a.passkey || '–' })), note(T('mcp.cloud.never')));

@@ -66,6 +66,18 @@ function when(ms, lang) {
   return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'de-DE', { dateStyle: 'long', timeStyle: 'short', timeZone: require('../notify/router').serverTz() }).format(new Date(ms));
 }
 
+/** A moment within the next day or so: „heute, 14:20 Uhr“, „morgen, 14:20 Uhr“. */
+function soon(ms, lang, now = Date.now()) {
+  const timeZone = require('../notify/router').serverTz();
+  const day = (t) => new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date(t));
+  const time = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'de-DE', { timeStyle: 'short', timeZone }).format(new Date(ms));
+  // noon, so that the change of the clock does not skip or repeat a day
+  const next = day(Date.parse(`${day(now)}T12:00:00Z`) + 86400000);
+  const word = day(ms) === day(now) ? ['heute', 'today'] : day(ms) === next ? ['morgen', 'tomorrow'] : null;
+  if (!word) return when(ms, lang);
+  return lang === 'en' ? `${word[1]}, ${time}` : `${word[0]}, ${time} Uhr`;
+}
+
 // ─── Telling the person ───
 
 const devicesOf = (userId) => require('../notify/router').devicesOfUsers([userId]).map((d) => d.token_id).sort((a, b) => a - b);
@@ -213,6 +225,6 @@ function blockedAfter(rows, now = Date.now()) {
   }
 }
 
-module.exports = { NOT_ME, KEY_RE, list, counts, view, when, added, watch, notMe, blockedBefore, blockedAfter,
+module.exports = { NOT_ME, KEY_RE, list, counts, view, when, soon, added, watch, notMe, blockedBefore, blockedAfter,
   _mailsForTest: (userId, n) => { if (process.env.NODE_ENV === 'test') mails.set(userId, Array(n).fill(Number.MAX_SAFE_INTEGER)); },
 };

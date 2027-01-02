@@ -802,7 +802,6 @@
       else if (m.type === 'gc-hello') {
         // a new document in the frame (first load, reload): it subscribes again when it wants events
         setUnsaved(frame, false);
-        greeted = true;
         setSubscribed(false);
         setInbox(false);
         endScan();
@@ -831,11 +830,11 @@
         if (remoteOn && !base.includes('/portal/') && Number.isSafeInteger(m.peer) && m.peer > 0 && maySwitch(frame)) { setModal(false); window.location.assign('/settings/mcp/computers/' + m.peer); }
       }
     });
-    // a document without the client of the bridge says no gc-hello: what the one before it said is over as well
-    let greeted = true; // the first document may have greeted before this script ran
     frame.addEventListener('load', () => {
-      // a little later: the load of a small document can be here before its gc-hello
-      setTimeout(() => { if (!greeted) setUnsaved(frame, false); greeted = false; }, 100);
+      // What the document before it said is over. The one that is there now says again what is open in it. So nothing depends on
+      // when gc-hello arrives or whether this script saw the first load; a document without the client of the bridge says nothing.
+      setUnsaved(frame, false);
+      reply({ type: 'gc-unsaved-ask' });
       setModal(false); sendTheme(); sendViewport(true);
     });
     new MutationObserver(sendTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });

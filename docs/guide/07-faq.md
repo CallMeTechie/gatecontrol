@@ -325,6 +325,22 @@ fault is there – copy the line into a ticket.
 
 In detail: [INSTALL.md §9](../../INSTALL.md#9-troubleshooting).
 
+### GateControl cannot be reached after a restart: port 443 is taken
+
+Another program on the server uses port 443 or 80, for example nginx or Apache.
+GateControl goes on trying by itself, every 30 seconds while the port is taken.
+
+1. See on the server which program it is: `sudo ss -ltnp 'sport = :443'`
+2. Stop this program or set another port there.
+3. Wait a minute. You do not need to restart anything.
+
+If the log of the container (`docker logs gatecontrol`) says nothing about a
+taken port, it says what else is missing. After a minute without a web server the
+administrators get an e-mail, when e-mails about low resources or about the web
+server are switched on.
+
+**Check:** The sign-in page opens.
+
 ### The IP block locked me out myself. Why?
 
 **Settings › Security › IP block** shows the reason under the addresses blocked
@@ -791,7 +807,8 @@ them forward to `https://<server>:443`, not to port 3000.
   GateControl through the VPN for these.
 - **Port 3000** is open on the server itself only, for example for monitoring
   with `/health`. A tunnel that still points there goes on working. Failed
-  sign-ins count for everybody together on that way.
+  sign-ins count for everybody together on that way, and GateControl no longer
+  takes the name from `X-Forwarded-Host` there.
 - The administration of the web server can only be reached inside the
   container.
 

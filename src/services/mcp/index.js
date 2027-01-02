@@ -55,7 +55,7 @@ function lookView(r) {
 function view(r, who) {
   const access = store.access(r.access_id);
   const own = r.owner_user_id != null && r.owner_user_id === who.userId;
-  const same = !!access && accesses.sameComputer(who.ip, accesses.peer(access.peer_id));
+  const wrong = access ? accesses.wrongPlace(who.ip, access) : null;
   const itself = r.state === 'open' && requests.fromItself(r, who.ip);
   const busy = requests.waitsForTrial(r);
   return {
@@ -63,12 +63,12 @@ function view(r, who) {
     access: access ? { id: access.id, cloud: accesses.isCloud(access), ...(accesses.isCloud(access) ? { passkey: require('./cloudDoor').keyName(access), person: (accesses.admin(access.owner_user_id) || {}).name || null } : {}), account: access.account, peerId: access.peer_id, computer: (accesses.peer(access.peer_id) || {}).name || null } : null, byPerson: r.by_person === 1,
     createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), startedAt: iso(r.started_at), endedAt: iso(r.ended_at),
     decision: r.decided_at ? { by: r.decided_name, via: r.via, method: r.method, at: iso(r.decided_at) } : null,
-    can: { approve: r.state === 'open' && own && !same && !itself && !busy, reject: r.state === 'open' },
+    can: { approve: r.state === 'open' && own && !wrong && !itself && !busy, reject: r.state === 'open' },
     // why there is no button to confirm
-    ...(r.state === 'open' && (!own || same || itself || busy) ? { whyNot: !own ? 'not_yours' : same ? 'same_computer' : itself ? 'own_device' : 'trial_running' } : {}),
+    ...(r.state === 'open' && (!own || wrong || itself || busy) ? { whyNot: !own ? 'not_yours' : wrong || (itself ? 'own_device' : 'trial_running') } : {}),
     // `n` is the order it runs in; the page shows the strictest first (`first`)
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
-    undoOf: r.undo_of || null, replacedBy: r.replaced_by || null, braked: r.stage === 'ask' && !r.by_person && !!(access && access.brake_at), undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
+    undoOf: r.undo_of || null, replacedBy: r.replaced_by || null, braked: r.stage === 'ask' && !r.by_person && !!(access && access.brake_at), undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !wrong && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
     ...trialView(r, who), ...lookView(r),
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts), ...factsOf(s) })),
   };
@@ -82,7 +82,7 @@ async function undo(id, who) {
   const r = requests.row(id);
   const a = store.access(r.access_id);
   if (!a || a.owner_user_id !== who.userId || !accesses.admin(who.userId)) throw new McpError('not_yours');
-  if (accesses.sameComputer(who.ip, accesses.peer(a.peer_id))) throw new McpError('same_computer');
+  const wrong = accesses.wrongPlace(who.ip, a); if (wrong) throw new McpError(wrong);
   return get((await requests.undo(r.access_id, id, { byPerson: true })).id, who);
 }
 function list({ access = null, open = null, limit = 50 }, who) { requests.tidy(); return store.list({ accessId: access, open, limit }).map((r) => view(r, who)); }
@@ -111,10 +111,10 @@ async function computer(id) {
   const old = !ready && agent !== null && agents.old(agent);
   // the one line that updates it (GET /agent.sh); without an https address there is none
   const line = old ? require('../remote/agentScript').agent() : null;
-  return { id, name: p.name, online, agent, ready, old, ...(line ? { update: line.wget } : {}) };
+  return { id, name: p.name, online, agent, ready, old, onServer: require('./onServer').about(p), ...(line ? { update: line.wget } : {}) };
 }
 
-const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused', 'mcp_web_closed', 'mcp_brake', 'mcp_grant_started', 'mcp_grant_ended'];
+const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_on_server', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused', 'mcp_web_closed', 'mcp_brake', 'mcp_grant_started', 'mcp_grant_ended'];
 /** What a step found out, when its entry has words for it. */
 function factsOf(s) {
   const fn = s.state === 'done' ? require('./functions').get(s.function) : null;
@@ -168,7 +168,10 @@ function log(id, lang, who) {
 // ─── Accesses ───
 
 function notFromThere(plan, who) {
-  if (plan.asks && accesses.sameComputer(who.ip, accesses.peer(plan.peerId))) throw new McpError('same_computer');
+  if (!plan.asks) return;
+  const access = plan.id === null ? { peer_id: plan.peerId, on_server: plan.onServer ? 1 : 0 } : store.access(plan.id);
+  if (accesses.isCloud(access)) { const from = accesses.cloudFrom(who.ip); if (from) throw new McpError('cloud_over_vpn', from); return; }
+  const wrong = accesses.wrongPlace(who.ip, access); if (wrong) throw new McpError(wrong);
 }
 /** The passkey that confirms for an access without a computer; null: any factor that counts. */
 const passkeyOf = (id) => { const a = id === null ? null : store.access(id); return accesses.isCloud(a) ? a.passkey_id || 0 : null; };
@@ -201,6 +204,7 @@ async function saveAccess(id, body, who) {
 }
 /** close: its open web addresses as well. → the names that could not be closed yet; every round tries again */
 async function removeAccess(id, who, { close = false } = {}) {
+  require('./onServer').holds(store.access(id)); // noted before it goes
   if (!store.revoke(id, Date.now())) throw new McpError('not_found');
   requests.cancel('off', id);
   const a = store.access(id);
@@ -222,7 +226,7 @@ function checkFull(id, body, who) {
   if (!a || a.revoked_at) throw new McpError('not_found');
   if (accesses.isCloud(a)) throw new McpError('no_access');
   if (!accesses.admin(who.userId) || a.owner_user_id !== who.userId) throw new McpError('not_yours');
-  if (accesses.sameComputer(who.ip, accesses.peer(a.peer_id))) throw new McpError('same_computer');
+  const wrong = accesses.wrongPlace(who.ip, a); if (wrong) throw new McpError(wrong);
   const why = accesses.problemOf(a);
   if (why) throw new McpError(why === 'stopped' ? 'stopped' : 'no_access');
   if (beginning.has(id) || grants.full(id)) throw new McpError('running');
@@ -291,7 +295,7 @@ function checkUndo(id, body, who) {
   const a = store.access(id);
   if (!a) throw new McpError('not_found');
   if (!accesses.admin(who.userId) || a.owner_user_id !== who.userId) throw new McpError('not_yours');
-  if (accesses.sameComputer(who.ip, accesses.peer(a.peer_id))) throw new McpError('same_computer');
+  const wrong = accesses.wrongPlace(who.ip, a); if (wrong) throw new McpError(wrong);
   if (returning.has(id)) throw new McpError('running');
   const wanted = body && Array.isArray(body.requests) ? body.requests : [];
   const all = fullOf(id, who).entries.filter((x) => x.undo);
@@ -327,7 +331,10 @@ function stopAll(who) {
 /** Not from a computer with an access: Claude could sit in the browser there. */
 function resumable(who) {
   if (!accesses.stopped()) throw new McpError('not_stopped');
-  if (accesses.onItsComputer(who.ip)) throw new McpError('same_computer');
+  const wrong = store.accesses().map((a) => accesses.wrongPlace(who.ip, a)).find(Boolean);
+  if (wrong) throw new McpError(wrong);
+  const from = accesses.serverAt(who.ip); // also for a day after it ended there
+  if (from) throw new McpError('over_vpn', from);
 }
 async function beginResume(who) { resumable(who); return requests.begin(who, RESUME); }
 async function resume(body, who) {
@@ -363,6 +370,8 @@ let timer = null;
 let pruned = 0;
 function start() {
   const settled = requests.settle().catch((e) => logger.error({ err: e.message }, 'mcp: requests not settled after the restart'));
+  // what was seen last before it may be long ago (onServer.ended)
+  try { require('./onServer').watch(); } catch (e) { logger.warn({ err: e.message }, 'mcp: accesses on this server not looked at'); }
   // what ran before the restart is over
   try { grants.tick(); } catch (e) { logger.warn({ err: e.message }, 'mcp: grants not looked at'); }
   const ends = () => { require('./web').sweep().catch((e) => logger.warn({ err: e.message }, 'mcp: web addresses not looked at')); };
@@ -370,7 +379,7 @@ function start() {
   ends();
   if (!timer) {
     timer = setInterval(require('../../utils/loopStall').task('mcp.requests', () => {
-      try { require('./parts').sweep(); grants.tick(); requests.tidy(); require('./cloudSignIn').sweep(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
+      try { require('./onServer').watch(); require('./parts').sweep(); grants.tick(); requests.tidy(); require('./cloudSignIn').sweep(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
       ends(); // by itself: nothing above may keep an address open
     }), TICK_MS);
     timer.unref();

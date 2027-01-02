@@ -5,7 +5,7 @@
  * Administrator SESSION only: neither an API token nor the access itself ever gets here. CSRF comes from the /api/v1 router.
  *
  *   GET  /                                       licence, emergency stop, areas, accesses
- *   POST /accesses/confirm      POST /accesses { peerId, account, areas?, confirmation }
+ *   POST /accesses/confirm      POST /accesses { peerId, account, areas?, onServer?, confirmation }
  *   POST /accesses/:id/confirm  PUT /accesses/:id { enabled?, areas?, webDomain?, confirmation? }   DELETE /accesses/:id?addresses=close → { left }
  *   GET  /accesses/:id/full       what runs or ran for a while, and what it did     POST /accesses/:id/full/confirm { minutes }
  *   POST /accesses/:id/full { minutes, confirmation }     DELETE /accesses/:id/full     DELETE /accesses/:id/personal/:kind
@@ -34,7 +34,7 @@ const router = Router();
 router.use(requireAdminSession, requirePerson); // never the access for Claude Code (docs/feature-mcp.md „Gesperrt“)
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
-const STATUS = { invalid: 400, confirm_required: 403, confirm_failed: 403, confirm_locked: 429, not_yours: 403, same_computer: 403, own_device: 403, factor_new: 403, factor_blocked: 403, other_passkey: 403, license: 403, not_found: 404 }; // everything else 409
+const STATUS = { invalid: 400, on_server_unknown: 400, confirm_required: 403, confirm_failed: 403, confirm_locked: 429, not_yours: 403, same_computer: 403, over_vpn: 403, cloud_over_vpn: 403, own_device: 403, factor_new: 403, factor_blocked: 403, other_passkey: 403, license: 403, not_found: 404 }; // everything else 409
 const body = (req) => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 const who = (req) => ({ userId: personId(req), sid: req.sessionID, ip: require('../../utils/doors').sender(req) });
 const idOf = (req) => (/^\d{1,12}$/.test(String(req.params.id)) ? Number(req.params.id) : -1);
@@ -54,11 +54,16 @@ function taken(req) {
 const NAME_TEXTS = ['ok', 'invalid', 'taken', 'not_public', 'no_records', 'a_mismatch', 'aaaa_mismatch', 'aaaa_without_ipv6', 'caa_blocks', 'server_ip_unknown', 'resolver_unreachable'];
 const nameText = (req, code, domain) => req.t(`mcp.cloud.name.${NAME_TEXTS.includes(code) ? code : 'other'}`, { name: String(domain || '').slice(0, 253), like: cloudDoor.management() || '' });
 
+/** Claude Code works on the server itself, or did until a day ago: then from when on it is as before. */
+const serverText = (req, code, x) => (x.until ? req.t(`mcp.err.${code}_until`, { when: require('../../services/mcp/factors').soon(Date.parse(x.until), req.language) }) : req.t(`mcp.err.${code}`));
+/** For the two pages about Claude in the cloud: the same sentence. */
+const said = (req, v) => ({ ...v, overVpn: v.overVpn ? { ...v.overVpn, text: serverText(req, 'cloud_over_vpn', v.overVpn) } : null });
 /** A factor that is too young: from when on it counts, and what does until then. */
 function textOf(req, e) {
   if (e.code === 'invalid' && e.extra.field === 'webDomain') return req.t(`mcp.err.webdomain_${e.extra.reason}`);
   if (e.code === 'invalid' && e.extra.field === 'minutes') return req.t('mcp.err.minutes');
   if (e.code === 'name') return nameText(req, e.extra.reason, body(req).domain);
+  if (e.code === 'cloud_over_vpn' || (e.code === 'over_vpn' && e.extra.until)) return serverText(req, e.code, e.extra);
   if (e.code !== 'factor_new') return req.t(`mcp.err.${e.code}`);
   return req.t(e.extra.older ? 'mcp.err.factor_new_older' : 'mcp.err.factor_new', { when: require('../../services/mcp/factors').when(Date.parse(e.extra.from), req.language) });
 }
@@ -106,15 +111,15 @@ router.post('/requests/:id/behind-sign-in', mcpDecisionLimiter, answer(async (re
 router.post('/requests/:id/undo', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.undo(String(req.params.id), who(req)) }), 201));
 
 // The way in for Claude in the cloud (docs/feature-mcp-cloud.md „Eingang“): a person opens it with her passkey, every administrator can close it
-router.get('/cloud', answer((req) => cloudDoor.view(who(req))));
+router.get('/cloud', answer((req) => said(req, cloudDoor.view(who(req)))));
 router.post('/cloud/name', mcpDecisionLimiter, answer(async (req) => { const c = await cloudDoor.check(body(req).domain); return { name: { ...c, text: nameText(req, c.code, c.domain) } }; }));
 router.post('/cloud/open/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await cloudDoor.begin(body(req), who(req)))));
-router.post('/cloud/open', mcpDecisionLimiter, answer(async (req) => cloudDoor.open(body(req), taken(req)), 201));
-router.delete('/cloud/open', answer((req) => cloudDoor.cancel(who(req))));
-router.delete('/cloud', answer((req) => cloudDoor.off(who(req))));
+router.post('/cloud/open', mcpDecisionLimiter, answer(async (req) => said(req, await cloudDoor.open(body(req), taken(req))), 201));
+router.delete('/cloud/open', answer((req) => said(req, cloudDoor.cancel(who(req)))));
+router.delete('/cloud', answer(async (req) => said(req, await cloudDoor.off(who(req)))));
 
 // Claude in the cloud wants to be let in (docs/feature-mcp-cloud.md „Anmeldung“): only the person whose address it is
-router.get('/cloud/connect/:ticket', answer((req) => ({ ask: cloudSignIn.view(String(req.params.ticket), who(req)) })));
+router.get('/cloud/connect/:ticket', answer((req) => ({ ask: said(req, cloudSignIn.view(String(req.params.ticket), who(req))) })));
 router.post('/cloud/connect/:ticket/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await cloudSignIn.begin(String(req.params.ticket), body(req), who(req)))));
 router.post('/cloud/connect/:ticket/agree', mcpDecisionLimiter, answer(async (req) => cloudSignIn.agree(String(req.params.ticket), body(req), taken(req))));
 router.post('/cloud/connect/:ticket/refuse', answer((req) => cloudSignIn.refuse(String(req.params.ticket), who(req))));

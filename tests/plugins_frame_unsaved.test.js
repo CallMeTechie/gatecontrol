@@ -28,6 +28,12 @@ it('in the frame: a yes or no, only when it changes, and not before the page lis
   assert.deepEqual(said(), [{ type: 'gc-unsaved', is: true }]);
   for (const v of ['Bitte bleib', 1, {}, undefined, null]) win.GC.unsaved(v);
   assert.deepEqual(said().slice(1), [{ type: 'gc-unsaved', is: false }], 'only true is a yes, and no word goes along');
+  const ask = () => onMessage({ source: parent, data: { type: 'gc-unsaved-ask' } });
+  ask();
+  assert.equal(said().length, 2, 'asked with nothing open: no answer');
+  win.GC.unsaved(true);
+  ask();
+  assert.deepEqual(said().slice(2), [{ type: 'gc-unsaved', is: true }, { type: 'gc-unsaved', is: true }], 'the page has forgotten it: said again');
 });
 
 describe('in the page', () => {
@@ -37,21 +43,22 @@ describe('in the page', () => {
     let now = 1700000000000;
     const navigator = { userActivation: { isActive: false } };
     const went = [];
-    const later = [];
+    const open = []; // what the document in each frame would answer, null without the client of the bridge
     const frames = Array.from({ length: n }, (_, i) => ({
-      contentWindow: { postMessage() {} }, isConnected: true, style: {}, on: {},
+      contentWindow: { postMessage(m) { if (m.type === 'gc-unsaved-ask' && open[i]) say(i, true); } }, isConnected: true, style: {}, on: {},
       getAttribute: (k) => ({ 'data-plugin-api': `/api/v1/${admin ? '' : 'portal/'}plugins/p${i}/api/`, 'data-plugin-id': `p${i}`, 'data-plugin-pages': '["seite"]' }[k] ?? null), addEventListener(type, fn) { this.on[type] = fn; },
     }));
     const document = { readyState: 'complete', documentElement: { getAttribute: () => 'dark' }, querySelectorAll: () => frames, getElementById: () => null, addEventListener() {}, dispatchEvent: () => true, createElement: () => ({ style: {} }), body: { appendChild() {} } };
     class FakeDate extends Date { static now() { return now; } }
     const window = { GC: {}, addEventListener: on, removeEventListener: (type, fn) => { if (handlers[type]) handlers[type].delete(fn); }, location: { href: 'https://gc.example.com/portal', origin: 'https://gc.example.com', assign: (to) => went.push(to) } };
-    vm.runInNewContext(read('plugin-bridge.js'), { window, navigator, document, CustomEvent: class {}, MutationObserver: class { observe() {} }, JSON, Blob, URL, indexedDB: null, fetch: async () => { throw new Error('no fetch'); }, Date: FakeDate, setTimeout: (fn) => later.push(fn), Number, Promise, Object, Set });
+    vm.runInNewContext(read('plugin-bridge.js'), { window, navigator, document, CustomEvent: class {}, MutationObserver: class { observe() {} }, JSON, Blob, URL, indexedDB: null, fetch: async () => { throw new Error('no fetch'); }, Date: FakeDate, setTimeout, Number, Promise, Object, Set });
     const fire = (type, e) => (handlers[type] || new Set()).forEach((fn) => fn(e));
+    function say(i, is, more = {}) { fire('message', { source: frames[i].contentWindow, origin: 'null', data: { type: 'gc-unsaved', is }, ...more }); }
     return {
-      frames, fire, went, click: (i) => { navigator.userActivation.isActive = i !== null; if (i !== null) document.activeElement = frames[i]; },
-      loaded(i) { frames[i].on.load(); later.splice(0).forEach((fn) => fn()); },
+      frames, fire, say, went, click: (i) => { navigator.userActivation.isActive = i !== null; if (i !== null) document.activeElement = frames[i]; },
+      /** The frame has loaded; `is`: something is open in the document there now. */
+      loaded(i, is = false) { open[i] = is; frames[i].on.load(); },
       nav: (i, page = 'seite') => fire('message', { source: frames[i].contentWindow, origin: 'null', data: { type: 'gc-nav', page } }), later: (ms) => { now += ms; }, listens: () => (handlers.beforeunload || new Set()).size,
-      say: (i, is, more = {}) => fire('message', { source: frames[i].contentWindow, origin: 'null', data: { type: 'gc-unsaved', is }, ...more }),
       hello: (i) => fire('message', { source: frames[i].contentWindow, origin: 'null', data: { type: 'gc-hello' } }),
       /** Does it ask? And what stands in the question. */
       leave() { let asked = 0; const e = { preventDefault() { asked += 1; }, returnValue: undefined }; fire('beforeunload', e); return { asked, words: e.returnValue }; },
@@ -94,13 +101,27 @@ describe('in the page', () => {
     p.hello(1);
     assert.equal(p.leave().asked, 0);
   });
-  it('gone when the frame shows a document that says no hello; the one that said it keeps its mark when it has loaded', () => {
+  it('gone when the frame shows a document that says nothing, whenever gc-hello came and whichever load this script saw', () => {
+    const before = {
+      'hello, then load': (p) => { p.hello(0); p.loaded(0); },
+      'load, then hello': (p) => { p.loaded(0); p.hello(0); },
+      'load, and hello much later': (p) => { p.loaded(0); p.later(5000); p.hello(0); },
+      'loaded before this script ran': () => {},
+    };
+    for (const [name, start] of Object.entries(before)) {
+      const p = page();
+      start(p);
+      p.say(0, true);
+      assert.equal(p.leave().asked, 1, name);
+      p.loaded(0);
+      assert.deepEqual([p.leave().asked, p.listens()], [0, 0], name);
+    }
+  });
+  it('a document that said it before it had loaded keeps its mark', () => {
     const p = page();
     p.hello(0); p.say(0, true);
-    p.loaded(0);
+    p.loaded(0, true);
     assert.equal(p.leave().asked, 1);
-    p.loaded(0);
-    assert.equal(p.leave().asked, 0);
   });
   it('a plugin that changes the page itself: its own mark does not count, somebody else who leaves is asked', () => {
     const p = page(2, true);
