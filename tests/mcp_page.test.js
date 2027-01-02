@@ -181,7 +181,7 @@ describe('the page', () => {
 describe('a plugin', () => {
   it('can only open the page, with nothing but a checked number, and only one for remote access on an admin page', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'plugin-bridge.js'), 'utf8');
-    assert.match(src, /m\.type === 'gc-claude-code'\) \{\s*\/\/[^\n]*\n\s*if \(remoteOn && !base\.includes\('\/portal\/'\) && Number\.isSafeInteger\(m\.peer\) && m\.peer > 0\) \{ setModal\(false\); window\.location\.assign\('\/settings\/mcp\/computers\/' \+ m\.peer\); \}/);
+    assert.match(src, /m\.type === 'gc-claude-code'\) \{\s*\/\/[^\n]*\n\s*if \(remoteOn && !base\.includes\('\/portal\/'\) && Number\.isSafeInteger\(m\.peer\) && m\.peer > 0 && maySwitch\(frame\)\) \{ setModal\(false\); window\.location\.assign\('\/settings\/mcp\/computers\/' \+ m\.peer\); \}/);
     assert.equal(src.split('gc-claude-code').length, 2);
   });
 });

@@ -160,7 +160,7 @@ describe('page scripts', () => {
   });
   it('plugin-bridge.js: GC.openSettings ends the frame’s dim and the page’s dialogs, the top window loads', () => {
     const src = read('plugin-bridge.js');
-    assert.match(src, /m\.type === 'gc-settings'\) \{\s*\/\/[^\n]*\n\s*if \(pluginId && !base\.includes\('\/portal\/'\)\) \{ setModal\(false\); openPluginTab\(pluginId, 'settings'\); \}/);
+    assert.match(src, /m\.type === 'gc-settings'\) \{\s*\/\/[^\n]*\n\s*if \(pluginId && !base\.includes\('\/portal\/'\) && maySwitch\(frame\)\) \{ setModal\(false\); openPluginTab\(pluginId, 'settings'\); \}/);
     assert.match(src, /function openPluginTab\(pluginId, tab\) \{[\s\S]*?closeDialogs\(\);[\s\S]*?topWindow\(\)\.location\.assign/);
     assert.match(src, /if \(frameGone\(\)\) setModal\(false\)/);
   });

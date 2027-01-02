@@ -33,6 +33,9 @@
 // center, the admin pages and frames without the attribute get
 // { available: false }.
 //
+// Something not saved (GC.unsaved): the sandboxed frame cannot ask before it is left; it says yes or no, and this page lets the
+// browser ask. Nothing of the plugin stands in the question.
+//
 // QR codes (GC.scanQr, frames with data-plugin-scanqr = plugin.json
 // `ui.scanQr` or `ui.camera`, since 1.196.0): the frame cannot use the camera
 // (opaque origin), so this page reads the code in its own dialog
@@ -256,6 +259,55 @@
     document.querySelectorAll('dialog[open]').forEach((d) => { try { d.close(); } catch (_) { d.removeAttribute('open'); } });
   }
 
+  // GC.unsaved: frames in which something is not saved. Each sets and clears only its own mark; one that is gone or shows a new
+  // document has none. While there is a mark the browser asks before the page is left (its own words, once for each attempt, and
+  // „leave“ always works). A tab of the portal that is hidden goes on running: switching tabs asks nothing and loses nothing.
+  const unsaved = new Set();
+  let listening = false;
+  let leaving = 0; // until then somebody signs out or is signed out: that never waits for an answer
+  let switching = { frame: null, until: 0 }; // the frame that changes the page itself: its own mark does not count for that
+  let lastSwitch = 0;
+  function openIn(except) {
+    unsaved.forEach((f) => { if (!f.isConnected || !f.contentWindow) unsaved.delete(f); });
+    return Array.from(unsaved).some((f) => f !== except);
+  }
+  function askFirst(e) {
+    if (!openIn(Date.now() < switching.until ? switching.frame : null) || Date.now() < leaving) return;
+    e.preventDefault();
+    e.returnValue = ''; // browsers before 2024
+  }
+  function setUnsaved(frame, is) {
+    if (is) unsaved.add(frame); else unsaved.delete(frame);
+    // only while it is needed: a page with this listener is not kept for „back“
+    const need = unsaved.size > 0;
+    if (need === listening) return;
+    listening = need;
+    if (need) window.addEventListener('beforeunload', askFirst); else window.removeEventListener('beforeunload', askFirst);
+  }
+  /**
+   * May this frame change the page now? As ever while no other frame has something open. Else the browser will ask, and a plugin
+   * must not make it ask again and again: only after a click or a key, and not twice within 1.5 seconds.
+   * The browser counts a click for the whole page, so the focus must be in this frame: typing in another one is not for it.
+   */
+  function maySwitch(frame) {
+    const now = Date.now();
+    if (openIn(frame)) {
+      const ua = navigator.userActivation;
+      if ((ua && ua.isActive !== true) || document.activeElement !== frame || now - lastSwitch < 1500) return false;
+      lastSwitch = now;
+    }
+    switching = { frame, until: now + 1000 };
+    return true;
+  }
+  // 10 seconds: a slow server has answered by then. If signing out fails, the page does not ask for that long either.
+  const letGo = () => { leaving = Date.now() + 10000; };
+  window.addEventListener('gc:signing-out', letGo); // session-guard.js, portal.js
+  const SIGN_OUT = ['/logout', '/portal/switch', '/portal/identify', '/portal/kiosk/logout'];
+  window.addEventListener('submit', (e) => {
+    const f = e.target;
+    if (!e.defaultPrevented && f && typeof f.getAttribute === 'function' && SIGN_OUT.indexOf(f.getAttribute('action')) >= 0) letGo();
+  });
+
   function attach(frame) {
     if (!frame || frame.__gcBridge) return;
     frame.__gcBridge = true;
@@ -455,6 +507,7 @@
       const ua = navigator.userActivation;
       if (ua && ua.isActive !== true) { answer({ ok: false, code: 'no_gesture' }); return; }
       if (Date.now() - lastPortal < 1500) { answer({ ok: false, code: 'rate_limited' }); return; }
+      if (!maySwitch(frame)) { answer({ ok: false, code: 'rate_limited' }); return; }
       lastPortal = Date.now();
       answer({ ok: true });
       window.location.assign('/portal' + (q.length ? '?' + q.join('&') : '') + '#plg-' + target);
@@ -508,7 +561,7 @@
       let u = null;
       try { u = new URL(String(m.url || ''), cloudOrigin || window.location.href); } catch (_) { u = null; }
       const ok = !!cloudOrigin && !!u && u.origin === cloudOrigin && !u.username && !u.password && u.pathname === '/oauth/cloud/start'
-        && /^\?flow=[A-Za-z0-9_-]{16,64}$/.test(u.search) && !u.hash && Date.now() - lastOpen >= 1500;
+        && /^\?flow=[A-Za-z0-9_-]{16,64}$/.test(u.search) && !u.hash && Date.now() - lastOpen >= 1500 && maySwitch(frame);
       if (!ok) { reply({ type: 'gc-result', id: m.id, ok: false, status: 400, error: 'not allowed' }); return; }
       lastOpen = Date.now();
       reply({ type: 'gc-result', id: m.id, ok: true, status: 200, data: { ok: true } });
@@ -745,8 +798,11 @@
         frame.style.height = h + 'px';
         placeDim();
       } else if (m.type === 'gc-modal') setModal(m.open === true);
+      else if (m.type === 'gc-unsaved') setUnsaved(frame, m.is === true && frame.isConnected);
       else if (m.type === 'gc-hello') {
         // a new document in the frame (first load, reload): it subscribes again when it wants events
+        setUnsaved(frame, false);
+        greeted = true;
         setSubscribed(false);
         setInbox(false);
         endScan();
@@ -756,25 +812,32 @@
       }
       else if (m.type === 'gc-settings') {
         // the frame's dialog (gc-modal) ends with the switch: the dim must not stay over the new tab
-        if (pluginId && !base.includes('/portal/')) { setModal(false); openPluginTab(pluginId, 'settings'); }
+        if (pluginId && !base.includes('/portal/') && maySwitch(frame)) { setModal(false); openPluginTab(pluginId, 'settings'); }
       }
       else if (m.type === 'gc-linux-pairing') {
         // one fixed address of this origin (docs/feature-linux-pairing.md); nothing of the message is used
-        if (remoteOn && !base.includes('/portal/')) { setModal(false); window.location.assign('/rechner-verbinden'); }
+        if (remoteOn && !base.includes('/portal/') && maySwitch(frame)) { setModal(false); window.location.assign('/rechner-verbinden'); }
       }
       else if (m.type === 'gc-nav') {
         const tab = settingsPages.find((p) => typeof p === 'string' && p === m.page);
         const target = pages.find((p) => typeof p === 'string' && p === m.page);
         if (!pluginId || base.includes('/portal/')) { /* admin frames only */ }
+        else if (!(tab || target) || !maySwitch(frame)) { /* no such page, or not now */ }
         else if (tab) { setModal(false); openPluginTab(pluginId, tab); }
-        else if (target) window.location.assign('/plugins/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(target));
+        else window.location.assign('/plugins/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(target));
       }
       else if (m.type === 'gc-claude-code') {
         // GateControl's own page of one computer (docs/feature-mcp.md); of the message only the number of the device
-        if (remoteOn && !base.includes('/portal/') && Number.isSafeInteger(m.peer) && m.peer > 0) { setModal(false); window.location.assign('/settings/mcp/computers/' + m.peer); }
+        if (remoteOn && !base.includes('/portal/') && Number.isSafeInteger(m.peer) && m.peer > 0 && maySwitch(frame)) { setModal(false); window.location.assign('/settings/mcp/computers/' + m.peer); }
       }
     });
-    frame.addEventListener('load', () => { setModal(false); sendTheme(); sendViewport(true); });
+    // a document without the client of the bridge says no gc-hello: what the one before it said is over as well
+    let greeted = true; // the first document may have greeted before this script ran
+    frame.addEventListener('load', () => {
+      // a little later: the load of a small document can be here before its gc-hello
+      setTimeout(() => { if (!greeted) setUnsaved(frame, false); greeted = false; }, 100);
+      setModal(false); sendTheme(); sendViewport(true);
+    });
     new MutationObserver(sendTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     // A frame that loaded before this script ran sent its gc-hello and fired its load to nobody: tell it now
     // (a frame still loading drops this and gets both on its own load).

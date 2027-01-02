@@ -2396,7 +2396,7 @@
       if (confirmed) return;
       e.preventDefault();
       portalConfirm({ title: T('portal.kiosk.logout'), message: form.getAttribute('data-confirm') || '', okLabel: T('portal.kiosk.logout_ok'), danger: true })
-        .then(function (yes) { if (yes) { confirmed = true; form.submit(); } });
+        .then(function (yes) { if (yes) { confirmed = true; window.dispatchEvent(new Event('gc:signing-out')); form.submit(); } });
     });
   })();
 
