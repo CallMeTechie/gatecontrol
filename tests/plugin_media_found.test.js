@@ -306,6 +306,28 @@ describe('an area waits', () => {
     assert.equal((await view('umweg-raus')).found.count, 1);
   });
 
+  it('an area in blocks was never asked: readable by way of another target and back, or that target removed, it is', async () => {
+    const dir = (x) => { const d = path.join(tmp, x); fs.mkdirSync(d); return targets.create('local', { label: x, path: d }).id; };
+    for (const [a, back] of [['block-hin', { targetId: tid, form: 'files' }], ['block-ohne', { targetId: tid }], ['block-raus', null]]) {
+      await fresh(a);
+      await file(a, 'mein.txt');
+      await put(a, { targetId: tid, form: 'blocks' }).expect(200);
+      await settle(a);
+      write(`${a}/Privat/Steuer.pdf`, 'geheim');
+      const way = dir(`weg-${a}`);
+      await put(a, { targetId: way, form: 'files' }).expect(200);
+      if (back) assert.equal((await put(a, back).expect(409)).body.code, 'found');
+      else {
+        fs.rmSync(path.join(tmp, `weg-${a}`), { recursive: true });
+        await areas.removeForGood(way, { name: `weg-${a}`, filesGone: true });
+      }
+      await settle(a);
+      assert.deepEqual(paths(a), ['mein.txt'], a);
+    }
+    await found.run();
+    assert.equal((await view('block-raus')).found.count, 1);
+  });
+
   it('a count that ends early with nothing found is no „nothing there“: nothing goes there before it is known', async () => {
     const a = await fresh('langsam');
     write('langsam/alt.txt', 'alt');

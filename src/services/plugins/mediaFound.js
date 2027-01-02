@@ -39,8 +39,8 @@ const parse = (v) => { try { return v ? JSON.parse(v) : null; } catch { return n
 const held = (a) => !!a && HELD.includes(a.look);
 /** Is it settled what lies at the target the area has now? */
 const settled = (a) => [LOOK.NONE, LOOK.TAKEN].includes(a.look);
-/** … at the one it comes from while it moves, else at the one it has. */
-const originSettled = (a) => (a.moving ? a.origin_ok === 1 : settled(a));
+/** … at the one it comes from while it moves, else at the one it has. In blocks nobody was ever asked about readable files there. */
+const originSettled = (a) => (a.moving ? a.origin_ok === 1 : a.form === 'files' && settled(a));
 const now = () => new Date().toISOString();
 
 /** The area's own files, whatever target they are noted for. → Map key → sizes */
