@@ -18,8 +18,9 @@ module.exports = (ctx) => {
         html: '<textarea id="t"></textarea><script>window.addEventListener("beforeunload",function(e){e.preventDefault();e.returnValue="Bitte bleib";});</script>', lang: 'de',
       });
       const esc = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-      const frame = (id) => `<iframe id="${id}" data-plugin-frame data-plugin-id="${id}" data-plugin-api="/api/v1/portal/plugins/${id}/api/" sandbox="allow-scripts allow-forms" srcdoc="${esc(doc)}"></iframe>`;
-      const html = `<!doctype html><html><head><meta charset="utf-8"><script src="/js/session-guard.js"></script></head><body><section id="a">${frame('fa')}</section><section id="b">${frame('fb')}</section>
+      const frame = (id) => `<iframe id="${id}" data-plugin-frame data-plugin-id="${id}" data-plugin-pages="[&quot;seite&quot;]" data-plugin-api="/api/v1/${admin ? '' : 'portal/'}plugins/${id}/api/" sandbox="allow-scripts allow-forms" srcdoc="${esc(doc)}"></iframe>`;
+      let admin = false;
+      const html = () => `<!doctype html><html><head><meta charset="utf-8"><script src="/js/session-guard.js"></script></head><body><section id="a">${frame('fa')}</section><section id="b">${frame('fb')}</section>
         <form action="/logout" method="POST"><button id="out">Abmelden</button></form><script src="/js/plugin-bridge.js"></script></body></html>`;
       const browser = await chromium.launch();
       try {
@@ -32,7 +33,7 @@ module.exports = (ctx) => {
           const { pathname } = new URL(route.request().url());
           if (pathname.startsWith('/js/')) return route.fulfill({ contentType: 'application/javascript', body: js(path.basename(pathname)) });
           if (pathname.startsWith('/api/')) return route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
-          return route.fulfill({ contentType: 'text/html', body: pathname === '/' ? html : `<h1>${pathname}</h1>` });
+          return route.fulfill({ contentType: 'text/html', body: pathname === '/' ? html() : `<h1>${pathname}</h1>` });
         });
         const where = () => new URL(p.url()).pathname;
         const inside = async (id) => (await p.$(`#${id}`)).contentFrame();
@@ -78,6 +79,31 @@ module.exports = (ctx) => {
         await p.waitForTimeout(600);
         await go();
         step('plugin unsaved: a new document in the frame starts with nothing', asked.length === 0 && where() === '/weg', JSON.stringify(asked));
+
+        await open();
+        await say('fa', true);
+        await p.evaluate(() => { document.getElementById('fa').removeAttribute('srcdoc'); document.getElementById('fa').src = 'about:blank'; });
+        await p.waitForTimeout(600);
+        await go();
+        step('plugin unsaved: nor does an empty one', asked.length === 0 && where() === '/weg', JSON.stringify(asked));
+
+        // a plugin page of the administration: a frame that wants to change the page all the time
+        admin = true;
+        const loop = async (wait) => (await inside('fa')).evaluate((ms) => { setTimeout(() => setInterval(() => window.GC.navigate('seite'), 20), ms); }, wait);
+        await open();
+        await say('fa', true);
+        await loop(0);
+        await p.waitForTimeout(600);
+        step('plugin unsaved: a plugin that opens its own page is not asked about itself', asked.length === 0 && where() === '/plugins/fa/seite', JSON.stringify(asked));
+        await open();
+        await say('fb', true);
+        await loop(6000); // later than what counts as a click: this call from outside is one for the browser
+        await p.waitForTimeout(9000);
+        step('plugin unsaved: without a click it cannot make the browser ask about another one', asked.length === 0 && where() === '/', JSON.stringify(asked));
+        await (await inside('fa')).click('#t');
+        await p.waitForTimeout(6000);
+        step('plugin unsaved: after a click a few times at most', asked.length >= 1 && asked.length <= 4 && where() === '/', String(asked.length));
+        admin = false;
 
         await open();
         await say('fa', true);

@@ -155,6 +155,6 @@ describe('tabs of the plugin area (plugins-ui.js)', () => {
     assert.match(js, /new CustomEvent\('gc:plugin-tab', \{ detail: \{ plugin: pluginId, tab, handled: false \} \}\)/);
     // since 1.324.0 in the top window, after the frame's dim is gone (tests/plugins_targets_page.test.js)
     assert.match(js, /topWindow\(\)\.location\.assign\('\/settings\/plugins\/manage\/' \+ encodeURIComponent\(pluginId\) \+ '\?tab=' \+ encodeURIComponent\(tab\)\)/);
-    assert.match(js, /if \(!pluginId \|\| base\.includes\('\/portal\/'\)\) \{ \/\* admin frames only \*\/ \}\s*else if \(tab\) \{ setModal\(false\); openPluginTab\(pluginId, tab\); \}/);
+    assert.match(js, /if \(!pluginId \|\| base\.includes\('\/portal\/'\)\) \{ \/\* admin frames only \*\/ \}\s*else if \(!\(tab \|\| target\) \|\| !maySwitch\(frame\)\) \{ [^\n]* \}\s*else if \(tab\) \{ setModal\(false\); openPluginTab\(pluginId, tab\); \}/);
   });
 });

@@ -31,21 +31,26 @@ it('in the frame: a yes or no, only when it changes, and not before the page lis
 });
 
 describe('in the page', () => {
-  function page(n = 2) {
+  function page(n = 2, admin = false) {
     const handlers = {};
     const on = (type, fn) => { (handlers[type] ||= new Set()).add(fn); };
     let now = 1700000000000;
+    const navigator = { userActivation: { isActive: false } };
+    const went = [];
+    const later = [];
     const frames = Array.from({ length: n }, (_, i) => ({
-      contentWindow: { postMessage() {} }, isConnected: true, style: {}, load: [],
-      getAttribute: (k) => ({ 'data-plugin-api': `/api/v1/portal/plugins/p${i}/api/`, 'data-plugin-id': `p${i}`, 'data-plugin-pages': '[]' }[k] ?? null), addEventListener() {},
+      contentWindow: { postMessage() {} }, isConnected: true, style: {}, on: {},
+      getAttribute: (k) => ({ 'data-plugin-api': `/api/v1/${admin ? '' : 'portal/'}plugins/p${i}/api/`, 'data-plugin-id': `p${i}`, 'data-plugin-pages': '["seite"]' }[k] ?? null), addEventListener(type, fn) { this.on[type] = fn; },
     }));
     const document = { readyState: 'complete', documentElement: { getAttribute: () => 'dark' }, querySelectorAll: () => frames, getElementById: () => null, addEventListener() {}, dispatchEvent: () => true, createElement: () => ({ style: {} }), body: { appendChild() {} } };
     class FakeDate extends Date { static now() { return now; } }
-    const window = { GC: {}, addEventListener: on, removeEventListener: (type, fn) => { if (handlers[type]) handlers[type].delete(fn); }, location: { href: 'https://gc.example.com/portal', origin: 'https://gc.example.com' } };
-    vm.runInNewContext(read('plugin-bridge.js'), { window, navigator: {}, document, CustomEvent: class {}, MutationObserver: class { observe() {} }, JSON, Blob, URL, indexedDB: null, fetch: async () => { throw new Error('no fetch'); }, Date: FakeDate, setTimeout, Number, Promise, Object, Set });
+    const window = { GC: {}, addEventListener: on, removeEventListener: (type, fn) => { if (handlers[type]) handlers[type].delete(fn); }, location: { href: 'https://gc.example.com/portal', origin: 'https://gc.example.com', assign: (to) => went.push(to) } };
+    vm.runInNewContext(read('plugin-bridge.js'), { window, navigator, document, CustomEvent: class {}, MutationObserver: class { observe() {} }, JSON, Blob, URL, indexedDB: null, fetch: async () => { throw new Error('no fetch'); }, Date: FakeDate, setTimeout: (fn) => later.push(fn), Number, Promise, Object, Set });
     const fire = (type, e) => (handlers[type] || new Set()).forEach((fn) => fn(e));
     return {
-      frames, fire, later: (ms) => { now += ms; }, listens: () => (handlers.beforeunload || new Set()).size,
+      frames, fire, went, click: (is = true) => { navigator.userActivation.isActive = is; },
+      loaded(i) { frames[i].on.load(); later.splice(0).forEach((fn) => fn()); },
+      nav: (i, page = 'seite') => fire('message', { source: frames[i].contentWindow, origin: 'null', data: { type: 'gc-nav', page } }), later: (ms) => { now += ms; }, listens: () => (handlers.beforeunload || new Set()).size,
       say: (i, is, more = {}) => fire('message', { source: frames[i].contentWindow, origin: 'null', data: { type: 'gc-unsaved', is }, ...more }),
       hello: (i) => fire('message', { source: frames[i].contentWindow, origin: 'null', data: { type: 'gc-hello' } }),
       /** Does it ask? And what stands in the question. */
@@ -88,6 +93,38 @@ describe('in the page', () => {
     p.say(1, true);
     p.hello(1);
     assert.equal(p.leave().asked, 0);
+  });
+  it('gone when the frame shows a document that says no hello; the one that said it keeps its mark when it has loaded', () => {
+    const p = page();
+    p.hello(0); p.say(0, true);
+    p.loaded(0);
+    assert.equal(p.leave().asked, 1);
+    p.loaded(0);
+    assert.equal(p.leave().asked, 0);
+  });
+  it('a plugin that changes the page itself: its own mark does not count, somebody else who leaves is asked', () => {
+    const p = page(2, true);
+    p.say(0, true);
+    p.nav(0);
+    assert.deepEqual([p.went.length, p.leave().asked], [1, 0]);
+    p.later(1000);
+    assert.equal(p.leave().asked, 1);
+  });
+  it('a plugin cannot make the browser ask about another one again and again', () => {
+    const p = page(2, true);
+    p.say(0, true); p.say(1, true);
+    for (let i = 0; i < 50; i += 1) { p.nav(0); p.later(2000); }
+    assert.equal(p.went.length, 0, 'nobody clicked');
+    p.click();
+    p.nav(0, 'gibt-es-nicht');
+    p.nav(0); p.nav(0); p.nav(1);
+    assert.deepEqual([p.went.length, p.leave().asked], [1, 1], 'once after the click, and the other one counts');
+    p.later(1500);
+    p.nav(0);
+    assert.equal(p.went.length, 2);
+    p.click(false); p.later(1500); p.say(1, false);
+    p.nav(0);
+    assert.equal(p.went.length, 3, 'nothing of another one open: as before, without a click');
   });
   it('never holds up who signs out or is signed out; a question somebody said no to is another matter', () => {
     const p = page();
