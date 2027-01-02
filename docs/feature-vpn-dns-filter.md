@@ -166,6 +166,10 @@ config pull (`features.dns.grants`, `danger`, `recent`).
 - **Needs** the capabilities `dns-grants` and `home-proof`. Every gateway of the home
   network with the filter on has to know `dns-grants`, else the state is
   `gateway_old`.
+- **The router.** The gateway refuses a number that came from the MAC of the
+  home's router. While that MAC is not in its neighbour table it cannot compare;
+  the device still has to be assigned to the person, and the administrator is
+  warned about routers and repeaters.
 
 Tests: `tests/home_pages.test.js`; the receiver: gatecontrol-gateway
 `tests/home_proof.test.js`.
