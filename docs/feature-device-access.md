@@ -127,8 +127,9 @@ Ein schon offener Push-Kanal bekommt `control: peer_state` wie heute und bleibt 
 ## Ablehnungen: feste Codes
 
 Die Texte in `error` sind für Menschen und zum Teil übersetzt. Programme lesen `code`. Alte Apps lesen weiter `error`, darum
-bleiben Status und Text, wie sie sind, und ein neuer Code kommt nur dazu. Nur diese Codes sind eine Ablehnung. Alles andere,
-auch ein 401 oder 403 ohne bekannten Code, ist eine Störung: Die App behält ihre Einrichtung und fragt später wieder.
+bleiben Status und Text, wie sie sind, und ein neuer Code kommt nur dazu. Über den Zugang selbst entscheiden nur diese Codes.
+Ein 401 oder 403 ohne bekannten Code ist eine Störung: Die App behält ihre Einrichtung und fragt später wieder. Was eine
+einzelne Funktion absagt (`no_user`, `direct_not_allowed` …), steht bei ihr.
 
 | Status | `code` | wann |
 |---|---|---|
