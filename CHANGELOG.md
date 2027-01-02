@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.416.0] — 2027-01-02
+
+### Features
+- Liste verlorener Dateien nennt Namen nur, wem sie gehören (#823)
+
+---
+
+## [1.415.0] — 2027-01-02
+
+### Features
+- Suchworte stehen nicht mehr im Zugriffsprotokoll (#821)
+
+---
+
 ## [1.414.1] — 2027-01-02
 
 ### Fixes
