@@ -548,6 +548,20 @@ module.exports = (ctx) => {
         await page.reload();
         step('claude: in the menu of the Linux computer, not of a phone', !phone && await menu(claude.id));
 
+        // ── Claude in the cloud wants to be let in ──
+        const cloud = (await world({ claude: { cloud: true } })).ids;
+        await page.goto(`${B}/settings/mcp/connect/${cloud.ticket}`);
+        step('claude: cloud: who asks, where it goes back to, as whom', await has('claude.ai') && await has('Kim Beispiel') && await has('30 Tage') && await has('geht an Anthropic'));
+        step('claude: cloud: only the state is allowed to begin with', (await page.$$eval('.clc-switch', (l) => l.map((x) => x.checked).join())) === 'true,false,false,false,false');
+        await pics('90-cloud-zustimmung');
+        await page.route('https://claude.ai/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>Claude</p>' }));
+        await page.click('label[for="clc-see-home"]');
+        await page.click('.clc-askbuttons .btn-primary');
+        await page.waitForURL('https://claude.ai/api/mcp/auth_callback?**', { timeout: 20000 });
+        step('claude: cloud: agreed with the passkey, back to Claude with a code and what it gave along', /^gco_/.test(new URL(page.url()).searchParams.get('code')) && new URL(page.url()).searchParams.get('state') === 'e2e');
+        await page.goto(`${B}/settings/mcp/connect/${cloud.ticket}`);
+        step('claude: cloud: once only', await has('Diese Anfrage gibt es nicht mehr'));
+
         // ── Removing the access ──
         await page.goto(`${B}/settings/mcp/computers/${claude.id}`);
         await page.click('#clc-body .clc-red:has-text("Zugang entfernen")');

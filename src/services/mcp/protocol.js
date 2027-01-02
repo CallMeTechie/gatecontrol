@@ -58,13 +58,13 @@ async function handle(b, headers, ctx) {
   }
   const ok = (result, cache = null) => ({
     status: 200,
-    body: { jsonrpc: '2.0', id, result: old ? result : { resultType: 'complete', ...result, ...(cache ? { ttlMs: cache, cacheScope: 'public' } : {}), _meta: { [`${META}serverInfo`]: info() } } },
+    body: { jsonrpc: '2.0', id, result: old ? result : { resultType: 'complete', ...result, ...(cache ? { ttlMs: cache, cacheScope: tools.isCloud(ctx.accessId) ? 'private' : 'public' } : {}), _meta: { [`${META}serverInfo`]: info() } } },
   });
 
-  if (old && method === 'initialize') return ok({ protocolVersion: LEGACY, capabilities: { tools: {} }, serverInfo: info(), instructions: tools.INSTRUCTIONS });
+  if (old && method === 'initialize') return ok({ protocolVersion: LEGACY, capabilities: { tools: {} }, serverInfo: info(), instructions: tools.instructionsOf(ctx.accessId) });
   if (old && method === 'ping') return ok({});
-  if (!old && method === 'server/discover') return ok({ supportedVersions: SUPPORTED, capabilities: { tools: {} }, instructions: tools.INSTRUCTIONS }, 3600000);
-  if (method === 'tools/list') return ok({ tools: tools.TOOLS }, 300000);
+  if (!old && method === 'server/discover') return ok({ supportedVersions: SUPPORTED, capabilities: { tools: {} }, instructions: tools.instructionsOf(ctx.accessId) }, 3600000);
+  if (method === 'tools/list') return ok({ tools: tools.listOf(ctx.accessId) }, 300000);
   if (method === 'tools/call') {
     if (typeof params.name !== 'string') return error(400, id, CODE.params, 'Missing tool name');
     const r = await tools.call(ctx.accessId, params.name, params.arguments, ctx);

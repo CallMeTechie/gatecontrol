@@ -57,6 +57,9 @@ function createApp() {
   // ─── Request bodies: 5 min each, media uploads longer (middleware/requestDeadline.js) ──
   app.use(require('./middleware/requestDeadline').requestDeadline);
 
+  // ─── The name of its own for Claude in the cloud (docs/feature-mcp-cloud.md): nothing but that under it; off: as if it were not there ──
+  app.use(require('./routes/mcpCloud'));
+
   // ─── The way in for Claude Code (docs/feature-mcp.md): VPN only, own key, own body limit; before sessions and cookies ──
   app.use('/mcp', require('./routes/mcp'));
 
@@ -236,6 +239,7 @@ function createApp() {
 
   // ─── 404 ─────────────────────────────────────────
   app.use((req, res) => {
+    res.locals.unknownPath = true; // (services/ipBlock.js noteOwn404)
     if (req.path.startsWith('/api/')) {
       return res.status(404).json({ error: 'Not found' });
     }

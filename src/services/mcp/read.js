@@ -12,6 +12,7 @@ const grants = require('./grants');
 const personal = require('./personal');
 const presence = require('./presence');
 const slots = require('./slots');
+const cloud = require('./cloud');
 const { shape } = require('./shape');
 const { McpError } = require('./errors');
 const logger = require('../../utils/logger');
@@ -24,12 +25,14 @@ function allowed(accessId, id, params) {
   const e = catalog.get(id);
   if (!e) throw new McpError('unknown_function', { function: String(id).slice(0, 100) });
   if (e.locked) throw new McpError('not_given', { function: e.id });
-  const may = stage.stageOf(e, accesses.areasOf(access), grants.full(access.id));
+  // without a computer: by section, and nothing that is not in one; what is personal there is none of
+  const sees = accesses.isCloud(access) ? accesses.seesOf(access) : null;
+  const may = sees ? (e.effect === 'read' && sees.includes(cloud.sectionOf(e.id)) ? 'alone' : 'refuse') : stage.stageOf(e, accesses.areasOf(access), grants.full(access.id));
   if (may === 'refuse') throw new McpError('refused', { function: e.id });
   catalog.parse(e, params); // a mistake in the parameters is not counted, and nobody is asked because of it
   // what is personal is never allowed by a setting: only by the person, this kind, for a while
   if (e.kind !== null ? !grants.live(access.id, e.kind) : may !== 'alone') throw new McpError('ask', { function: e.id, ...(e.kind !== null ? { kind: e.kind } : {}) });
-  return { e, access };
+  return { e, access, sees };
 }
 
 /**
@@ -38,8 +41,8 @@ function allowed(accessId, id, params) {
  * failed. The text of an error of the endpoint stays here: it may quote what was sent or stored.
  */
 async function read(accessId, id, params, { ip = null, lang = 'de' } = {}) {
-  const { e, access } = allowed(accessId, id, params);
-  const out = await run(e, params, { accessId, userId: access.owner_user_id, ip, lang }, () => reads.count(accessId, e.id));
+  const { e, access, sees } = allowed(accessId, id, params);
+  const out = await run(e, params, { accessId, userId: access.owner_user_id, ip, lang, sees }, () => reads.count(accessId, e.id));
   // over while it was looked up: not handed out any more
   allowed(accessId, id, params);
   return out;
@@ -65,10 +68,11 @@ async function run(e, params, who, count = () => {}) {
     logger.warn({ function: e.id, status: r.status, code: r.body && r.body.code }, 'mcp: function not answered');
     throw new McpError(r.status === 400 ? 'params' : 'failed', { function: e.id, status: r.status, ...(typeof (r.body && r.body.code) === 'string' && /^[A-Za-z_]{1,60}$/.test(r.body.code) ? { reason: r.body.code } : {}) });
   }
-  const others = presence.others(who.userId);
+  // who is online tells where a person is, also the one it belongs to: from outside nobody is asked about
+  const others = presence.others(who.sees ? null : who.userId);
   const body = e.mine ? e.mine(r.body, who, given) : Object.hasOwn(presence.BODIES, e.id) ? await presence.BODIES[e.id](r.body, others) : r.body;
   // asked at the last moment: it may have ended meanwhile
-  return cleaned(e, body, given, q, others, e.called && !grants.live(who.accessId, 'home') ? e.called : null);
+  return cleaned(e, body, given, q, others, who.sees, e.called && !grants.live(who.accessId, 'home') ? e.called : null);
 }
 
 /** What is personal, from personal.js: hers and nobody's. Its errors say nothing about what is stored. */
@@ -87,7 +91,7 @@ function nameless(x, lists) {
   for (const [k, v] of Object.entries(x)) { if (lists.includes(k) && Array.isArray(v)) for (const d of v) if (d && typeof d === 'object') delete d.name; nameless(v, lists); }
 }
 
-function cleaned(e, body, given, q, others = null, veiled = null) {
+function cleaned(e, body, given, q, others = null, sees = null, veiled = null) {
   const rest = Array.isArray(body) ? body : { ...body };
   delete rest.ok;
   const one = (x, keep) => { const y = x && typeof x === 'object' && keep(x, given.params || {}); return y === true ? x : y || null; };
@@ -96,13 +100,14 @@ function cleaned(e, body, given, q, others = null, veiled = null) {
   // before anything is searched in it
   if (others && e.effect === 'read') presence.hide(value, others);
   if (veiled) nameless(value, veiled);
+  const gone = sees ? cloud.trim(e.id, value, sees) : [];
   // only now, in what the model sees anyway: a search in the raw rows would answer „is there one with …?“ about the rest
   if (q !== null && value && Array.isArray(value[e.find])) {
     const words = q.toLowerCase();
     value.searched = value[e.find].length;
     value[e.find] = value[e.find].filter((x) => shown(x).includes(words));
   }
-  return { function: e.id, ...(e.effect === 'personal' ? { left_out: personal.LEFT_OUT } : {}), ...(veiled ? { names: NAMES } : {}), result: value, hidden: [...new Set([...hidden])].sort() };
+  return { function: e.id, ...(e.effect === 'personal' ? { left_out: personal.LEFT_OUT } : {}), ...(veiled && !sees ? { names: NAMES } : {}), result: value, hidden: [...new Set([...hidden, ...gone])].sort() };
 }
 
 module.exports = { read, run, allowed };

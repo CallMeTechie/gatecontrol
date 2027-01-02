@@ -35,7 +35,7 @@ beforeEach(() => {
   db.prepare('DELETE FROM ip_blocks').run();
   db.prepare('DELETE FROM ip_block_failures').run();
   db.prepare("DELETE FROM settings WHERE key LIKE 'ipblock.%'").run();
-  ipBlock._state.scan404.clear();
+  require('../src/services/ipBlockScan').reset();
 });
 afterEach(() => mock.restoreAll());
 
