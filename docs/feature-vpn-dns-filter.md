@@ -123,7 +123,8 @@ Needs a plugin with `permissions.vpnDnsPages`; switched off with the setting
 - **Recently blocked.** The filter service keeps the last 30 names the lists
   blocked per device for ten minutes, in memory only. The host hands them out
   only while the person of that device has a request in flight: no parent, no
-  administrator, no background job can read them. Off with `pages.recent`.
+  administrator, no background job can read them. They are kept for the person,
+  not for the device: whoever gets the device next sees nothing of it. Off with `pages.recent`.
 - **Activity log:** person, device and end, never the page. Only a dangerous
   page is named.
 

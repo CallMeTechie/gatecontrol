@@ -101,6 +101,13 @@ function needMay(d, ctx) {
   if (d.user.role === 'admin' && d.user.id !== a.id) throw fail('ERR_FORBIDDEN', 'not for the devices of an administrator');
 }
 
+/** The acting person as they are now: whoever lost the role or the account while the service was asked may not go on. */
+function actorNow(ctx) {
+  const u = ctx.actor ? db().prepare('SELECT role, enabled FROM users WHERE id = ?').get(ctx.actor.id) : null;
+  if (!u || u.enabled !== 1) throw fail('ERR_FORBIDDEN', 'this person may no longer do that');
+  return { ...ctx, actor: { ...ctx.actor, role: u.role } };
+}
+
 function needOn() {
   if (!on(vpn().get()).allow) throw fail('ERR_PAGES_OFF', 'opening single pages is switched off');
 }
@@ -130,14 +137,16 @@ function untilOf(t, at) {
 }
 
 /** gc.vpnDns.grant({ peerId, domain, minutes | until, danger? }) → the grant. A running one of the same domain is replaced. */
-async function grant(args, ctx = {}) {
+async function grant(args, given = {}) {
   const t = args && typeof args === 'object' ? args : {};
   const domain = domainOf(t.domain);
   needOn();
-  needMay(device(t.peerId), ctx);
+  needMay(device(t.peerId), given);
   const q = await ask(domain, t.peerId);
-  // everything from here on in one go: the device, its person and the settings may have changed while the service was asked
+  // everything from here on in one go: the device, its person, the acting one and the settings may have changed while the
+  // service was asked
   needOn();
+  const ctx = actorNow(given);
   const d = device(t.peerId);
   needMay(d, ctx);
   if (d.state !== 'filtered') throw fail('ERR_NOT_FILTERING', 'this device is not filtered');
@@ -209,7 +218,7 @@ async function recent(who, mayRead) {
   if (!on(vpn().get()).recent) throw fail('ERR_PAGES_OFF', 'recently blocked names are switched off');
   const d = device(who && who.peerId);
   if (!d.user || !mayRead(d.user.id)) throw fail('ERR_FORBIDDEN', 'only the person of the device');
-  const r = await vpn().control('recent', { key: `peer:${d.peerId}` }, 3000);
+  const r = await vpn().control('recent', { key: `peer:${d.peerId}`, userId: d.user.id }, 3000);
   if (!Array.isArray(r.entries)) throw fail('ERR_UNAVAILABLE', 'the filter service does not know it');
   return r.entries.map((e) => ({ domain: e.name, agoSeconds: Math.round(e.agoMs / 1000), list: e.list || null, danger: typeof e.danger === 'boolean' ? e.danger : null }));
 }

@@ -252,6 +252,40 @@ describe('who', () => {
     assert.deepEqual((await as(mia, 'recent', { who: { peerId: dev.tablet } })).map((e) => e.domain), ['evil.shop.example'], 'open by now');
   });
 
+  it('recently blocked stays with the person: whoever gets the device next, an administrator included, sees nothing of it', async () => {
+    const to = async (user) => { db.prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(user, dev.laptop); vd.refreshNow(); await sync(); };
+    const names = async (user) => (await as(user, 'recent', { who: { peerId: dev.laptop } }, false)).map((e) => e.domain);
+    try {
+      await ask('tracker.example', 'laptop');
+      await to(admin);
+      assert.deepEqual(await names(admin), []);
+      await ask('shop.example', 'laptop');
+      assert.deepEqual(await names(admin), ['shop.example']);
+      await to(mia);
+      assert.deepEqual(await names(mia), []);
+      // the server has given it away, the filter does not know yet: still nothing of the one before
+      await to(anna);
+      db.prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(mia, dev.laptop);
+      assert.deepEqual(await names(mia), []);
+      await to(null);
+      await ask('both.example', 'laptop');
+      assert.ok(![...svc.recent.clients.keys()].some((k) => !k.includes('@')), 'nothing is kept for a device of nobody');
+    } finally { await to(anna); }
+  });
+
+  it('who loses the role or the account while the filter is asked does not open it', async () => {
+    const real = vd.control;
+    const during = async (sql, id, run) => { vd.control = async (...a) => { const r = await real(...a); if (a[0] === 'test') db.prepare(sql).run(id); return r; }; try { await run(); } finally { vd.control = real; } };
+    try {
+      await during("UPDATE users SET role = 'user' WHERE id = ?", boss, () => assert.rejects(grant(boss, 'tablet', 'never.example'), refused('ERR_PAGE_DENIED')));
+      await during('UPDATE users SET enabled = 0 WHERE id = ?', anna, () => assert.rejects(grant(anna, 'phone', 'shop.example'), refused('ERR_FORBIDDEN')));
+      assert.equal(count(), 0);
+    } finally {
+      db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(boss);
+      db.prepare('UPDATE users SET enabled = 1 WHERE id = ?').run(anna);
+    }
+  });
+
   it('the permission vpnDnsPages is needed', async () => {
     const without = { ...plugins.get(P), manifest: { ...plugins.get(P).manifest, permissions: { ...plugins.get(P).manifest.permissions, vpnDnsPages: false } } };
     for (const op of ['grants', 'checkPage', 'recent', 'grant', 'endGrant']) await assert.rejects(hostApi.handle(without, 'vpnDns.' + op, {}), refused('ERR_VPN_DNS_DENIED'), op);

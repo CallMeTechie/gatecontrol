@@ -164,6 +164,8 @@ function sanitize(raw) {
   for (const [id, v] of Object.entries(obj(pol.categories))) categories[id] = strings(v, 2000);
   const clients = new Map();
   for (const [ip, key] of Object.entries(obj(r.clients))) if (net.isIP(ip) && typeof key === 'string' && key) clients.set(ip, key);
+  const owners = new Map();
+  for (const [key, id] of Object.entries(obj(r.owners))) if (Number.isSafeInteger(id) && id > 0) owners.set(key, id);
   const sus = obj(r.suspended);
   const until = (v) => (Number.isFinite(v) && v >= 0 ? v : null);
   const keys = new Map();
@@ -177,6 +179,7 @@ function sanitize(raw) {
     tz: typeof r.tz === 'string' && r.tz.length <= 64 ? r.tz : null,
     logQueries: r.logQueries === true,
     recent: r.recent === true,
+    owners, // whose device it is: what was blocked is remembered for the person, not for the device
     blockResponse: r.blockResponse === 'nxdomain' ? 'nxdomain' : 'zero',
     upstream: {
       provider: typeof up.provider === 'string' ? up.provider : 'quad9',
@@ -252,7 +255,7 @@ class FilterService {
       cache: this.cache,
       blockResponse: () => this.cfg.blockResponse,
       // only in this process's memory, a few names for ten minutes
-      recent: { note: (...a) => { if (this.cfg.recent) this.recent.note(...a); } },
+      recent: { note: (key, ...a) => { const of = this.cfg.recent && this.cfg.owners.get(key); if (of) this.recent.note(`${key}@${of}`, ...a); } },
       ecsClient: true,
       clientFor: (ip) => this._effectiveKey(ip, this.now()),
     });
@@ -589,11 +592,11 @@ class FilterService {
     return out;
   }
 
-  /** What the lists blocked on ONE device in the last minutes, newest first, without what is open by now. */
-  recentOf({ key }) {
-    if (!this.cfg.recent || typeof key !== 'string' || !key) return { error: 'recent_off' };
+  /** What the lists blocked on ONE device while it was THIS person's, in the last minutes, newest first, without what is open by now. */
+  recentOf({ key, userId }) {
+    if (!this.cfg.recent || typeof key !== 'string' || !key || !Number.isSafeInteger(userId)) return { error: 'recent_off' };
     const now = this.now();
-    return { entries: this.recent.read(key).filter((e) => !this.grants.find(e.name, key, now)).map((e) => ({ ...e, danger: this.policy.dangerous(e.name) })) };
+    return { entries: this.recent.read(`${key}@${userId}`).filter((e) => !this.grants.find(e.name, key, now)).map((e) => ({ ...e, danger: this.policy.dangerous(e.name) })) };
   }
 
   /** Counters since the last take (and, with the query log on, per device and the entries). */

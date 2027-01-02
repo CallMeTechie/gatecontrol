@@ -809,10 +809,12 @@ function filterConfig(s = get(), now = Date.now()) {
   const on = pages.on(s);
   const devices = resolve(s);
   const clients = {};
+  const owners = {};
   const members = new Map(s.profiles.map((p) => [p.id, []]));
   for (const d of devices) {
     if (!d.profileId || !d.ip || (d.state !== 'filtered' && d.state !== 'ownDns')) continue;
     clients[d.ip] = keyOf(d.peerId);
+    if (on.recent && d.user) owners[keyOf(d.peerId)] = d.user.id;
     if (members.has(d.profileId)) members.get(d.profileId).push(keyOf(d.peerId));
   }
   const used = new Set(on.allow ? pages.DANGER : []);
@@ -840,6 +842,7 @@ function filterConfig(s = get(), now = Date.now()) {
     tz,
     logQueries: s.log.enabled,
     recent: on.recent,
+    owners,
     blockResponse: s.blockResponse,
     upstream: { provider: s.upstream.provider, url: s.upstream.url, fallbackRouter: s.upstream.fallbackRouter },
     plain: (process.env.GC_DNSMASQ_UPSTREAMS || '1.1.1.1,8.8.8.8').split(',').map((x) => x.trim()).filter(Boolean),
