@@ -306,12 +306,12 @@ async function request({ actor, request: ctx }) {
     return { id, fresh: true };
   })();
 }
-/** Taken back by the person who asked. */
+/** Taken back by the person who asked. It stays as asked: three a day, also for whoever takes each one back. */
 async function withdraw({ actor, request: ctx }) {
   const p = proof().current(ctx);
   const open = p && !p.behindRouter ? openRequest(actor.id, p.peerId, p.mac) : null;
   if (!open) return 0;
-  return db().prepare("DELETE FROM home_device_requests WHERE id = ? AND state = 'open'").run(open.id).changes;
+  return db().prepare("UPDATE home_device_requests SET state = 'withdrawn', decided_at = ?, decided_by = ? WHERE id = ? AND state = 'open'").run(Date.now(), actor.id, open.id).changes;
 }
 
 // A router or a repeater stands for everything behind it. Only a hint: the name is what the device says, the maker comes from its MAC

@@ -368,6 +368,20 @@ describe('„Um Zuordnung bitten“', () => {
     assert.equal(await hp.withdraw({ actor: actorOf(anna), request: req(anna, 'moved') }), 1);
     assert.equal(await hp.withdraw({ actor: actorOf(mia), request: req(mia, 'mia') }), 0);
   });
+
+  it('asking and taking back in turns is no way around three a day', async () => {
+    db.prepare('DELETE FROM home_device_requests').run();
+    const back = () => hp.withdraw({ actor: actorOf(anna), request: req(anna, 'free') });
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await ask(anna, 'free')).fresh, true);
+      assert.equal(await back(), 1);
+      assert.equal(await back(), 0, 'once');
+      assert.deepEqual(hp.requests(minor), [], 'nobody is asked any more');
+      assert.equal((await hp.where(req(anna, 'free'))).state, 'unassigned');
+    }
+    await assert.rejects(ask(anna, 'free'), code('ERR_LIMIT'));
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM home_device_requests').get().n, 3);
+  });
 });
 
 describe('the plugin API (gc.vpnDns.home) and the endpoint of the gateway', () => {
