@@ -127,6 +127,16 @@ everything else it **always** asks. The page spells out beforehand what changes.
 | House failover | Address, gateways and data, on and off |
 | Backup line | Backup router, on and off, data |
 | Wi-Fi guard | On and off, when it gives an alarm, radio sensor |
+| Zigbee | Pair and remove devices, change the channel at night |
+
+**Zigbee:**
+
+- **Pairing:** the network is open for 3 minutes. Press the pairing button of the new device
+  within that time.
+- **Removing:** only works with zigbee2mqtt.
+- **Changing the channel:** only works with deCONZ, and always at 03:00 at night. Until then you
+  can cancel it. If the home alarm is armed then, or the access for Claude is switched off, the
+  change does not run and you get a notice. You may have to pair one or two devices again afterwards.
 
 **Devices and people:** Claude does not see which devices are at home. So it cannot change
 profiles of people yet, give a device a fixed address, rename one, or mark a Wi-Fi alarm as

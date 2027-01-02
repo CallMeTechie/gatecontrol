@@ -19,7 +19,7 @@
   try { L = JSON.parse(document.getElementById('clc-i18n').textContent) || {}; } catch (_) { L = {}; }
   const T = (k, p) => Object.keys(p || {}).reduce((s, x) => s.split(`{{${x}}}`).join(String(p[x])), L[k] || k);
   const lang = document.documentElement.lang || undefined;
-  const when = (iso) => new Date(iso).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
+  const when = (iso, zone) => new Date(iso).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short', ...(zone ? { timeZone: zone } : {}) });
   const say = (text) => { document.getElementById('clc-live').textContent = text; };
   function ago(iso) {
     const min = Math.round((Date.now() - Date.parse(iso)) / 60000);
@@ -139,7 +139,7 @@
   }
   /** A sentence of GateControl with its first words in bold: **…** */
   const rich = (x) => phrase(x).split(/\*\*(.+?)\*\*/).map((t, i) => (i % 2 ? el('b', { text: t }) : t));
-  const linesOf = (lines) => lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, }, l.params.word ? [T(l.params.word, { ...spelled(l.params), ...(l.params.at ? { when: when(l.params.at) } : {}) })] : valueOf(l.params))]));
+  const linesOf = (lines) => lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, }, l.params.word ? [T(l.params.word, { ...spelled(l.params), ...(l.params.at ? { when: when(l.params.at, l.params.zone) } : {}) })] : valueOf(l.params))]));
   function stepCard(s, many, warn = true) {
     const rows = linesOf(s.texts.lines);
     return [

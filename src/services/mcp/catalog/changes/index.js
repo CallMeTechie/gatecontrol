@@ -49,7 +49,7 @@
 const { McpError } = require('../../errors');
 const plain = require('../../plain');
 
-const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'entrance', 'network', 'home', 'filter', 'household', 'uplink', 'dhcp', 'house', 'wlan', 'pools', 'updates', 'backups'];
+const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'entrance', 'network', 'home', 'filter', 'household', 'uplink', 'dhcp', 'house', 'wlan', 'pools', 'updates', 'backups', 'radio'];
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
 const { shown } = plain;
 
@@ -81,7 +81,8 @@ const schemaOf = (entry) => ({
 /** 'text' | { word, n?, to?, days?: [1 = Monday], what?: [words mcp.word.what_*] } one of ours | { device: names.deviceOf(id), rest? } */
 function valueOf(v) {
   if (v === null || typeof v !== 'object') return { value: shown(v) };
-  const at = v.at ? { at: v.at } : {};
+  // zone: shown by the clocks of that time zone, not by those of whoever looks
+  const at = { ...(v.at ? { at: v.at } : {}), ...(v.zone ? { zone: shown(v.zone) } : {}) };
   if (v.word) return { word: `mcp.word.${v.word}`, ...at, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }), ...(v.counts ? Object.fromEntries(Object.entries(v.counts).map(([k, n]) => [k, Number(n) || 0])) : {}), ...(v.days ? { days: v.days.join(',') } : {}), ...(v.what ? { what: v.what.join(',') } : {}) };
   const d = v.device;
   return { value: shown(d.name), ...(v.rest ? { rest: shown(v.rest) } : {}), ...(v.owner === undefined ? {} : { owner: v.owner }), ...(d.was ? { was: shown(d.was), since: new Date(d.since).toISOString() } : {}) };

@@ -15,6 +15,9 @@ const POOL = f('id name mode lb_policy failback_cooldown_s outage_message enable
 const GW = f('id name');
 const CHECK = f('status reason', { hints: [1] });
 
+/** Devices at home by kind and address; what somebody called them only while the person allows „home“ (../../read.js). */
+const AT_HOME = Object.freeze(['sensors', 'zigbeeDevices', 'nodes', 'results']);
+
 module.exports = {
   'peers.list': { route: 'GET /peers', effect: 'read', de: 'Geräte im VPN', en: 'Devices in the VPN', query: { limit: 'int', offset: 'int', type: ['client', 'gateway'] },
     out: { peers: [PEER], limit: 1, offset: 1, counts: f('clients gateways total') } },
@@ -88,11 +91,11 @@ module.exports = {
     speed: f('at downMbps upMbps'), speedBudget: f('usedBytes limitBytes exhausted resetAt'), ups: f('status state charge runtimeSec model at'), outages: [f('start end cause minutes')], lastReportAt: 1 } },
   'home.devices': { route: 'GET /gateways/:id/netwatch', effect: 'personal', kind: 'home', mine: personal.home, de: 'Geräte im Heimnetz mit Anwesenheit', en: 'Devices in the home network with presence', find: 'devices', out: { gateway: GW,
     devices: [f('id mac ip vendor hostname randomMac online firstSeen lastSeen name status profile yours', { ports: [f('port service')], risks: [f('port key')] })], total: 1 } },
-  'home.radio': { route: 'GET /gateways/:id/radio', effect: 'read', de: 'Funk (Zigbee, Thread, Bluetooth) eines Gateways', en: 'Radio (Zigbee, Thread, Bluetooth) of a gateway', out: { radio: f('supported live', { gateway: f('id name version model platform'), settings: f('ble stack thread alexa'),
+  'home.radio': { route: 'GET /gateways/:id/radio', effect: 'read', called: AT_HOME, de: 'Funk (Zigbee, Thread, Bluetooth) eines Gateways', en: 'Radio (Zigbee, Thread, Bluetooth) of a gateway', out: { radio: f('supported live', { gateway: f('id name version model platform'), settings: f('ble stack thread alexa'),
     radio: f('stack', { zigbee: f('mode service state model firmware channel devices error'), zigbee2mqtt: f('service state adapter version channel devices error'), ble: f('enabled state sensors'), thread: f('service state role routers error') }),
-    sensors: [f('name model rssi online')], zigbeeDevices: [f('name model vendor kind type power available online')], diag: { summary: f('score findings worst at') } }) } },
-  'home.zigbee_map': { route: 'GET /gateways/:id/radio/zigbee/netmap', effect: 'read', de: 'Zigbee-Netzkarte', en: 'Zigbee network map', out: { netmap: f('state at error', { nodes: [f('ieee name kind')], links: [f('from to source target lqi quality')] }) } },
-  'home.touchlink': { route: 'GET /gateways/:id/radio/zigbee/touchlink', effect: 'read', de: 'Touchlink: gefundene Lampen', en: 'Touchlink: lamps found', out: { touchlink: f('state scannedAt error', { results: [f('ieee channel rssi signal factoryNew own manufacturer model name')] }) } },
+    sensors: [f('mac name model rssi online')], zigbeeDevices: [f('ieee name model vendor kind type power available online')], diag: { summary: f('score findings worst at') } }) } },
+  'home.zigbee_map': { route: 'GET /gateways/:id/radio/zigbee/netmap', effect: 'read', called: AT_HOME, de: 'Zigbee-Netzkarte', en: 'Zigbee network map', out: { netmap: f('state at error', { nodes: [f('ieee name kind')], links: [f('from to source target lqi quality')] }) } },
+  'home.touchlink': { route: 'GET /gateways/:id/radio/zigbee/touchlink', effect: 'read', called: AT_HOME, de: 'Touchlink: gefundene Lampen', en: 'Touchlink: lamps found', out: { touchlink: f('state scannedAt error', { results: [f('ieee channel rssi signal factoryNew own manufacturer model name')] }) } },
   'home.uplink': { route: 'GET /gateways/:id/uplink', effect: 'read', de: 'Notleitung eines Gateways', en: 'Backup line of a gateway', out: { uplink: f('capability capable supported', { settings: f('enabled router address testIntervalMin limitMb'),
     status: f('enabled state active since lostAt cause unstable exhausted problem', { backup: f('state reason lastTestAt lastTestOk lastTestMs nextTestAt'), bytes: f('today month') }), home: { gateways: [f('id name enabled active')], onBackup: 1 } }) } },
   'home.uplink_events': { route: 'GET /gateways/:id/uplink/events', effect: 'read', de: 'Notleitung: Ereignisse', en: 'Backup line: events', query: { limit: 'int', before: 'int' }, out: { events: [f('id kind at', { data: f('path role reason ms active switches level bytes limitBytes') })], more: 1 } },
