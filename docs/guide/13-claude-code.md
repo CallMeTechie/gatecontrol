@@ -155,6 +155,12 @@ With several gateways at home the filter goes for all of them. While they are se
 Claude changes nothing. Choose yourself first which filter holds, in the tab “DNS filter” of one
 of the gateways. Claude cannot do that for you.
 
+#### Allowing a blocked page for a short time
+
+Claude can allow a page for one hour on one of your own VPN devices. You confirm it every
+time. Pages reported as dangerous stay blocked. Other administrators only see “a page” and the
+device. They can still reject it.
+
 #### TVs
 
 A household device belongs to nobody. Mails, chats and notes of the person no longer show there.

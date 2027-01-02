@@ -498,6 +498,7 @@ function set(patch, ctx = {}) {
   // switched off for good: a suspension "until I switch it on again" must not wait for the next time it is on
   if (before.enabled && !after.enabled) db().prepare('DELETE FROM vpn_dns_pauses').run();
   if (!after.enabled || !after.pages.allow) require('./vpnDnsPages').endAll();
+  if (!after.pages.allow) require('./homePages').endAll();
   audit('vpn_dns_changed', `DNS protection settings changed (${keys.join(', ')})`, { changed: keys, enabled: after.enabled }, ctx);
   reconcile();
   refreshSoon();

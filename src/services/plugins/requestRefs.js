@@ -13,12 +13,12 @@
 
 const crypto = require('node:crypto');
 
-const refs = new Map(); // ref → { pluginId, ip, peerId, local, userId }
+const refs = new Map(); // ref → { pluginId, ip, peerId, tokenId, local, userId }
 
-/** Run `fn(ref)` with a ref for this request (only plugins with permissions.homeCache get one). */
+/** Run `fn(ref)` with a ref for this request (only plugins with permissions.homeCache, cameras or vpnDnsPages get one). */
 async function run(pluginId, ctx, fn) {
   const ref = crypto.randomBytes(16).toString('hex');
-  refs.set(ref, { pluginId, ip: ctx.ip || null, peerId: ctx.peerId == null ? null : ctx.peerId, local: ctx.local || null, userId: ctx.userId == null ? null : ctx.userId });
+  refs.set(ref, { pluginId, ip: ctx.ip || null, peerId: ctx.peerId == null ? null : ctx.peerId, tokenId: ctx.tokenId == null ? null : ctx.tokenId, local: ctx.local || null, userId: ctx.userId == null ? null : ctx.userId });
   try { return await fn(ref); } finally { refs.delete(ref); }
 }
 

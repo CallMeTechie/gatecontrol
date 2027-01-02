@@ -486,6 +486,8 @@ function makeBridges() {
 // the one with a changing request to this plugin in flight, or { actor: userId } (settings: an administrator).
 const vpnDnsHandlers = [];
 
+const homeRef = (req) => (req && typeof req === 'object' && typeof req.homeRef === 'string' ? req.homeRef : null);
+
 function makeVpnDns() {
   const o = (x) => (x && typeof x === 'object' ? x : {});
   const actor = (opts) => (o(opts).actor != null ? { actor: o(opts).actor } : {});
@@ -494,8 +496,9 @@ function makeVpnDns() {
      *  3: the setting blockForeignDns, status().foreignDns;
      *  4: profiles shared with a home network (profile.home, homes()), the setting homeInternet;
      *  5: single pages for a while — grants(), checkPage(), recent(), grant(), endGrant() (permissions.vpnDnsPages), the setting `pages`;
+     *  6: the same at home without the VPN — home.* ;
      *  status().pihole and releasePihole() of the removed Pi-hole integration are gone since the version after 1.300.0) */
-    version: 5,
+    version: 6,
     /** status() → { available, enabled, state: off|starting|filtering|fallback, since, chain, pause, pauses, service, peers, lists, today, log } */
     status: () => hostCall('vpnDns.status', {}),
     /** catalog() → { lists, categories, providers, limits } */
@@ -532,6 +535,33 @@ function makeVpnDns() {
     grant: (target, opts) => hostCall('vpnDns.grant', { target: o(target), ...actor(opts) }),
     /** endGrant({ id } | { peerId }, { actor }?) → how many ended */
     endGrant: (target, opts) => hostCall('vpnDns.endGrant', { target: o(target), ...actor(opts) }),
+    /**
+     * The same for a device of a home network, without the VPN (docs/plugins.md "Single pages at home"). `req` is the request the
+     * plugin is answering right now: whose device it is, is never taken from what somebody sends.
+     */
+    home: Object.freeze({
+      /** where(req) → { state: off|away|gateway_old|filter_off|prove|behind_router|unassigned|requested|ready, device?: { id, name } } */
+      where: (req) => hostCall('vpnDns.homeWhere', { ref: homeRef(req) }),
+      /** prove(req) → { nonce, urls, tlsSha256, seconds } for the app: it sends the number to the gateway in its home network */
+      prove: (req) => hostCall('vpnDns.homeProve', { ref: homeRef(req) }),
+      /** grants({ homeDevice | userId }?) → [{ id, homeDevice, device, userId, domain, since, until, danger, by }] */
+      grants: (who) => hostCall('vpnDns.homeGrants', { who: o(who) }),
+      /** checkPage(domain, homeDevice, req) → { domain, action, reason, list, danger, denied, device } */
+      checkPage: (domain, homeDevice, req) => hostCall('vpnDns.homeCheckPage', { domain: String(domain), homeDevice, ref: homeRef(req) }),
+      /** recent(req) → [{ domain, agoSeconds, list, danger }] of the device this person is on */
+      recent: (req) => hostCall('vpnDns.homeRecent', { ref: homeRef(req) }),
+      /** grant({ homeDevice, domain, minutes | until, danger? }, req?, { actor }?) → the grant; the own device only with req */
+      grant: (target, req, opts) => hostCall('vpnDns.homeGrant', { target: o(target), ref: homeRef(req), ...actor(opts) }),
+      /** endGrant({ id }, { actor }?) → how many ended */
+      endGrant: (target, opts) => hostCall('vpnDns.homeEndGrant', { target: o(target), ...actor(opts) }),
+      /** request(req) → { id, fresh }: "this device is mine"; withdraw(req) → how many */
+      request: (req) => hostCall('vpnDns.homeRequest', { ref: homeRef(req) }),
+      withdraw: (req) => hostCall('vpnDns.homeWithdraw', { ref: homeRef(req) }),
+      /** requests({ minors: [userId] }, { actor }?) → the open ones with all an administrator needs to decide, and `digest` */
+      requests: (a, opts) => hostCall('vpnDns.homeRequests', { minors: o(a).minors, ...actor(opts) }),
+      /** answer({ id, allow, digest }, { minors }, { actor }?) → { allowed, userId } — an administrator; ERR_CHANGED when something is different by now */
+      answer: (target, a, opts) => hostCall('vpnDns.homeAnswer', { target: o(target), minors: o(a).minors, ...actor(opts) }),
+    }),
     /** restart({ actor }?) → { restarting, how } — the filter service; an administrator */
     restart: (opts) => hostCall('vpnDns.restart', { ...actor(opts) }),
     /** log({ limit, before, peerId, userId, blockedOnly, search, since }?) → { entries, next } — ERR_LOG_OFF while the query log is off */

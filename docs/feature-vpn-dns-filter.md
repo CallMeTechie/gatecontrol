@@ -130,6 +130,50 @@ Needs a plugin with `permissions.vpnDnsPages`; switched off with the setting
 
 Tests: `tests/vpn_dns_pages.test.js`.
 
+### At home without the VPN
+
+`services/homeProof.js` (which device), `services/homePages.js` (grants and
+"Um Zuordnung bitten"), tables `home_page_grants` and `home_device_requests`
+(migration 207), plugin API `gc.vpnDns.home` (version 6, docs/plugins.md). The
+DNS filter at home is the one of the gateway; it gets the grants with the
+config pull (`features.dns.grants`, `danger`, `recent`).
+
+- **The device.** Without the VPN GateControl only knows whose token asks. A
+  person's own device counts with two things, both needed: the proof of the
+  gateway, and an administrator's word that it is theirs (the owner in the
+  network watch). What the app says about itself (`X-GC-Local`) opens nothing.
+  It is only used to refuse: when the gateway sees another address than the
+  device has, another router is in between.
+- **The proof.** The server makes a random number for this token, person and home
+  network and tells the gateway its SHA-256 through the tunnel (`POST
+  /api/home-proof/open`). The gateway listens in the home network for at most a
+  minute. The app sends the number there over HTTPS with the fingerprint the
+  server named; the gateway looks up the MAC itself and reports it (`POST
+  /api/v1/gateway/home-proof`). It counts once, 60 seconds; the proof lasts ten
+  minutes, in memory only.
+- **"Um Zuordnung bitten".** Nobody, adults included, opens a page on a device that
+  is not theirs. They ask, an administrator decides: three requests a day, not
+  again the same day after a no. The administrator sees what the gateway has
+  seen, what the device only claims, whose it was, and from the real rules which
+  profile holds then and which times fall away. The answer carries a digest of
+  that; when anything of it changed, it is asked again. What runs on the
+  device ends. A router or repeater given to a person means every device behind
+  it; the page says so, and louder when name or maker look like one.
+- **For somebody else** only administrators and parents for their children of the
+  same family, checked by the host as well.
+- **Recently blocked:** only for the person proven to be on the device, and nothing
+  from before an administrator last decided about it.
+- **Needs** the capabilities `dns-grants` and `home-proof`. Every gateway of the home
+  network with the filter on has to know `dns-grants`, else the state is
+  `gateway_old`.
+- **The router.** The gateway refuses a number that came from the MAC of the
+  home's router. While that MAC is not in its neighbour table it cannot compare;
+  the device still has to be assigned to the person, and the administrator is
+  warned about routers and repeaters.
+
+Tests: `tests/home_pages.test.js`; the receiver: gatecontrol-gateway
+`tests/home_proof.test.js`.
+
 ## Outage
 
 `dnsChain` reports `fallback` / back to `vpnfilter` → activity entries

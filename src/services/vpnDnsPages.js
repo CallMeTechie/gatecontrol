@@ -254,4 +254,4 @@ async function recent(who, mayRead) {
   return r.entries.map((e) => ({ domain: e.name, agoSeconds: Math.round(e.agoMs / 1000), list: e.list || null, danger: typeof e.danger === 'boolean' ? e.danger : null }));
 }
 
-module.exports = { DANGER, LIMITS, on, domainOf, entries, list, check, grant, end, sweep, endAll, recent, ownDevice, grantOwn, endOwn, running, _ends: ends };
+module.exports = { DANGER, LIMITS, on, domainOf, untilOf, entries, list, check, grant, end, sweep, endAll, recent, ownDevice, grantOwn, endOwn, running, _ends: ends };
