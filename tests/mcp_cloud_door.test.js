@@ -15,6 +15,11 @@ const CLAUDE = '160.79.104.10';
 const range = require('../src/services/mcp/cloudRange');
 let w, kim, lisa, door, signIn, accesses, store, caddy, domains, dns, sync, keyOf;
 const config = () => JSON.stringify(caddy.buildCaddyConfig());
+/** Does this stand anywhere in there, as a value or a key of its own? x: an object or its JSON */
+function holds(x, what) {
+  const v = typeof x === 'string' ? JSON.parse(x) : x;
+  return (function walk(y) { return y === what || (!!y && typeof y === 'object' && (Object.keys(y).some((k) => k === what) || Object.values(y).some(walk))); }(v));
+}
 const on = () => w.db.prepare('SELECT domain, on_at FROM mcp_cloud').get();
 const open = (who, body) => who.confirmed('post', `${B}/cloud/open`, `${B}/cloud/open/confirm`, body);
 /** Somebody is connected already. */
@@ -53,7 +58,7 @@ beforeEach(() => {
 describe('the web server', () => {
   it('off: not a word of it; on and off again: exactly as before', async () => {
     const was = config();
-    assert.ok(!was.includes(range.RANGES[0]) && !was.includes(NAME));
+    assert.ok(!holds(was, range.RANGES[0]) && !holds(was, NAME));
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     assert.notEqual(config(), was);
     await kim.del(`${B}/cloud`).expect(200);
@@ -62,7 +67,7 @@ describe('the web server', () => {
   it('on: its own paths, over https, from the addresses of Claude; everything else is 404', async () => {
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     const c = JSON.parse(config());
-    const mine = Object.values(c.apps.http.servers).flatMap((s) => s.routes).filter((r) => JSON.stringify(r.match || '').includes(`"${NAME}"`));
+    const mine = Object.values(c.apps.http.servers).flatMap((s) => s.routes).filter((r) => holds(r.match || [], NAME));
     const routes = mine.flatMap((r) => (r.handle[0].handler === 'subroute' ? r.handle[0].routes.map((x) => ({ ...x, ends: true })) : [r]));
     const ways = routes.filter((r) => JSON.stringify(r).includes('reverse_proxy'));
     assert.equal(ways.length, 1);
@@ -82,7 +87,7 @@ describe('the web server', () => {
       Object.values(x).forEach(walk);
     }(c));
     assert.ok(others > 0);
-    assert.ok(JSON.stringify(c.apps.tls).includes(NAME), 'with a certificate');
+    assert.ok(holds(c.apps.tls, NAME), 'with a certificate');
   });
   it('nobody else can take the name while it is on, and the other way round', async () => {
     const { checkDomainPolicy } = require('../src/services/routeDomainPolicy');
@@ -116,7 +121,7 @@ describe('the web server', () => {
     const OTHER = 'zugang.example.com';
     dns[OTHER] = { 4: [V4] };
     const told = []; // what the web server would load at that moment
-    sync = async () => { const c = config(); told.push([c.includes(NAME), c.includes(OTHER)]); return true; };
+    sync = async () => { const c = config(); told.push([holds(c, NAME), holds(c, OTHER)]); return true; };
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     await open(lisa, { passkey: keyOf(lisa) });
     assert.deepEqual(told, [[true, false]], 'once; whoever joins changes nothing there');
@@ -192,7 +197,7 @@ describe('who is connected', () => {
       await there().expect(200);
       for (const ip of [CLAUDE, '160.79.104.0/21']) { clean(); ban(1, ip); await there().expect(403); }
       await kim.del(`${B}/cloud`).expect(200);
-      assert.ok(!JSON.stringify(rule()).includes(NAME), 'off: as it was');
+      assert.ok(!holds(rule(), NAME), 'off: as it was');
     } finally { clean(); }
   });
   it('says nothing about the app in an answer that there is nothing', async () => {
@@ -206,7 +211,7 @@ describe('who is connected', () => {
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     const r = block.caddyRoute();
     block._resetForTest({});
-    assert.ok(!was.includes(NAME));
+    assert.ok(!holds(was, NAME));
     assert.deepEqual(r.match[0].not.at(-1), { host: [NAME], remote_ip: { ranges: range.RANGES } });
   });
 
@@ -220,7 +225,7 @@ describe('the name', () => {
     dns = {};
     const r = await check(NAME);
     assert.deepEqual([r.ok, r.code], [false, 'no_records']);
-    assert.ok(r.text.includes(NAME) && r.text.includes('CNAME') && !r.text.includes('{{'));
+    assert.ok(r.text.split(' ').some((x) => x === NAME) && r.text.includes('CNAME') && !r.text.includes('{{'));
     dns = { [NAME]: { 4: ['198.51.100.1'] } };
     assert.equal((await check(NAME)).code, 'a_mismatch');
   });
@@ -327,7 +332,7 @@ describe('a person', () => {
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     signIn.clear();
     assert.equal(door.name(), null);
-    assert.ok(!config().includes(NAME));
+    assert.ok(!holds(config(), NAME));
   });
   it('the page is there for administrators, and cannot be put into another one', async () => {
     const r = await kim.get('/settings/mcp/cloud').expect(200);
