@@ -131,4 +131,28 @@ describe('Claude Code: one page for an hour', () => {
     assert.equal((await gone(g.id).expect(200)).body.ended, 1);
     assert.equal((await gone(g.id).expect(200)).body.ended, 0);
   });
+
+  it('Claude in the cloud gets neither, with everything switched on and everything right about the request', async () => {
+    const on = (m) => require(`../src/services/mcp/${m}`);
+    const pk = w.db.prepare('SELECT id FROM admin_passkeys WHERE user_id = ?').get(kim.id).id;
+    const cloud = w.store.access(on('accesses').addCloud(kim.id, { passkeyId: pk, sees: on('cloud').NAMES, areas: {} }));
+    w.db.prepare('UPDATE mcp_accesses SET areas = ? WHERE id = ?').run(JSON.stringify(Object.fromEntries(Object.keys(on('stage').AREAS).map((a) => [a, 'ask']))), cloud.id);
+    const params = { device: phone, domain: 'shop.example' };
+    const ok = { function: 'home.check_domain', params: { domain: 'shop.example' } };
+    const real = vd.control;
+    let looked = 0;
+    vd.control = async (...a) => { looked += 1; return real(...a); };
+    const tool = async (name, args) => JSON.parse((await on('tools').call(cloud.id, name, args, { ip: null, lang: 'de' })).content[0].text);
+    try {
+      for (const f of ['home.dns_page', 'home.dns_page_end']) {
+        const step = { function: f, params };
+        for (const list of [[step], [step, step], [step, ok]]) await assert.rejects(w.mcp.propose(cloud.id, { steps: list, request_key: `page-${String(++n).padStart(8, '0')}` }), code('refused'), f);
+        assert.equal((await tool('gc_describe', { function: f })).error, 'refused');
+        assert.equal((await tool('gc_change', { steps: [step], request_key: `page-${String(++n).padStart(8, '0')}` })).error, 'refused');
+        assert.ok(!((await tool('gc_find', { words: 'dns page' })).functions || []).some((x) => x.function === f));
+      }
+      assert.equal(looked, 0, 'the filter is not even asked');
+      assert.deepEqual(rows(), []);
+    } finally { vd.control = real; }
+  });
 });

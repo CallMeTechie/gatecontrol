@@ -69,7 +69,7 @@ function pageError(res, err) {
  */
 router.post('/dns/pages', async (req, res) => {
   const userId = require('../../utils/principal').actorId(req);
-  if (!userId) return res.status(403).json({ ok: false, error: 'login_required' });
+  if (!userId) return res.status(403).json({ ok: false, error: 'login_required', code: 'session_required' });
   try {
     const { peerId, domain } = req.body || {};
     const page = await require('../../services/vpnDnsPages').grantOwn(userId, { peerId, domain });
@@ -80,7 +80,7 @@ router.post('/dns/pages', async (req, res) => {
 /** DELETE /api/system/dns/pages/:id — ends it before its hour is over; only on a device of the calling administrator. */
 router.delete('/dns/pages/:id', (req, res) => {
   const userId = require('../../utils/principal').actorId(req);
-  if (!userId) return res.status(403).json({ ok: false, error: 'login_required' });
+  if (!userId) return res.status(403).json({ ok: false, error: 'login_required', code: 'session_required' });
   try {
     return res.json({ ok: true, ended: require('../../services/vpnDnsPages').endOwn(userId, Number(req.params.id)) });
   } catch (err) { return pageError(res, err); }
