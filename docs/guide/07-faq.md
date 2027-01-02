@@ -468,6 +468,23 @@ connected accounts of your users afterwards.
 **Check:** under “Local backup files” the newest backup has no ⚠; for the
 off-site target “Test restore” reports no warning.
 
+### “There are files on the storage target already”
+
+When the folder of an area has files GateControl does not know, it asks you
+before anybody sees them. You only learn how many there are, how large they
+are and the date of the newest one.
+
+- **Take the files over:** they appear in the area. Everybody with access to
+  it sees them.
+- **Put them aside and start empty:** the folder gets another name on the
+  storage target, with today's date. Nothing is deleted. You find the name
+  below the area afterwards.
+
+When an area says “Waits for your decision”, GateControl found the files only
+later, for example after an older backup was restored or because the NAS was
+off. New files stay on the server until you decide, so keep an eye on its free
+space.
+
 ### “Files are missing” at a storage target
 
 Once a week GateControl checks whether all encrypted files are still on the

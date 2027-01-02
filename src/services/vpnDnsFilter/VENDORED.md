@@ -9,5 +9,5 @@ Never change a file in `dnsfilter-core/` here: change it in the gateway reposito
 and raise the tag below together with the copy (`node scripts/check-vendored-dnsfilter.js --update`
 with `GC_GATEWAY_REPO=<path to a gateway checkout>` copies the tag's files).
 
-- tag: v1.38.1
+- tag: v1.69.0
 - dnsfilter-core/ ← src/dnsfilter-core/

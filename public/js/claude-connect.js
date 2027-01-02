@@ -54,13 +54,13 @@
     body.replaceChildren(card(el('h3', { class: 'clc-title', text: T('mcp.cloud.over') }), el('p', { class: 'clc-muted', text: T('mcp.cloud.over_sub') }), el('div', {}, [el('a', { class: 'btn', href: '/settings/mcp', text: T('mcp.ui.to_claude') })])));
   }
 
-  async function agree(sees) {
+  async function agree(what) {
     const W = window.GCWebAuthn;
     if (!W || !W.supported()) throw new Error(T('mcp.cloud.no_passkey_here'));
-    const b = await call('POST', '/confirm', { sees });
+    const b = await call('POST', '/confirm', what);
     let passkey;
     try { passkey = await W.authenticate(b.passkeyOptions); } catch (e) { if (W.isCancel(e)) return false; throw new Error(D.t('confirm.err.failed')); }
-    goOn(await call('POST', '/agree', { sees, confirmation: { passkey } }));
+    goOn(await call('POST', '/agree', { ...what, confirmation: { passkey } }));
     return true;
   }
 
@@ -71,15 +71,17 @@
       sw.checked = on.has(s);
       return el('div', { class: 'clc-row' }, [el('div', { class: 'clc-text' }, [el('label', { for: `clc-see-${s}` }, [el('b', { text: T(`mcp.cloud.sees.${s}`) })]), el('p', { class: 'clc-muted', id: `clc-sub-${s}`, text: T(`mcp.cloud.sees.${s}.sub`) })]), sw]);
     });
+    const changes = el('input', { type: 'checkbox', role: 'switch', class: 'clc-switch', id: 'clc-changes', 'aria-describedby': 'clc-sub-changes' });
     const facts = [['from', ask.client], ['back', ask.back], ['as', ask.person], ['lasts', T('mcp.cloud.days', { n: ask.days })], ['passkey', ask.passkey || '–']];
     body.replaceChildren(
       el('div', { class: 'clc-what' }, [el('span', { class: 'clc-ic small', 'aria-hidden': 'true' }, [icon('cloud')]), el('h3', { text: T('mcp.cloud.wants') })]),
       card(el('dl', { class: 'clc-facts' }, facts.map(([k, v]) => el('div', {}, [el('dt', { text: T(`mcp.cloud.fact.${k}`) }), el('dd', { text: v })])))),
       card(el('h3', { class: 'clc-title', text: T('mcp.cloud.may_see') }), ...rows),
+      card(el('h3', { class: 'clc-title', text: T('mcp.cloud.may_change') }), el('div', { class: 'clc-row' }, [el('div', { class: 'clc-text' }, [el('label', { for: 'clc-changes' }, [el('b', { text: T('mcp.cloud.propose') })]), el('p', { class: 'clc-muted', id: 'clc-sub-changes', text: T('mcp.cloud.propose.sub', { passkey: ask.passkey || '–' }) })]), changes])),
       note('mcp.cloud.goes_to', 'warn', 'warn'),
       note('mcp.cloud.never', 'info'),
       note('mcp.cloud.not_you', 'warn', 'warn'),
-      el('div', { class: 'clc-askbuttons' }, [button('mcp.cloud.agree', () => once(() => agree(ask.sections.filter((s) => on.has(s)))), 'btn-primary', 'lock'), button('mcp.ui.reject', () => once(async () => { goOn(await call('POST', '/refuse', {})); return true; }), 'clc-red')]),
+      el('div', { class: 'clc-askbuttons' }, [button('mcp.cloud.agree', () => once(() => agree({ sees: ask.sections.filter((s) => on.has(s)), changes: changes.checked })), 'btn-primary', 'lock'), button('mcp.ui.reject', () => once(async () => { goOn(await call('POST', '/refuse', {})); return true; }), 'clc-red')]),
     );
     const left = Date.parse(ask.expiresAt) - Date.now();
     setTimeout(over, Math.max(1000, Math.min(left, 11 * 60000)));

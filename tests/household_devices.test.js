@@ -236,7 +236,8 @@ describe('the hard block in the core (a direct API call with the TV token)', () 
     for (const [m, p] of calls) {
       const r = await as(tv, m, p).send({});
       assert.equal(r.status, 403, `${m} ${p}: ${r.status}`);
-      assert.ok(['household_not_allowed', undefined].includes(r.body.code), `${m} ${p}: ${JSON.stringify(r.body)}`);
+      // its token has no scope for some of them (services, traffic, RDP): that is asked first, the rest stops at the household itself
+      assert.ok(['household_not_allowed', 'scope_required'].includes(r.body.code), `${m} ${p}: ${JSON.stringify(r.body)}`);
     }
     // the phone of the same person still has them
     assert.equal((await as(phone, 'get', '/me/profile')).status, 200);

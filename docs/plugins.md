@@ -2110,6 +2110,8 @@ running catches up from its last `seq`.
 `gc.media.areas.info` also answers `form` and `scan: { at, error, stats: {
 files, added, changed, removed, missing } }` (form `files`). Admin API:
 `PUT /api/v1/plugins/<id>/media/areas/<area>` also takes `form`;
+`409 found` when files lie there already (storage-targets.md "Files that are
+there already"); `POST …/media/areas/<area>/found`,
 `POST …/media/areas/<area>/scan`, `POST …/media/areas/<area>/confirm-removals`
 (activity `plugin_media_area_removals`). Migration 116 (`plugin_media_areas.form,
 scanned_at, scan_error, scan_stats, confirm_removals`, the columns
@@ -3984,7 +3986,8 @@ filtern". Without it `gc.vpnDns` does not exist and the host answers
 `blockForeignDns`, `status().foreignDns`, `devices()[].foreignDnsBlocked`)
 and `4` since 1.267.0 (profiles shared with a home network: `profile.home`,
 `homes()`; the setting `homeInternet`, `devices()[].internetPaused` /
-`.timesSuspended`, the reason `paused`, `blockedBy.pause`).
+`.timesSuspended`, the reason `paused`, `blockedBy.pause`) and `5` with
+single pages for a while (see below): ask for the number, not the version.
 
 **Nothing runs without such a plugin.** The filter service is started, and the
 DNS chain claimed, only while the settings say `enabled` **and** a plugin with
@@ -4015,6 +4018,11 @@ only behind a check for it, as gatecontrol-dns 1.0.0–1.1.0 do; they never call
 | `gc.vpnDns.pauses()` | the running suspensions: `[{ scope: 'all' \| 'peer' \| 'user', id, until (ISO \| null), openEnd, since, by: { userId, name } \| null, automated }]` |
 | `gc.vpnDns.pause({ scope, id?, minutes \| until \| forever: true }, { actor }?)` | suspends the protection for all VPN devices, one device (`peer`) or all devices of a person (`user`) — `minutes` 1…10080, `until` ISO at most 7 days ahead, `forever` = until switched on again. Replaces a running suspension of the same target ("+30 Min.") → the suspension |
 | `gc.vpnDns.resume({ scope, id? }, { actor }?)` | → `true` when a suspension ended |
+| `gc.vpnDns.grant({ peerId, domain, minutes \| until, danger? }, { actor }?)` | version 5 — opens one page (the domain and everything below it) for one device, at most 36 hours → `{ id, peerId, device, userId, domain, since, until, danger, by, stronger }` (`stronger`: `'paused'` \| `'schedule'` \| `'schedule_category'` \| `null` — still blocked for now). Replaces a running one of the same domain |
+| `gc.vpnDns.endGrant({ id } \| { peerId }, { actor }?)` | version 5 → how many ended |
+| `gc.vpnDns.grants({ peerId \| userId }?)` | version 5 — the running ones. Show `domain` only to the person of the device (and a child's parents) |
+| `gc.vpnDns.checkPage(domain, { peerId })` | version 5 → `{ domain, action, reason, list, danger: true \| false \| null, denied }` (`null`: the list of dangerous pages is not loaded yet) |
+| `gc.vpnDns.recent({ peerId })` | version 5 — what the lists blocked on a device in the last ten minutes: `[{ domain, agoSeconds, list, danger }]`. **Only inside a request of the person of that device** (`ERR_FORBIDDEN` for everybody else, administrators included) |
 | `gc.vpnDns.restart({ actor }?)` | "Filter-Dienst neu starten" → `{ restarting: true, how: 'asked' \| 'killed' \| 'not_running' }`. **Administrator** |
 | `gc.vpnDns.log({ limit ≤ 500, before, peerId, userId, blockedOnly, search, since, scope }?)` | the query log, newest first: `{ entries: [{ id, at, peerId, name, type, action, reason, profileId, list, scope }], next }` (`scope` as in `test()`, version 2; `null` for older rows) (`next` → `before` of the next page); `ERR_LOG_OFF` while it is off |
 | `gc.vpnDns.clearLog({ actor }?)` | → `{ removed }` (also the counters per device). **Administrator** |
@@ -4032,6 +4040,7 @@ only behind a check for it, as gatecontrol-dns 1.0.0–1.1.0 do; they never call
   log: { enabled: false, retentionDays: 7 },
   excluded: [peerId],               // devices that are never filtered
   blockForeignDns: false,           // "Fremden DNS und DoT sperren" (version 3), see below
+  pages: { allow: true, recent: true }, // single pages for a while, remembering what was just blocked (version 5)
   homeInternet: true,               // "Internet pausieren" / "Zeit verlängern" of a person also hold for their VPN devices (version 4)
   profiles: [{                      // profiles[0] is the default profile (id 'default', no members)
     id, name, lists: ['ads'], safeSearch, allow: [], deny: [],
@@ -4066,6 +4075,17 @@ long** (own devices, parents for their children, the longest duration, whether
 "until I switch it on again" is offered). The host only keeps two fixed
 rules (`ERR_FORBIDDEN`): for all devices only an administrator, and for the
 devices of an administrator nobody but an administrator or that person.
+
+**Single pages** (`grant` and the other calls of version 5) need
+`"vpnDnsPages": true` next to `vpnDns`; the install dialog names it on its own.
+As with `pause`, the plugin decides who may open what for whom. Fixed in the
+host: no public endings (`ERR_PAGE_SUFFIX`); a page on the list of dangerous
+ones only by an administrator for a device of their own, with `danger: true`
+and for at most 15 minutes (`ERR_PAGE_DANGER`); a page on "Immer gesperrt" only
+by an administrator (`ERR_PAGE_DENIED`); a device without a person or of an
+administrator as above; ten per device (`ERR_PAGE_LIMIT`). `ERR_PAGES_OFF`:
+switched off in the settings.
+
 "Parent" is not a host role: the family plugin mirrors the family as a person
 group of kind `family` with the roles `parent` / `child` — read it with
 `permissions.groups: "read"` (`gc.groups.list` / `members`).
@@ -5572,6 +5592,26 @@ process — TCP sockets, WebSockets and, since 1.216.0, IMAP sessions
   height or less). A kiosk
   device's portal has no footer and a short bottom margin, so a wall gets
   as much of the screen as possible.
+* **Not saved yet**: a sandboxed frame cannot ask before it is left —
+  browsers never show a question of its own `beforeunload`.
+  `GC.unsaved(true)` tells the page around it that something would be lost,
+  `GC.unsaved(false)` that nothing would be any more; while it is `true` the
+  browser asks when somebody closes, reloads or leaves the page (its own
+  words, nothing of the plugin, at most once for each attempt). Switching to
+  another tab of the portal asks nothing: the frame is only hidden and goes
+  on running; what it said still counts when the page is closed then. Signing
+  out and the end of a session never wait for an answer. A new document in
+  the frame that has `window.GC` starts with `false`; do not load another
+  kind of page into your own frame, a `true` can outlast it. When the plugin itself opens another page
+  (`GC.openSettings`, `GC.navigate`, `GC.openPortal`, `GC.openUrl` …), its own
+  `true` does not count: save first. While **another** plugin on the page has
+  something open, such a call only works right after a click or a key in
+  this frame and at most every 1.5 seconds. Say `true` only when something is really
+  stuck (saving failed or takes long), not with every key: the question can
+  cost the last request a page sends while it goes away — measured in
+  Chromium, it arrives when nobody is asked, and not when somebody closes the
+  page after the question. Older versions of GateControl do not have it:
+  `if (window.GC.unsaved) window.GC.unsaved(true)`.
 * Sandboxed frames have no `alert`/`confirm`/`prompt` (no `allow-modals`):
   plugins draw their own dialogs. The frame grows with its content and with
   an open dialog (visible `position: fixed` elements count with their full

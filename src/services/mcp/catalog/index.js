@@ -11,6 +11,7 @@
 //   fixed    what is always sent, unless the model chose from the same list
 //   rows     { list or object: (row, params) => boolean | row } rows that do not belong to this function, or with something taken out
 //   kind     of a personal one: what the person allows for a while (../personal.js). Without it nobody gets it: closed
+//   called   lists of devices at home: their `name` is only there while the person allows „home“ (../read.js)
 //   from     (given, who) => body  a personal one answers from there instead of the endpoint: only what is hers or nobody's
 //   mine     (body, who, given) => body  the same with the answer of the endpoint
 //   out      what of the answer goes to the model (shape.js) — written by hand, nothing passes by itself

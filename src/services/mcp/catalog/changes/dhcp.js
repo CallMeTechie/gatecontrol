@@ -58,6 +58,8 @@ module.exports = {
       // back to DNS servers of their own only the person gets
       const back = !(turns('dns') && was.dns === 'custom');
       return {
+        // whoever asks the home router goes past the filter, also when that is off right now
+        unprotects: turns('dns') && was.dns === 'auto',
         target: target(now, 'settings'), did: ['dhcp_set', { device: now.name }],
         lines: [line(p.gateway), ...(range ? [['dhcp_range_was', rangeOf(was)], ['dhcp_range_is', rangeOf(next)]] : []), ...(turns('excludes') ? [['dhcp_free', spansOf(next.excludes) || { word: 'dhcp_none' }]] : []),
           ...(turns('leaseKnownH') ? [['dhcp_known_hours', { word: 'n_hours', n: next.leaseKnownH }]] : []), ...(turns('leaseNewH') ? [['dhcp_new_hours', { word: 'n_hours', n: next.leaseNewH }]] : []), ...(turns('dns') ? [['dhcp_dns', { word: `dhcp_dns_${next.dns}` }]] : [])],

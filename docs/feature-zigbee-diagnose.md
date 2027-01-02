@@ -62,8 +62,14 @@ und Räume des Plugins).
   Firmware-Update läuft (`zigbee.state = updating` oder Auftrag `running`), deCONZ läuft nicht.
 - „Jetzt“ geht sofort ans Gateway (`/api/radio/zigbee/channel/change { channel }`). „Heute Nacht um
   03:00“ (Zeitzone des Servers) wartet in `settings.zigbee_channel_plan_<id>`; der Minuten-Takt
-  (`gatewayOps` → `zigbeeDiag.tick`) prüft die Sperren und ob das Gateway online ist **erneut** und sendet
-  dann – sonst entfällt der Wechsel mit der Mitteilung `zigbee_channel_skipped`.
+  (`gatewayOps` → `zigbeeDiag.tick`) prüft **erneut** und sendet dann – sonst entfällt der Wechsel mit der
+  Mitteilung `zigbee_channel_skipped`. Gründe: die Sperren, Gateway offline, Kanal inzwischen geändert
+  (`channel_changed`, `same`), mehr als 30 Minuten zu spät, weil GateControl aus war (`late`), Not-Aus, der Zugang für Claude ist inzwischen aus (`claude_off`).
+- 03:00 ist die Uhr an der Wand, auch in den Nächten der Zeitumstellung. Weniger als 15 Minuten vorher gilt
+  die nächste Nacht. `nightOf` (ISO) im Aufruf: nur genau diese Nacht, und nie über einen geplanten Wechsel.
+- **Nie doppelt:** Vor dem Senden steht `sending` im Plan. Endet GateControl dann oder antwortet das Gateway
+  nicht, fragt der nächste Takt das Gateway nach seinem Auftrag (`…/channel/status`) und sendet nicht noch
+  einmal. Ohne Antwort innerhalb von 30 Minuten: Mitteilung mit `unsure`.
 - Aktivitätsprotokoll: `gateway_zigbee_channel_change` (Start/geplant), `…_locked`, `…_cancel`,
   `…_changed` / `…_failed` (einmal je Auftrag).
 

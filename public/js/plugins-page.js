@@ -1760,11 +1760,15 @@
 
   // ── Speicherorte (plugin.json media.areas): where each area of the plugin keeps its files ──
   const GB = 1024 * 1024 * 1024;
+  /** plugins.areas.<key>, or its words for a single file (count, files). */
+  const tn = (key, v) => t('plugins.areas.' + key + ((v.files === undefined ? v.count : v.files) === 1 ? '_one' : ''), v);
   function areaState(a) {
+    if (a.found) return pill(t('plugins.areas.st_found'), 'warn', true);
+    if (a.deciding) return pill(t('plugins.areas.st_deciding'), 'blue', true);
     if (a.retired) return pill(t('plugins.areas.st_retired'), 'warn', true);
     if (a.state === 'unreachable') return pill(t('plugins.areas.st_unreachable'), 'crit', true);
     if (a.state === 'moving') return pill(t('plugins.areas.st_moving', { done: a.moving.done, total: a.moving.total }), 'blue', true);
-    if (a.state === 'pending') return pill(t(a.pending.count === 1 ? 'plugins.areas.st_pending_one' : 'plugins.areas.st_pending', { count: a.pending.count }), 'warn', true);
+    if (a.state === 'pending') return pill(tn('st_pending', { count: a.pending.count }), 'warn', true);
     if (a.check && (a.check.none || a.check.lost)) return pill(t('plugins.areas.st_missing'), 'warn', true);
     return pill(t(a.target.id == null ? 'plugins.areas.st_server' : 'plugins.areas.st_ok'), 'good', true);
   }
@@ -1773,7 +1777,7 @@
   function scanLine(p, a, rerender) {
     const sc = a.scan;
     const st = sc.stats;
-    const txt = sc.at ? t('plugins.areas.scan_at', { at: fmtDateTime(sc.at), files: st ? st.files : 0, added: st ? st.added : 0, changed: st ? st.changed : 0, removed: st ? st.removed : 0 })
+    const txt = sc.at ? tn('scan_at', { at: fmtDateTime(sc.at), files: st ? st.files : 0, added: st ? st.added : 0, changed: st ? st.changed : 0, removed: st ? st.removed : 0 })
       : t('plugins.areas.scan_never');
     const base = API + '/' + enc(p.id) + '/media/areas/' + enc(a.area);
     const run = async (e, url, okKey) => {
@@ -1801,6 +1805,45 @@
       out.push(el('p', { class: 'pgx-stg-err', text: stgErrorText(sc.error) }));
     }
     return el('div', { class: 'pgx-area-scanbox' }, out);
+  }
+
+  // ── Files that are in an area's folder on the target already (services/plugins/mediaFound.js): how many, how large, how new — no names ──
+  const fmtSize = (n) => (lang === 'en' ? P.fmtBytes(n) : P.fmtBytes(n).replace('.', ','));
+  function foundFacts(f) {
+    const more = (v) => (f.more ? t('plugins.areas.found_more', { n: v }) : v);
+    const rows = [['files', more(f.count.toLocaleString(lang === 'en' ? 'en-GB' : 'de-DE'))], ['size', more(fmtSize(f.bytes))], ['newest', P.fmtDate(f.newest, lang) || '–']];
+    return el('dl', { class: 'pgx-found' }, rows.map(([k, v]) => el('div', {}, [el('dt', { text: t('plugins.areas.found_' + k) }), el('dd', { text: v })])));
+  }
+  /** Asked before the place changes. → 'take' | 'aside' | null (nothing happens) */
+  function foundDialog(a, target, f) {
+    const d = D.dialog({ title: t('plugins.areas.found_title', { target }) });
+    let what = null;
+    const ok = btn(t('plugins.areas.found_go'), { primary: true, disabled: true, action: 'found-go', onClick: () => d.close(what) });
+    const choice = (k) => el('label', {}, [
+      el('input', { type: 'radio', name: 'pg-found', value: k, on: { change: () => { what = k; ok.disabled = false; } } }),
+      el('span', {}, [el('b', { text: t('plugins.areas.found_' + k) }), el('small', { text: t('plugins.areas.found_' + k + '_sub', { name: a.label, target }) })])]);
+    d.body.append(...[f.changed ? el('p', { class: 'pgx-hint', role: 'status', text: t('plugins.areas.found_changed') }) : null,
+      el('p', { class: 'zn-dialog-msg gcd-msg', text: t('plugins.areas.found_text', { name: a.label }) }), foundFacts(f),
+      el('div', { class: 'pgx-found-opts', role: 'radiogroup', 'aria-label': t('plugins.areas.found_ask') }, ['take', 'aside'].map(choice))].filter(Boolean));
+    d.foot.append(btn(t('common.cancel'), { onClick: () => d.close(null) }), ok);
+    document.body.appendChild(d.overlay);
+    return d.promise;
+  }
+  /** An area that waits for the decision. */
+  function foundBox(p, a, target, rerender) {
+    const f = a.found;
+    const decide = (what) => btn(t('plugins.areas.found_' + what), { small: true, action: 'found-' + what, onClick: async () => {
+      if (!(await D.confirm({ title: t('plugins.areas.found_' + what) + '?', message: t('plugins.areas.found_' + what + '_sub', { name: a.label, target }), okLabel: t('plugins.areas.found_' + what) }))) return;
+      const res = await req('POST', API + '/' + enc(p.id) + '/media/areas/' + enc(a.area) + '/found', { what, token: f.token });
+      if (!res.ok && res.code !== 'found') toast(res.error, 'error');
+      await rerender();
+    } });
+    return el('div', { class: 'pgx-area-warn', role: 'alert', 'data-found': a.area }, [
+      el('p', {}, [el('b', { text: t('plugins.areas.found_title', { target }) })]),
+      f.error ? el('p', { class: 'pgx-stg-err', text: t('plugins.areas.found_failed') + ' ' + stgErrorText(f.error) }) : (f.changed ? el('p', { text: t('plugins.areas.found_changed') }) : null),
+      el('p', { text: t('plugins.areas.found_waits', { name: a.label }) }), foundFacts(f),
+      el('div', { class: 'pgx-inline' }, [decide('take'), decide('aside')]),
+    ]);
   }
 
   /** Sealed areas: is everything at the storage target? What was missing, what is nowhere. */
@@ -1863,8 +1906,16 @@
     box.appendChild(el('p', { class: 'pgx-muted', text: t('plugins.areas.intro') }));
     const rerender = () => renderAreas(p, panel);
     const put = async (area, body, okText) => {
-      const res = await req('PUT', API + '/' + enc(p.id) + '/media/areas/' + enc(area), body);
-      if (!res.ok) { toast(res.error, 'error'); return; }
+      let res = await req('PUT', API + '/' + enc(p.id) + '/media/areas/' + enc(area), body);
+      const a = r.areas.find((x) => x.area === area);
+      const to = body.targetId !== undefined ? body.targetId : (a.moving ? a.moving.to.id : a.target.id);
+      const target = (r.targets.find((x) => x.id === to) || {}).label || '';
+      while (!res.ok && res.code === 'found' && res.found) {
+        const what = await foundDialog(a, target, res.found);
+        if (!what) { await rerender(); return; }
+        res = await req('PUT', API + '/' + enc(p.id) + '/media/areas/' + enc(area), { ...body, found: { what, token: res.found.token } });
+      }
+      if (!res.ok) { toast(res.error, 'error'); await rerender(); return; }
       toast(okText);
       await rerender();
     };
@@ -1877,7 +1928,7 @@
       sel.value = cur == null ? '' : String(cur);
       sel.addEventListener('change', async () => {
         const targetId = sel.value === '' ? null : Number(sel.value);
-        if (a.count && !(await D.confirm({ title: t('plugins.areas.move_title', { name: a.label }), message: t('plugins.areas.move_text', { count: a.count, size: P.fmtBytes(a.bytes) }), okLabel: t('plugins.areas.move_ok') }))) {
+        if (a.count && !(await D.confirm({ title: t('plugins.areas.move_title', { name: a.label }), message: tn('move_text', { count: a.count, size: P.fmtBytes(a.bytes) }), okLabel: t('plugins.areas.move_ok') }))) {
           sel.value = cur == null ? '' : String(cur);
           return;
         }
@@ -1885,7 +1936,7 @@
       });
       const quota = el('input', { type: 'number', class: 'st-input st-input-num', min: 0.001, max: 1048576, step: 'any', 'aria-label': t('plugins.areas.quota_l', { name: a.label }),
         value: a.quota == null ? '' : String(Math.round((a.quota / GB) * 1000) / 1000), placeholder: t('plugins.areas.quota_none') });
-      const used = t('plugins.areas.usage', { size: P.fmtBytes(a.bytes), count: a.count }) + (a.quota != null ? ' · ' + t('plugins.areas.of_quota', { quota: P.fmtBytes(a.quota) }) : '')
+      const used = tn('usage', { size: P.fmtBytes(a.bytes), count: a.count }) + (a.quota != null ? ' · ' + t('plugins.areas.of_quota', { quota: P.fmtBytes(a.quota) }) : '')
         + (a.free != null ? ' · ' + t('plugins.areas.free', { free: P.fmtBytes(a.free) }) : '');
       // the form (since 1.204.1): readable files or sealed blocks — only on a folder / NAS
       const curTarget = r.targets.find((tg) => tg.id === cur);
@@ -1912,7 +1963,9 @@
         a.state === 'unreachable' && a.error && !a.retired ? el('p', { class: 'pgx-stg-err', text: stgErrorText(a.error) }) : null,
         a.state === 'moving' && a.error === 'no_room' ? el('p', { class: 'pgx-hint', 'data-no-room': a.area, text: t('plugins.areas.no_room') }) : null,
         a.sealed ? el('p', { class: 'pgx-hint', 'data-sealed': a.area, text: t('plugins.areas.sealed_hint') }) : null,
-        scanBox,
+        a.found ? foundBox(p, a, (curTarget && curTarget.label) || '', rerender) : null,
+        ...(a.aside || []).map((x) => el('p', { class: 'pgx-hint', 'data-aside': a.area, text: t('plugins.areas.aside', { target: (curTarget && curTarget.label) || '', name: x.name, at: P.fmtDate(x.at, lang) }) })),
+        a.found || a.deciding ? null : scanBox,
         el('div', { class: 'pgx-inline pgx-area-ctl' }, [
           el('label', { class: 'st-label', text: t('plugins.areas.where') }), sel, form,
           el('label', { class: 'st-label', text: t('plugins.areas.quota') }), quota,
@@ -2712,7 +2765,7 @@
     if (!r.ok) { list.appendChild(el('p', { class: 'pgx-stg-err', text: r.error })); if (gone) d.foot.appendChild(cancel); return; }
     const stay = (a) => ({ count: a.waiting.count + a.here.count, bytes: a.waiting.bytes + a.here.bytes });
     const num = (key, x, tone) => el('span', { class: 'pgx-stg-n', 'data-part': key, 'data-tone': x.count ? tone : null }, [
-      el('small', { text: t('plugins.stg.usage_' + key) }), el('b', { text: t('plugins.areas.usage', { size: P.fmtBytes(x.bytes), count: x.count }) })]);
+      el('small', { text: t('plugins.stg.usage_' + key) }), el('b', { text: tn('usage', { size: P.fmtBytes(x.bytes), count: x.count }) })]);
     r.areas.forEach((a) => list.appendChild(el('div', { class: 'pgx-stg-use', 'data-area': a.area }, [
       el('span', { class: 'pgx-t' }, [el('b', { text: a.label || t('plugins.stg.usage_no_area') }), el('small', { class: 'pgx-muted', text: a.pluginName })]),
       num('here', stay(a), 'good'), num('only', a.only, gone ? 'crit' : null),

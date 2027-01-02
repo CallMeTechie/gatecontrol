@@ -493,8 +493,9 @@ function makeVpnDns() {
     /** the version of this interface (raised when methods or fields are added; 2: test().match/scope, blockedBy, status().pihole.targets;
      *  3: the setting blockForeignDns, status().foreignDns;
      *  4: profiles shared with a home network (profile.home, homes()), the setting homeInternet;
+     *  5: single pages for a while — grants(), checkPage(), recent(), grant(), endGrant() (permissions.vpnDnsPages), the setting `pages`;
      *  status().pihole and releasePihole() of the removed Pi-hole integration are gone since the version after 1.300.0) */
-    version: 4,
+    version: 5,
     /** status() → { available, enabled, state: off|starting|filtering|fallback, since, chain, pause, pauses, service, peers, lists, today, log } */
     status: () => hostCall('vpnDns.status', {}),
     /** catalog() → { lists, categories, providers, limits } */
@@ -521,6 +522,16 @@ function makeVpnDns() {
     pause: (target, opts) => hostCall('vpnDns.pause', { target: o(target), ...actor(opts) }),
     /** resume({ scope, id? }, { actor }?) → true when a suspension ended */
     resume: (target, opts) => hostCall('vpnDns.resume', { target: o(target), ...actor(opts) }),
+    /** grants({ peerId | userId }?) → [{ id, peerId, device, userId, domain, since, until, danger, by }] — pages opened for a while. Show the domain to the person of the device (and a child's parents) only */
+    grants: (who) => hostCall('vpnDns.grants', { who: o(who) }),
+    /** checkPage(domain, { peerId }) → { domain, action, reason, list, danger, denied } */
+    checkPage: (domain, who) => hostCall('vpnDns.checkPage', { domain: String(domain), who: o(who) }),
+    /** recent({ peerId }) → [{ domain, agoSeconds, list, danger }] — only inside a request of the person of that device */
+    recent: (who) => hostCall('vpnDns.recent', { who: o(who) }),
+    /** grant({ peerId, domain, minutes | until, danger? }, { actor }?) → the grant */
+    grant: (target, opts) => hostCall('vpnDns.grant', { target: o(target), ...actor(opts) }),
+    /** endGrant({ id } | { peerId }, { actor }?) → how many ended */
+    endGrant: (target, opts) => hostCall('vpnDns.endGrant', { target: o(target), ...actor(opts) }),
     /** restart({ actor }?) → { restarting, how } — the filter service; an administrator */
     restart: (opts) => hostCall('vpnDns.restart', { ...actor(opts) }),
     /** log({ limit, before, peerId, userId, blockedOnly, search, since }?) → { entries, next } — ERR_LOG_OFF while the query log is off */

@@ -39,6 +39,8 @@ async function world() {
   Object.assign(w.times, { selftestMs: 300, dnsMs: 60, certMs: 60, pollMs: 5 });
   w.adminId = w.db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id;
   w.db.prepare("UPDATE users SET display_name = 'Kim Muster' WHERE id = ?").run(w.adminId);
+  // the name of this server exists in no DNS, and nobody asks the real one: a slow answer there would be another result (place.js waits 3 s)
+  require('../../src/services/domains')._setServerIpsForTest({});
   w.gateways = require('../../src/services/gateways');
   w.gateways.notifyConfigChanged = async () => {};
   w.answers = {};

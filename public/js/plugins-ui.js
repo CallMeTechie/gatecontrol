@@ -203,6 +203,7 @@
     // remote access (gc.remote): sessions to devices, the key vault, ports through the gateways — sensitive, named first
     if (perm.remote) rows.unshift({ label: t('plugins.perm.remote'), value: t('plugins.perm.remote_on') });
     // DNS protection of the VPN devices: a sensitive permission, named first and marked
+    if (perm.vpnDnsPages) rows.unshift({ label: t('plugins.perm.vpn_dns_pages'), value: t('plugins.perm.vpn_dns_pages_on') });
     if (perm.vpnDns) rows.unshift({ label: t('plugins.perm.vpn_dns'), value: t('plugins.perm.vpn_dns_on') });
     // messenger bridges: accounts in outside messengers pass through them — sensitive as well
     if (perm.bridges) rows.unshift({ label: t('plugins.perm.bridges'), value: t('plugins.perm.bridges_on') });
@@ -511,6 +512,7 @@
     const n = perm.network || {};
     const out = [];
     if (perm.vpnDns) out.push('plugins.perm.vpn_dns');
+    if (perm.vpnDnsPages) out.push('plugins.perm.vpn_dns_pages');
     if (perm.bridges) out.push('plugins.perm.bridges');
     // „Videos umwandeln“: replaces files in the media folders of the gateways
     if (perm.transcode) out.push('plugins.perm.transcode');

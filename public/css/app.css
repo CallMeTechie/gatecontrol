@@ -11803,3 +11803,16 @@ html.as-sizing iframe{pointer-events:none}
 .gcd-tick-row{display:flex; align-items:flex-start; gap:10px; margin-top:12px; cursor:pointer}
 .gcd-tick-row input{margin-top:3px; flex:0 0 auto}
 .gcd-msg + .gcd-msg{margin-top:8px}
+
+/* Plugins: files that are on a storage target already (plugins-page.js foundDialog, foundBox) */
+.pgx-found{margin:12px 0; display:flex; flex-wrap:wrap; gap:8px 28px}
+.pgx-found div{display:flex; flex-direction:column; gap:2px}
+.pgx-found dt{font-size:13px; color:var(--text-2)}
+.pgx-found dd{margin:0; font-weight:600}
+.pgx-area-warn .pgx-found{margin:0}
+.pgx-found-opts{display:flex; flex-direction:column; gap:10px; margin-top:14px}
+.pgx-found-opts label{display:flex; gap:12px; align-items:flex-start; padding:12px 14px; border:1px solid var(--border); border-radius:12px; cursor:pointer}
+.pgx-found-opts label:has(input:checked){border-color:var(--accent); box-shadow:0 0 0 1px var(--accent)}
+.pgx-found-opts input{margin-top:3px; flex:none; accent-color:var(--accent)}
+.pgx-found-opts span{display:flex; flex-direction:column; gap:3px}
+.pgx-found-opts small{color:var(--text-2); font-size:13px; line-height:1.4}

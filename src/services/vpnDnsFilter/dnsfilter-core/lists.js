@@ -212,7 +212,9 @@ class ListManager {
       const parsed = await parseFile(part, c.format, Math.max(0, room));
       if (!parsed.entries) throw new FetchError('empty', 'no valid entries');
       fs.renameSync(part, this._file(id));
-      if (this.catalog[id] !== c || !this.used.has(id)) return; // inzwischen geändert
+      // inzwischen geändert? Der Inhalt zählt: Jede Einstellung bringt den Katalog neu mit, auch wenn die Liste dieselbe ist
+      const cur = this.catalog[id];
+      if (!cur || cur.url !== c.url || cur.format !== c.format || cur.sha256 !== c.sha256 || !this.used.has(id)) return;
       this.lists.set(id, parsed.list);
       Object.assign(m, {
         etag: r.etag, lastModified: r.lastModified, sha256: r.sha256, entries: parsed.entries,

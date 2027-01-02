@@ -31,13 +31,13 @@ function requirePeerOwnership(req, res) {
 
   const boundPeerId = req.tokenPeerId;
   if (boundPeerId == null) {
-    res.status(403).json({ ok: false, error: 'Token is not bound to a peer. Register first.' });
+    res.status(403).json({ ok: false, error: 'Token is not bound to a peer. Register first.', code: 'not_registered' });
     return null;
   }
 
   if (boundPeerId !== Number(peerId)) {
     logger.warn({ tokenId: req.tokenId, requestedPeerId: peerId, boundPeerId }, 'Peer ownership mismatch');
-    res.status(403).json({ ok: false, error: 'Token is not authorized for this peer' });
+    res.status(403).json({ ok: false, error: 'Token is not authorized for this peer', code: 'wrong_peer' });
     return null;
   }
 
@@ -70,23 +70,23 @@ function verifyMachineBinding(req, res) {
       tokens.bindMachineFingerprint(req.tokenId, fingerprint);
       return true;
     }
-    res.status(403).json({ ok: false, error: req.t ? req.t('error.client.fingerprint_required') : 'Machine fingerprint required' });
+    res.status(403).json({ ok: false, error: req.t ? req.t('error.client.fingerprint_required') : 'Machine fingerprint required', code: 'fingerprint_required' });
     return false;
   }
 
   if (!fingerprint) {
-    res.status(403).json({ ok: false, error: req.t ? req.t('error.client.fingerprint_required') : 'Machine fingerprint required' });
+    res.status(403).json({ ok: false, error: req.t ? req.t('error.client.fingerprint_required') : 'Machine fingerprint required', code: 'fingerprint_required' });
     return false;
   }
 
   if (!FINGERPRINT_RE.test(fingerprint)) {
-    res.status(400).json({ ok: false, error: req.t ? req.t('error.client.fingerprint_invalid') : 'Invalid machine fingerprint format' });
+    res.status(400).json({ ok: false, error: req.t ? req.t('error.client.fingerprint_invalid') : 'Invalid machine fingerprint format', code: 'fingerprint_invalid' });
     return false;
   }
 
   if (fingerprint !== stored) {
     logger.warn({ tokenId: req.tokenId, stored: stored.substring(0, 8), received: fingerprint.substring(0, 8) }, 'Machine fingerprint mismatch');
-    res.status(403).json({ ok: false, error: req.t ? req.t('error.client.binding_mismatch') : 'Token is bound to a different machine' });
+    res.status(403).json({ ok: false, error: req.t ? req.t('error.client.binding_mismatch') : 'Token is bound to a different machine', code: 'binding' });
     return false;
   }
 

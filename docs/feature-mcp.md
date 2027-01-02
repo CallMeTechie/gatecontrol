@@ -315,6 +315,25 @@ Noch nicht aufrufbar bleiben hier: die Einstellungen der Suche im Heimnetz, Supp
 - **Nie über Claude:** Schlüssel verschlüsselter Sensoren. Sensoren übernehmen, Besitzer und Anwesenheit eines Geräts, einzelne Arten im Zwischenspeicher und alle anderen Schalter eines Gateways bleiben in `pending.json`.
 - `PUT …/wlan/devices/:mac/name` ändert denselben Namen wie `home.rename_device` und steht deshalb unter `covered`.
 
+### Zigbee (F5c)
+
+Alles fragt immer, auch wenn „Heimnetz“ auf „Allein“ steht, und auch bei Zugriff auf Zeit (`always`, `effect: 'hard'`). Der Cloud-Zugang hat diese Funktionen nicht.
+
+| Funktion | Geht mit | Rückweg |
+|---|---|---|
+| `home.pair_zigbee` öffnet das Netz 3 Minuten | deCONZ, zigbee2mqtt | keiner nötig, es schließt sich von selbst |
+| `home.remove_zigbee` | nur zigbee2mqtt (`only_zigbee2mqtt`) | keiner: neu anlernen |
+| `home.plan_channel` (11, 15, 20, 25), immer in der nächsten Nacht um 03:00 | nur deCONZ (`only_deconz`) | `home.cancel_channel`, bis 03:00 |
+| `home.cancel_channel` | deCONZ | keiner |
+
+- **„Sofort“ gibt es für Claude nicht**, auch nicht als Parameter.
+- **Vorher geprüft:** Gateway an, online, neu genug, Zigbee läuft, kein anderer Wechsel geplant (`planned_already`), Hausalarm aus (`alarm_armed`), kein Firmware-Update. Sonst wird niemand gefragt.
+- **Die gezeigte Nacht gilt:** Der Endpunkt bekommt sie mit (`nightOf`). Ist inzwischen eine andere die nächste oder ein Wechsel geplant, lehnt er ab (`night_over`, `planned`).
+- **Melder** in der Rückfrage erkennt GateControl am Namen oder am Modell. Heißt einer anders, fehlt er dort; der Hinweis auf Rauch- und Wassermelder steht deshalb immer da. Claude bekommt diese Liste nicht.
+- **„Alles stoppen“** gilt auch für einen Wechsel, den Claude geplant hat. Ebenso verfällt er, wenn der Zugang bis dahin abgeschaltet oder entfernt ist oder aus einem anderen Grund ruht (`claude_off`). Was um 03:00 geprüft wird, steht in feature-zigbee-diagnose.md.
+- **Von Hand bleiben:** Firmware, Zurücksetzen per Touchlink, Thread.
+- **Namen:** Wie jemand ein Zigbee-Gerät, eine Lampe oder einen Bluetooth-Sensor genannt hat, sieht Claude nur, solange die Person „Geräte im Heimnetz“ erlaubt (`called` in `reads/network.js`, für `home.radio`, `home.zigbee_map` und `home.touchlink`). Sonst stehen dort Art, Modell und die Adresse (`ieee`, `mac`), mit der Claude auf ein Gerät zeigt. Die Rückfrage nennt der Person immer den Namen.
+
 ### Werbefilter und Haushalt (F5a)
 
 Alles fragt immer, auch im Vollzugriff.

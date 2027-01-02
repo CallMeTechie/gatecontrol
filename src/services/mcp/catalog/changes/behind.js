@@ -14,4 +14,14 @@ function behind(id) {
   return { routes, pools };
 }
 
-module.exports = { behind };
+/**
+ * Which of these forwardings somebody on the internet reaches. What puts another place behind one of them, or wakes what it leads to,
+ * opens that place: plan() says so with `opens`, and with the warning that names them.
+ */
+function openOf(ids) {
+  const { routeState, isPublic, nameOf } = require('./webstate');
+  return ids.map(routeState).filter(isPublic).map(nameOf);
+}
+const warnOpen = (open) => (open.length ? [['behind_open', { names: `${open.slice(0, 5).join(', ')}${open.length > 5 ? ', …' : ''}` }]] : []);
+
+module.exports = { behind, openOf, warnOpen };

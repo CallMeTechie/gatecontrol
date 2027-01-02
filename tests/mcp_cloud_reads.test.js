@@ -119,7 +119,7 @@ describe('looking something up', () => {
 
 describe('the tools', () => {
   it('none for a computer, no word of what it does not have; a computer sees them as before', async () => {
-    const a = connect(['state'], { devices: 'ask' });
+    const a = connect(['state', 'devices'], { devices: 'ask' });
     const list = tools.listOf(a.id);
     assert.ok(!list.some((t) => t.name === 'gc_web_address') && list.length === tools.TOOLS.length - 1);
     assert.equal(await use(a, 'gc_web_address', { address: 'x.example.com', port: 80, visible: 'vpn', request_key: 'k-00000001' }), null);
@@ -130,10 +130,10 @@ describe('the tools', () => {
   });
 
   it('status and search name only what there is', async () => {
-    const a = connect(['state', 'home'], { devices: 'ask' });
+    const a = connect(['state', 'home'], { home: 'ask' });
     const s = await use(a, 'gc_status');
     assert.deepEqual(s.sections, { state: 'allowed', addresses: 'off', devices: 'off', home: 'allowed', plugins: 'off' });
-    assert.deepEqual(s.areas, { outward: 'off', devices: 'ask', home: 'off' });
+    assert.deepEqual(s.areas, { web: 'off', outward: 'off', devices: 'off', home: 'ask' });
     assert.ok(s.figures && !('computer' in s) && !('account' in s));
     const areas = (await use(a, 'gc_find')).areas;
     for (const x of ['people', 'directories', 'personal', 'security', 'system.update']) assert.ok(!(x in areas), x);

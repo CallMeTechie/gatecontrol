@@ -132,7 +132,7 @@ router.post('/register', requireLimit('vpn_peers', peerCountFn), async (req, res
       const gone = req.tokenAuth ? device.gone(req.tokenId) : null;
       if (gone) {
         await peers.remove(peer.id);
-        return gone === 'ended' ? res.status(401).json({ ok: false, error: 'Unauthorized' }) : device.refuse(res, gone);
+        return gone === 'ended' ? res.status(401).json({ ok: false, error: 'Unauthorized', code: 'unauthorized' }) : device.refuse(res, gone);
       }
 
       activity.log('client_registered', `${clientLabel(platform)} "${uniqueName}" registered`, {
@@ -149,7 +149,7 @@ router.post('/register', requireLimit('vpn_peers', peerCountFn), async (req, res
       const bound = tokens.bindPeer(req.tokenId, peer.id);
       if (!bound) {
         if (isNew) await peers.remove(peer.id);
-        return res.status(403).json({ ok: false, error: 'Token is already bound to a different peer' });
+        return res.status(403).json({ ok: false, error: 'Token is already bound to a different peer', code: 'already_registered' });
       }
       logger.info({ tokenId: req.tokenId, peerId: peer.id }, 'Token bound to peer on registration');
 
@@ -297,10 +297,10 @@ router.get('/config/check', async (req, res) => {
 router.post('/peer/hostname', hostnameReportLimiter, requireFeature('internal_dns'), (req, res) => {
   try {
     if (!req.tokenAuth) {
-      return res.status(401).json({ ok: false, error: 'API token required' });
+      return res.status(401).json({ ok: false, error: 'API token required', code: 'token_required' });
     }
     if (req.tokenPeerId == null) {
-      return res.status(403).json({ ok: false, error: 'Token is not bound to a peer. Register first.' });
+      return res.status(403).json({ ok: false, error: 'Token is not bound to a peer. Register first.', code: 'not_registered' });
     }
     if (!verifyMachineBinding(req, res)) return;
 

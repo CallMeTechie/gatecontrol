@@ -127,6 +127,16 @@ everything else it **always** asks. The page spells out beforehand what changes.
 | House failover | Address, gateways and data, on and off |
 | Backup line | Backup router, on and off, data |
 | Wi-Fi guard | On and off, when it gives an alarm, radio sensor |
+| Zigbee | Pair and remove devices, change the channel at night |
+
+**Zigbee:**
+
+- **Pairing:** the network is open for 3 minutes. Press the pairing button of the new device
+  within that time.
+- **Removing:** only works with zigbee2mqtt.
+- **Changing the channel:** only works with deCONZ, and always at 03:00 at night. Until then you
+  can cancel it. If the home alarm is armed then, or the access for Claude is switched off, the
+  change does not run and you get a notice. You may have to pair one or two devices again afterwards.
 
 **Devices and people:** Claude does not see which devices are at home. So it cannot change
 profiles of people yet, give a device a fixed address, rename one, or mark a Wi-Fi alarm as
@@ -311,11 +321,32 @@ have none yet, the page leads you there.
 
 You allow each section on its own: state and problems, web addresses, devices and gateways, home
 network, plugins. Switching one off works at once, switching one on you confirm with the passkey.
-Claude cannot change anything this way yet.
 
 - Claude never sees here whether the device of a person is online right now.
 - Problems name the web address concerned only if you allow “Web addresses” as well.
 - What Claude looks up goes to Anthropic and stands in your conversations afterwards.
+
+### What Claude may change
+
+Nothing at first. On the page you set each area to **“Ask”** or **“Off”**:
+
+| Area | What belongs to it |
+|---|---|
+| Change web addresses | make them in the VPN, rename, lead elsewhere, switch on and off |
+| Open to the internet | everything that anybody can reach afterwards, also changes to devices and pools an open web address leads through |
+| Devices and gateways | names, tags, switch on and off, updates of gateways, pools |
+| Home network | address assignment, house failover, backup line, cache |
+
+- Claude asks **every time**. “Alone” and “access for a while” do not exist here.
+- Only the passkey you chose when you set it up counts. A code from the 2FA app is not enough.
+- Claude can only change what it may see as well.
+- Claude cannot **delete** anything here. What it made you take back yourself in the log with
+  **“Undo”**.
+- These stay out of it: who gets in, protection and the DNS filter, people, Zigbee and smart home,
+  the server and backups.
+
+The page of the request says at the top that it came over the internet. Confirm it only if you are
+working on that with Claude yourself right now.
 
 ### Extending and ending
 
