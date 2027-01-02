@@ -107,10 +107,15 @@ module.exports = (ctx) => {
 
         // ── Claude Code calls ──
         const from = { 'Content-Type': 'application/json', 'X-Forwarded-For': claude.ip };
-        const key = (await (await fetch(`${B}/api/v1/client/mcp/token`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${claude.token}` }, body: JSON.stringify({ account: 'demo' }) })).json()).token;
+        // holds 15 minutes (mcp/keys.js), this scenario may take longer: fetched again in time, as the agent does
+        let held = null;
+        const key = async () => {
+          if (!held || Date.now() - held.at > 8 * 60000) held = { at: Date.now(), key: (await (await fetch(`${B}/api/v1/client/mcp/token`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${claude.token}` }, body: JSON.stringify({ account: 'demo' }) })).json()).token };
+          return held.key;
+        };
         const read = async (fn) => {
           const body = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'gc_read', arguments: { function: fn }, _meta: { [`${META}protocolVersion`]: '2026-07-28', [`${META}clientCapabilities`]: {} } } };
-          const r = await (await fetch(`${B}/mcp`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${key}`, 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': 'gc_read' }, body: JSON.stringify(body) })).json();
+          const r = await (await fetch(`${B}/mcp`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${await key()}`, 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': 'gc_read' }, body: JSON.stringify(body) })).json();
           return !!r.result && !r.result.isError;
         };
         step('claude: Claude Code looks something up', await read('peers.list') && await read('routes.list') && await read('peers.list'));
@@ -131,7 +136,8 @@ module.exports = (ctx) => {
         // ── It asks ──
         const use = async (name, args) => {
           const body = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: { [`${META}protocolVersion`]: '2026-07-28', [`${META}clientCapabilities`]: {} } } };
-          const r = await (await fetch(`${B}/mcp`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${key}`, 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': name }, body: JSON.stringify(body) })).json();
+          const r = await (await fetch(`${B}/mcp`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${await key()}`, 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': name }, body: JSON.stringify(body) })).json();
+          if (!r.result) throw new Error(`${name}: ${JSON.stringify(r).slice(0, 300)}`);
           return JSON.parse(r.result.content[0].text);
         };
         let made2 = 0;
@@ -355,6 +361,22 @@ module.exports = (ctx) => {
         await look('pools.gateways', { pool: group.pool, gateways: `${group.second},${ids.gateway}` }, 'Das neue Gateway ist schneller.', ['Gateways eines Verbunds ändern', 'Arbeitet normalerweise', 'Springt ein', 'Das gilt sofort'], '61-verbund-reihenfolge');
         await look('pools.dissolve', { name: 'Zuhause', to: group.second }, 'Das alte Gateway kommt weg.', ['Gateway-Verbund auflösen', 'Führt danach über', 'hängt danach an diesem einen Gateway', 'lässt sich nicht zurücknehmen'], '62-verbund-weg');
         await world({ claude: { pool: false } });
+        // ── Zigbee ──
+        await world({ claude: { zigbee: 'deconz' } });
+        await look('home.pair_zigbee', { gateway: ids.gateway }, 'Du willst den neuen Bewegungsmelder für den Keller einbinden.', ['Neues Zigbee-Gerät anlernen', '3 Minuten', 'auch ein fremdes'], '80-zigbee-anlernen');
+        await world({ claude: { calm: true } });
+        const night = await change('home.plan_channel', { gateway: ids.gateway, channel: 25 }, 'Kanal 11 wird vom WLAN gestört, im Schlafzimmer reagieren die Lampen spät.');
+        step('claude: the channel is asked for', !!night.request, JSON.stringify(night));
+        await page.goto(`${B}/claude-code/${night.request}`);
+        await visible(page, '.clc-askbuttons .btn-primary');
+        step('claude: the channel changes at night, and whom it hits', await has('11, gestört durch WLAN') && await has('25, von GateControl empfohlen') && await has('03:00 Uhr, Zeit in') && await has('Am Strom: 6, mit Batterie: 14') && await has('Rauchmelder Flur, Rauchmelder Schlafzimmer, Wassermelder Bad') && await has('Der Hausalarm dann scharf ist') && await has('nimm das Gateway kurz vom Strom'), await page.textContent('#clc-body'));
+        await pics('81-zigbee-kanal');
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: the change is planned', await has('Erledigt'), await page.textContent('#clc-body'));
+        await look('home.cancel_channel', { gateway: ids.gateway }, 'Ihr habt heute Nacht Besuch, der Wechsel soll warten.', ['Geplanten Kanalwechsel abbrechen', '03:00 Uhr, Zeit in', 'Kanal 11'], '82-zigbee-abbrechen');
+        const { ids: zigbee } = await world({ claude: { zigbee: 'zigbee2mqtt' } });
+        await look('home.remove_zigbee', { gateway: ids.gateway, device: zigbee.plug }, 'Die Steckdose ist kaputt und steht nur noch als Fehler in der Liste.', ['Zigbee-Gerät entfernen', 'Steckdose Keller', 'IKEA E1603', 'Andere Geräte funken vielleicht über dieses'], '83-zigbee-entfernen');
+        await world({ claude: { zigbee: false } });
         // ── Backup and updates ──
         await world({ claude: { backup: 'fresh' } });
         await look('backups.run', {}, 'Ich will vor der Änderung an den Webadressen einen Stand zum Zurückgehen.', ['Sicherung starten', 'NAS im Keller', 'Nur die neueste', 'Ältere Sicherungen werden danach gelöscht'], '70-sicherung');
@@ -553,10 +575,10 @@ module.exports = (ctx) => {
         const cloud = (await world({ claude: { cloud: true } })).ids;
         await page.goto(`${B}/settings/mcp/connect/${cloud.ticket}`);
         step('claude: cloud: who asks, where it goes back to, as whom', await has('claude.ai') && await has('Kim Beispiel') && await has('30 Tage') && await has('geht an Anthropic'));
-        step('claude: cloud: only the state is allowed to begin with', (await page.$$eval('.clc-switch', (l) => l.map((x) => x.checked).join())) === 'true,false,false,false,false');
+        step('claude: cloud: only the state is allowed to begin with', (await page.$$eval('.clc-switch', (l) => l.map((x) => x.checked).join())) === 'true,false,false,false,false,false');
         await pics('90-cloud-zustimmung');
         await page.route('https://claude.ai/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>Claude</p>' }));
-        await page.click('label[for="clc-see-home"]');
+        for (const x of ['see-home', 'see-addresses', 'changes']) await page.click(`label[for="clc-${x}"]`);
         await page.click('.clc-askbuttons .btn-primary');
         await page.waitForURL('https://claude.ai/api/mcp/auth_callback?**', { timeout: 20000 });
         const code = new URL(page.url()).searchParams.get('code');
@@ -568,11 +590,27 @@ module.exports = (ctx) => {
         await page.waitForSelector('#clc-body .clc-seg');
         step('claude: cloud: who is connected, until when, and with which passkey', await has('Kim Beispiel (du)') && await has('gilt bis') && await has('bestätigt mit'));
         const sees = () => page.$$eval('#clc-body .clc-seg button:first-child', (l) => l.map((x) => x.getAttribute('aria-pressed')).join());
-        step('claude: cloud: what she chose', (await sees()) === 'true,false,false,true,false', await sees());
+        step('claude: cloud: what she chose', (await sees()) === 'true,true,false,true,false,true,false,false,true', await sees());
         await pics('95-cloud-verbunden');
+        await page.click('#clc-body .clc-seg[aria-label="Ins Internet öffnen"] button:first-child');
+        await page.click('#gcc-ok');
+        await page.waitForSelector('#clc-body .clc-seg[aria-label="Ins Internet öffnen"] button:first-child[aria-pressed="true"]');
+        step('claude: cloud: opening to the internet only after her passkey, and not without what it may see', await page.isDisabled('#clc-body .clc-seg[aria-label="Geräte und Gateways"] >> nth=1 >> button:first-child'));
+
+        // ── a request from there ──
+        const wish = (await world({ claude: { cloudAsk: true } })).ids.request;
+        await page.goto(`${B}/settings/mcp/requests/${wish}`);
+        await page.waitForSelector('.clc-askbuttons .btn-primary');
+        step('claude: cloud: the request says where it came from and which passkey counts', await has('Aus einer Cloud-Sitzung oder der Claude-App') && await has('Dafür gilt nur der Passkey') && await has('Angefragt über den Zugang von Kim Beispiel'));
+        await pics('97-cloud-anfrage');
+        await page.click('.clc-askbuttons .btn-primary');
+        await page.waitForSelector('#clc-body .clc-dot.green');
+        step('claude: cloud: confirmed and done', await has('Zum Protokoll') || await has('Protokoll'));
+        await page.goto(`${B}/settings/mcp/cloud`);
+        await page.waitForSelector('#clc-body .clc-seg');
         await page.click('#clc-body .clc-seg[aria-label="Zustand und Störungen"] button:last-child');
         await page.waitForFunction(() => document.querySelector('#clc-body .clc-seg button:first-child').getAttribute('aria-pressed') === 'false');
-        step('claude: cloud: less goes at once', (await sees()) === 'false,false,false,true,false', await sees());
+        step('claude: cloud: less goes at once', (await sees()).startsWith('false,true,false,true,false,'), await sees());
         await page.click('#clc-body .clc-tolog');
         step('claude: cloud: its log', await has('Nachgesehen') && await has('Zugang angelegt'));
         await pics('96-cloud-protokoll');

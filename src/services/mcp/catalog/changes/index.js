@@ -27,6 +27,9 @@
 //                            yes nobody can say whose change is there, and it cannot be taken back. Needed with `undo`
 //   slow(params)             it waits for something outside (a certificate): others go on meanwhile, its place stays taken
 //   trial                    a place of netTrial.js (of a gateway: params.gateway says which): it counts for three minutes and goes back unless the person keeps it. Alone in its request
+//   opens (from plan)        it touches an address on the internet although it is about something else (behind.js openOf): for Claude in the
+//                            cloud that is `outward` and stands alone
+//   unprotects (from plan)   in this case it takes protection away: not for Claude in the cloud
 //   single (from plan)       it opens something to the internet: nothing else in its request, not even another opening
 //   isOver(params, accessId)  what it made ended by itself: nothing to take back
 //   patience                 how long the endpoint may take (ms), longer than what it waits for itself; else TIMEOUT_MS of dispatch.js
@@ -49,7 +52,7 @@
 const { McpError } = require('../../errors');
 const plain = require('../../plain');
 
-const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'entrance', 'network', 'home', 'filter', 'household', 'uplink', 'dhcp', 'house', 'wlan', 'pools', 'updates', 'backups'];
+const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'entrance', 'network', 'home', 'filter', 'household', 'uplink', 'dhcp', 'house', 'wlan', 'pools', 'updates', 'backups', 'radio'];
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
 const { shown } = plain;
 
@@ -81,7 +84,8 @@ const schemaOf = (entry) => ({
 /** 'text' | { word, n?, to?, days?: [1 = Monday], what?: [words mcp.word.what_*] } one of ours | { device: names.deviceOf(id), rest? } */
 function valueOf(v) {
   if (v === null || typeof v !== 'object') return { value: shown(v) };
-  const at = v.at ? { at: v.at } : {};
+  // zone: shown by the clocks of that time zone, not by those of whoever looks
+  const at = { ...(v.at ? { at: v.at } : {}), ...(v.zone ? { zone: shown(v.zone) } : {}) };
   if (v.word) return { word: `mcp.word.${v.word}`, ...at, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }), ...(v.counts ? Object.fromEntries(Object.entries(v.counts).map(([k, n]) => [k, Number(n) || 0])) : {}), ...(v.days ? { days: v.days.join(',') } : {}), ...(v.what ? { what: v.what.join(',') } : {}) };
   const d = v.device;
   return { value: shown(d.name), ...(v.rest ? { rest: shown(v.rest) } : {}), ...(v.owner === undefined ? {} : { owner: v.owner }), ...(d.was ? { was: shown(d.was), since: new Date(d.since).toISOString() } : {}) };
@@ -130,7 +134,7 @@ function functionOf(id, e) {
       const now = await e.state(params, ctx);
       const r = await e.plan(params, now, ctx);
       return {
-        params, before: now, target: r.target, effect: r.effect, always: r.always, timed: r.timed === true, single: r.single === true, claims: r.claims || [], undo: r.undo || null,
+        params, before: now, target: r.target, effect: r.effect, always: r.always, timed: r.timed === true, single: r.single === true, opens: r.opens === true, unprotects: r.unprotects === true, claims: r.claims || [], undo: r.undo || null,
         texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: linesOf(r.lines), warnings: [...(e.trial ? ['trial_first', ofGateway(e.trial) ? 'trial_gateway' : 'trial_device'] : []), ...(r.warnings || [])].map((w) => (Array.isArray(w) ? { key: `mcp.warn.${w[0]}`, params: Object.fromEntries(Object.entries(w[1]).map(([k, v]) => [k, shown(v)])) } : { key: `mcp.warn.${w}`, params: {} })),
           did: { key: `mcp.did.${r.did[0]}`, params: {} }, sum: { key: `mcp.did.${r.did[0]}.sum`, params: Object.fromEntries(Object.entries(r.did[1]).map(([k, v]) => [k, shown(v)])) } },
       };

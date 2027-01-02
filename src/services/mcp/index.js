@@ -60,7 +60,7 @@ function view(r, who) {
   const busy = requests.waitsForTrial(r);
   return {
     id: r.id, state: r.state, code: r.code, digest: r.digest, stage: r.stage, reason: r.reason,
-    access: access ? { id: access.id, cloud: accesses.isCloud(access), account: access.account, peerId: access.peer_id, computer: (accesses.peer(access.peer_id) || {}).name || null } : null, byPerson: r.by_person === 1,
+    access: access ? { id: access.id, cloud: accesses.isCloud(access), ...(accesses.isCloud(access) ? { passkey: require('./cloudDoor').keyName(access), person: (accesses.admin(access.owner_user_id) || {}).name || null } : {}), account: access.account, peerId: access.peer_id, computer: (accesses.peer(access.peer_id) || {}).name || null } : null, byPerson: r.by_person === 1,
     createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), startedAt: iso(r.started_at), endedAt: iso(r.ended_at),
     decision: r.decided_at ? { by: r.decided_name, via: r.via, method: r.method, at: iso(r.decided_at) } : null,
     can: { approve: r.state === 'open' && own && !same && !itself && !busy, reject: r.state === 'open' },
@@ -89,7 +89,7 @@ function list({ access = null, open = null, limit = 50 }, who) { requests.tidy()
 
 /** Requests of Claude Code that wait for a person, for the hints in the menu and the settings. → [{ id, computer }] */
 function waiting(now = Date.now()) {
-  return store.inState('open').filter((r) => !r.by_person && r.expires_at > now).map((r) => { const a = store.access(r.access_id); const p = a && accesses.peer(a.peer_id); return { id: r.id, computer: p ? p.name : null }; });
+  return store.inState('open').filter((r) => !r.by_person && r.expires_at > now).map((r) => { const a = store.access(r.access_id); const p = a && accesses.peer(a.peer_id); return { id: r.id, computer: p ? p.name : accesses.isCloud(a) ? 'claude.ai' : null }; });
 }
 
 /** The Linux computers with the agent, for the way to their pages. → [{ id, name, connected }] */

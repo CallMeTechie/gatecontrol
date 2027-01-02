@@ -128,6 +128,16 @@ stellst. Bei allem anderen fragt es **immer**. Die Seite schreibt vorher aus, wa
 | Haus-Failover | Adresse, Gateways und Datenvolumen, ein und aus |
 | Notleitung | Ersatzrouter, ein und aus, Datenvolumen |
 | WLAN-Wächter | ein und aus, ab wann er Alarm gibt, Funksensor |
+| Zigbee | Geräte anlernen und entfernen, den Kanal nachts wechseln |
+
+**Zigbee:**
+
+- **Anlernen:** Das Netz ist 3 Minuten offen. Drücke in dieser Zeit den Kopplungsknopf am
+  neuen Gerät.
+- **Entfernen:** geht nur mit zigbee2mqtt.
+- **Kanal wechseln:** geht nur mit deCONZ und immer erst nachts um 03:00 Uhr. Bis dahin kannst
+  du den Wechsel abbrechen. Ist dann zum Beispiel der Hausalarm scharf oder der Zugang für
+  Claude ausgeschaltet, entfällt er, und du bekommst eine Mitteilung. Danach musst du vielleicht ein oder zwei Geräte neu koppeln.
 
 **Geräte und Personen:** Welche Geräte zu Hause sind, sieht Claude nicht. Deshalb kann es
 noch keine Profile für Personen ändern, keinem Gerät eine feste Adresse geben, keines
@@ -318,12 +328,33 @@ nicht. Hast du noch keinen, führt dich die Seite hin.
 ### Was Claude sieht
 
 Du erlaubst jeden Abschnitt einzeln: Zustand und Störungen, Webadressen, Geräte und Gateways,
-Heimnetz, Plugins. Abschalten wirkt sofort, Einschalten bestätigst du mit dem Passkey. Ändern
-kann Claude auf diesem Weg noch nichts.
+Heimnetz, Plugins. Abschalten wirkt sofort, Einschalten bestätigst du mit dem Passkey.
 
 - Ob das Gerät einer Person gerade online ist, sieht Claude hier nie.
 - Störungen nennen die betroffene Webadresse nur, wenn du auch „Webadressen“ erlaubst.
 - Was Claude nachsieht, geht an Anthropic und steht danach in deinen Unterhaltungen.
+
+### Was Claude ändern darf
+
+Am Anfang nichts. Auf der Seite stellst du jeden Bereich auf **„Fragen“** oder **„Aus“**:
+
+| Bereich | Was dazugehört |
+|---|---|
+| Webadressen ändern | im VPN anlegen, umbenennen, woanders hinführen, ein- und ausschalten |
+| Ins Internet öffnen | alles, was danach jeder erreichen kann, auch Änderungen an Geräten und Verbünden, über die eine offene Webadresse führt |
+| Geräte und Gateways | Namen, Tags, ein- und ausschalten, Updates von Gateways, Verbünde |
+| Heimnetz | Adressvergabe, Haus-Failover, Notleitung, Zwischenspeicher |
+
+- Claude fragt **jedes Mal**. „Allein“ und „Zugriff auf Zeit“ gibt es hier nicht.
+- Es gilt nur der Passkey, den du beim Einrichten gewählt hast. Ein Code aus der 2FA-App genügt nicht.
+- Ändern kann Claude nur, was es auch sehen darf.
+- **Löschen** kann Claude hier nichts. Was es angelegt hat, nimmst du selbst im Protokoll mit
+  **„Rückgängig“** zurück.
+- Außen vor bleiben: wer hineinkommt, Schutz und Werbefilter, Personen, Zigbee und Smart Home,
+  der Server und Sicherungen.
+
+Auf der Seite der Anfrage steht oben, dass sie über das Internet kam. Bestätige sie nur, wenn du
+gerade selbst mit Claude daran arbeitest.
 
 ### Verlängern und beenden
 

@@ -85,7 +85,10 @@ module.exports = {
       const not = require('../../../gatewayPort').refusal(p.port, meta(p.id).api_port);
       if (not) throw no('port', not);
       const n = now.behind.length;
-      return { target: `gateway_port:${p.id}`, did: ['gateway_port', { device: now.name, n: p.port }], lines: [line(p.id), ['port_was', String(now.port ?? '–')], ['port_is', String(p.port)], ...(n ? [['behind', { word: n === 1 ? 'addresses_1' : 'addresses_n', n }, 'warn']] : [])], warnings: ['port_gets_all', 'port_both'], undo: now.port ? { function: 'gateways.port', params: { id: p.id, port: now.port } } : null };
+      const { openOf, warnOpen } = require('./behind');
+      const open = openOf(now.behind);
+      return {
+        opens: open.length > 0, target: `gateway_port:${p.id}`, did: ['gateway_port', { device: now.name, n: p.port }], lines: [line(p.id), ['port_was', String(now.port ?? '–')], ['port_is', String(p.port)], ...(n ? [['behind', { word: n === 1 ? 'addresses_1' : 'addresses_n', n }, 'warn']] : [])], warnings: [...warnOpen(open), 'port_gets_all', 'port_both'], undo: now.port ? { function: 'gateways.port', params: { id: p.id, port: now.port } } : null };
     },
     reached: (p, now) => now.port === p.port,
     async run(p, now, ctx) { const b = await ctx.call('PATCH /peers/:id/proxy-port', { params: { id: p.id }, body: { proxy_port: p.port } }); if (now.behind.length) await served(); return { port: b.proxy_port }; },

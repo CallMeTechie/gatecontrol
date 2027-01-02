@@ -82,7 +82,7 @@ function view({ userId, ip = null }, now = Date.now()) {
   const on = name();
   const link = on ? signIn.linkOf(userId) : null;
   return {
-    licensed: accesses.licensed(), stopped: !!accesses.stopped(), on: !!on, elsewhere: !on && accesses.onItsComputer(ip), domain: on || suggestion(), passkeys: passkeys(userId), sections: require('./cloud').NAMES,
+    licensed: accesses.licensed(), stopped: !!accesses.stopped(), on: !!on, elsewhere: !on && accesses.onItsComputer(ip), domain: on || suggestion(), passkeys: passkeys(userId), sections: require('./cloud').NAMES, needs: require('./stage').SEEN,
     waiting: link && link.until > now ? { address: `https://${on}/mcp/${link.path}`, until: new Date(link.until).toISOString(), secondsLeft: Math.ceil((link.until - now) / 1000) } : null,
     accesses: store.accesses().filter(accesses.isCloud).map((a) => ({ ...accesses.view(a, userId), passkey: keyName(a) })).sort((a, b) => Number(!!(b.owner && b.owner.self)) - Number(!!(a.owner && a.owner.self))),
   };
@@ -172,4 +172,4 @@ function site(proxy) {
   };
 }
 
-module.exports = { PATHS, name, management, check, suggestion, passkeys, view, begin, open, cancel, off, says, site };
+module.exports = { PATHS, name, management, check, suggestion, passkeys, keyName, view, begin, open, cancel, off, says, site };

@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.419.0] — 2027-01-02
+
+### Features
+- Zigbee-Geräte anlernen und entfernen, Kanalwechsel für die Nacht planen (#822)
+
+---
+
+## [1.418.0] — 2027-01-02
+
+### Features
+- Rückfrage, wenn auf dem Speicherziel schon Dateien liegen (#816)
+
+---
+
 ## [1.417.0] — 2027-01-02
 
 ### Features

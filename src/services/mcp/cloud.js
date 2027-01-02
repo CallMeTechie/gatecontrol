@@ -16,18 +16,18 @@ const SECTIONS = Object.freeze({
   plugins: ['plugins.list', 'plugins.get', 'plugins.updates', 'plugins.catalog', 'plugins.catalog_entry'],
 });
 /**
- * What it may propose to change, by area, in the same way: not here, not for it. Left out on purpose: who gets in
- * and the sign-in in front (routes/entrance), protection, people and their devices at home, places, sensors, lamps, televisions,
- * joining or removing things of the smart home, and everything for the own computer. A function that leads back is here as well.
+ * What it may propose to change, by area, in the same way: not here, not for it. Left out on purpose: deleting anything, who gets in and
+ * the sign-in in front, protection (also the DNS filter and the Wi-Fi guard), people and their devices at home, places, everything about
+ * Zigbee, sensors, lamps, televisions, and everything for the own computer. What it made the person takes back herself, in the log.
  */
 const CHANGES = Object.freeze({
-  web: ['routes.add', 'routes.add_port', 'routes.switch', 'routes.visible', 'routes.point', 'routes.rename', 'routes.note', 'routes.delete', 'routes.watch', 'routes.check', 'routes.certificate_retry', 'routes.reset_breaker',
-    'hosts.create', 'hosts.add_entry', 'hosts.change', 'hosts.switch', 'hosts.follow_domain', 'hosts.delete'],
+  web: ['routes.add', 'routes.add_port', 'routes.switch', 'routes.visible', 'routes.point', 'routes.rename', 'routes.note', 'routes.watch', 'routes.check', 'routes.certificate_retry', 'routes.reset_breaker',
+    'hosts.create', 'hosts.add_entry', 'hosts.change', 'hosts.switch', 'hosts.follow_domain'],
   devices: ['peers.rename', 'peers.tag', 'peers.hostname', 'peers.switch', 'gateways.check', 'gateways.self_test', 'gateways.down_after', 'gateways.port', 'gateways.update', 'gateways.update_seen',
-    'pools.create', 'pools.gateways', 'pools.settings', 'pools.dissolve'],
-  home: ['home.switch', 'home.dns_switch', 'home.dns_settings', 'home.dns_standard', 'home.dns_exceptions', 'home.check_domain', 'home.set_cache', 'home.clear_cache', 'home.speedtest', 'home.test_uplink', 'home.backup_line', 'home.backup_line_limits',
-    'home.dhcp_prepare', 'home.dhcp_settings', 'home.dhcp_partners', 'home.dhcp_start', 'home.dhcp_stop', 'home.dhcp_take_over', 'home.house_settings', 'home.house_on', 'home.house_off', 'home.house_share_on', 'home.house_share_off',
-    'home.wlan_guard_switch', 'home.radio_check', 'home.radio_firmware', 'home.channel_advice', 'home.channel_job', 'home.measure_wifi', 'home.reconnect_zigbee'],
+    'pools.create', 'pools.gateways', 'pools.settings'],
+  home: ['home.check_domain', 'home.set_cache', 'home.speedtest', 'home.test_uplink', 'home.backup_line', 'home.backup_line_limits',
+    'home.dhcp_prepare', 'home.dhcp_settings', 'home.dhcp_partners', 'home.dhcp_start', 'home.dhcp_take_over', 'home.house_settings', 'home.house_on', 'home.house_off', 'home.house_share_on', 'home.house_share_off',
+    'home.measure_wifi'],
 });
 let changeable = new Set(Object.values(CHANGES).flat());
 const mayChange = (id) => changeable.has(id);
@@ -40,9 +40,10 @@ const CLOSED = Object.freeze(Object.entries({
   peers: 'access_rules client_policy delete_impact keys traffic support_bundles all_support_bundles',
   network: 'wireguard egress dns',
   gateways: 'setup_info update_failure rekey discovered locations ssh_state ssh_key locate',
-  pools: 'migration_candidates',
-  home: 'cameras dhcp_events dhcp_suggest dns devices zigbee_map touchlink uplink_events wlan_guard wlan_events scan find_printers map_zigbee search_lamps open_for_alexa blink_lamp rename_device rename_sensor forget_device forget_sensor connect_smarthome alarm_seen profile_add profile_change profile_delete tv_rule tv_to_household tv_sign_out dhcp_fixed house_devices wlan_guard_device wlan_sensor pair_zigbee remove_zigbee plan_channel cancel_channel dns_page dns_page_end',
-  routes: 'access_rules sign_in guest_links create close remove_logo remove_background check_name set_sign_in remove_sign_in allow_devices add_times change_times remove_times end_guest_link end_guest_links refusal new_defaults accept_risk warn_again',
+  pools: 'migration_candidates dissolve',
+  home: 'clear_cache dhcp_stop cameras dhcp_events dhcp_suggest dns devices zigbee_map touchlink uplink_events wlan_guard wlan_events scan find_printers map_zigbee search_lamps open_for_alexa blink_lamp rename_device rename_sensor forget_device forget_sensor connect_smarthome alarm_seen profile_add profile_change profile_delete tv_rule tv_to_household tv_sign_out dhcp_fixed house_devices wlan_guard_device wlan_sensor pair_zigbee remove_zigbee plan_channel cancel_channel dns_page dns_page_end switch dns_switch dns_settings dns_standard dns_exceptions wlan_guard_switch radio_check radio_firmware channel_advice channel_job reconnect_zigbee',
+  hosts: 'delete',
+  routes: 'access_rules sign_in guest_links create close remove_logo remove_background check_name set_sign_in remove_sign_in allow_devices add_times change_times remove_times end_guest_link end_guest_links refusal new_defaults accept_risk warn_again delete',
   waf: 'status events bans suggestions',
   plugins: 'logs settings legacy storage_areas storage notices page_targets targets public_links contributions history',
   edge: 'gateways gateway logs mqtt_accounts plugin',

@@ -368,7 +368,7 @@ describe('the guided change of the channel', () => {
     // due, but the home alarm is armed now: dropped with a notice
     await admin('post', '/radio/zigbee/channel/change').send({ channel: 20, at: 'night', confirm: true }).expect(200);
     arm(true);
-    const due = Date.now() + 25 * 3600e3;
+    const due = zd.plannedChange(gw.peer.id).at + 1000;
     assert.equal(await zd.runPlanned(require('../src/services/gatewayFeatures').needGateway(gw.peer.id), due), 'skipped');
     const sk = lastActivity('zigbee_channel_skipped');
     assert.deepEqual([JSON.parse(sk.details).reason, JSON.parse(sk.details).channel], ['alarm_armed', 20]);
@@ -379,7 +379,7 @@ describe('the guided change of the channel', () => {
     arm(false);
     await admin('post', '/radio/zigbee/channel/change').send({ channel: 20, at: 'night', confirm: true }).expect(200);
     answers['/api/radio/zigbee/channel/change'] = { status: 202, body: { job: { id: 'job-2', state: 'running', from: 15, to: 20 } } };
-    assert.equal(await zd.runPlanned(require('../src/services/gatewayFeatures').needGateway(gw.peer.id), Date.now() + 25 * 3600e3), 'sent');
+    assert.equal(await zd.runPlanned(require('../src/services/gatewayFeatures').needGateway(gw.peer.id), zd.plannedChange(gw.peer.id).at + 1000), 'sent');
     assert.deepEqual(calls.find((c) => c.p === '/api/radio/zigbee/channel/change').body, { channel: 20 });
     assert.equal(JSON.parse(lastActivity('gateway_zigbee_channel_change').details).planned, true);
     // not due yet: nothing
@@ -395,7 +395,92 @@ describe('the guided change of the channel', () => {
       assert.equal(new Date(zd.nextNight(Date.parse('2026-12-17T12:00:00Z'))).toISOString(), '2026-12-18T03:00:00.000Z');
       assert.equal(new Date(zd.nextNight(Date.parse('2026-12-17T02:30:10Z'))).toISOString(), '2026-12-17T03:00:00.000Z');
       assert.equal(new Date(zd.nextNight(Date.parse('2026-12-17T03:00:00Z'))).toISOString(), '2026-12-18T03:00:00.000Z');
+      assert.equal(new Date(zd.nextNight(Date.parse('2026-12-17T02:44:59Z'))).toISOString(), '2026-12-17T03:00:00.000Z');
+      assert.equal(new Date(zd.nextNight(Date.parse('2026-12-17T02:45:00Z'))).toISOString(), '2026-12-18T03:00:00.000Z', 'just before: the next night');
+      // 03:00 by the clock on the wall, also in the nights the clocks are changed
+      const at = (zone, now) => { process.env.TZ = zone; return new Date(zd.nextNight(Date.parse(now))).toISOString(); };
+      assert.equal(at('Europe/Berlin', '2027-01-01T20:00:00Z'), '2027-01-02T02:00:00.000Z');
+      assert.equal(at('Europe/Berlin', '2027-03-27T21:00:00Z'), '2027-03-28T01:00:00.000Z', 'an hour less');
+      assert.equal(at('Europe/Berlin', '2027-03-28T00:30:00Z'), '2027-03-28T01:00:00.000Z', '01:30, half an hour before');
+      assert.equal(at('Europe/Berlin', '2027-10-30T20:00:00Z'), '2027-10-31T02:00:00.000Z', 'an hour more');
+      assert.equal(at('Europe/Berlin', '2027-10-31T00:30:00Z'), '2027-10-31T02:00:00.000Z', 'the first 02:30');
+      assert.equal(at('Europe/Berlin', '2027-10-31T01:30:00Z'), '2027-10-31T02:00:00.000Z', 'the second 02:30');
+      assert.equal(at('America/New_York', '2027-03-14T05:00:00Z'), '2027-03-14T07:00:00.000Z');
+      assert.equal(at('Asia/Kolkata', '2027-12-31T18:00:00Z'), '2027-12-31T21:30:00.000Z');
     } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+  });
+});
+
+describe('a planned change runs once, or not at all', () => {
+  const CHANGE = '/api/radio/zigbee/channel/change';
+  const STATUS = '/api/radio/zigbee/channel/status';
+  const run = (now) => zd.runPlanned(require('../src/services/gatewayFeatures').needGateway(gw.peer.id), now);
+  const sent = () => calls.filter((c) => c.p === CHANGE).length;
+  const why = () => JSON.parse(lastActivity('zigbee_channel_skipped').details).reason;
+  const key = () => JSON.parse(settingsGet('zigbee_channel_plan_' + gw.peer.id));
+  let at;
+  beforeEach(async () => {
+    arm(false); setTel(gw); settingsSet('zigbee_channel_plan_' + gw.peer.id, 'null'); settingsSet('zigbee_channel_job_' + gw.peer.id, 'null');
+    await admin('post', '/radio/zigbee/channel/change').send({ channel: 25, at: 'night', confirm: true }).expect(200);
+    at = zd.plannedChange(gw.peer.id).at; calls = [];
+  });
+
+  it('everything is looked at again: GateControl was off at 03:00, the channel is another one or the same already, the gateway is away', async () => {
+    const cases = [['late', () => {}, 31 * 60000], ['channel_changed', () => setTel(gw, { radio: radioTel({ channel: 20 }) })], ['same', () => setTel(gw, { radio: radioTel({ channel: 25 }) })],
+      ['gateway_unreachable', () => setTel(gw, { alive: 0 })], ['not_running', () => setTel(gw, { radio: radioTel({ state: 'error' }) })], ['firmware_update', () => setTel(gw, { radio: radioTel({ state: 'updating' }) })]];
+    const plan = settingsGet('zigbee_channel_plan_' + gw.peer.id);
+    for (const [reason, before, after = 1000] of cases) {
+      settingsSet('zigbee_channel_plan_' + gw.peer.id, plan); setTel(gw); before();
+      assert.equal(await run(at + after), 'skipped', reason);
+      assert.deepEqual([why(), sent(), key()], [reason, 0, null]);
+      for (const l of ['de', 'en']) assert.ok(require(`../src/i18n/${l}.json`)[`push.zigbee.reason.${reason}`], reason);
+    }
+  });
+
+  it('GateControl ended while it was sent, or the gateway did not answer: asked, never sent again', async () => {
+    // no answer: the gateway has it
+    assert.equal(await run(at + 1000), 'unsure');
+    assert.equal(sent(), 1);
+    assert.ok(key().sending);
+    assert.equal(zd.planned(gw.peer.id), null, 'nothing to call off any more');
+    assert.equal((await admin('post', '/radio/zigbee/channel/change').send({ channel: 20, at: 'night', confirm: true }).expect(409)).body.code, 'busy');
+    assert.equal(await run(at + 61000), 'unsure');
+    answers[STATUS] = { status: 200, body: { job: { id: 'job-7', state: 'running', step: 'switch', from: 15, to: 25, startedAt: new Date(at + 2000).toISOString() } } };
+    assert.equal(await run(at + 121000), 'sent');
+    assert.deepEqual([sent(), key(), JSON.parse(settingsGet('zigbee_channel_job_' + gw.peer.id)).id], [1, null, 'job-7']);
+    assert.equal(await run(at + 181000), null);
+  });
+
+  it('… it does not have it, only an old one, or stays silent: a notice, and the change is gone', async () => {
+    const plan = settingsGet('zigbee_channel_plan_' + gw.peer.id);
+    const lost = () => settingsSet('zigbee_channel_plan_' + gw.peer.id, JSON.stringify({ ...JSON.parse(plan), sending: at + 1000 }));
+    for (const job of [null, { id: 'job-1', state: 'done', from: 11, to: 25, startedAt: new Date(at - 86400000).toISOString() }, { id: 'job-2', state: 'done', from: 15, to: 20 }]) {
+      lost(); answers[STATUS] = { status: 200, body: { job } };
+      assert.equal(await run(at + 61000), 'failed');
+      assert.deepEqual([why(), key()], ['gateway_unreachable', null]);
+    }
+    lost(); answers = {};
+    assert.equal(await run(at + 20 * 60000), 'unsure');
+    assert.equal(await run(at + 40 * 60000), 'failed');
+    assert.deepEqual([why(), key(), sent()], ['unsure', null, 0]);
+  });
+
+  it('two at the same time send one', async () => {
+    let go;
+    answers[CHANGE] = () => new Promise((ok) => { go = () => ok({ status: 202, body: { job: { id: 'job-9', state: 'running', from: 15, to: 25 } } }); });
+    const first = run(at + 1000);
+    assert.equal(await run(at + 1000), null);
+    go();
+    assert.deepEqual([await first, sent()], ['sent', 1]);
+  });
+
+  it('nightOf: only the night somebody was shown, and never over another change', async () => {
+    const ask = (body) => admin('post', '/radio/zigbee/channel/change').send({ channel: 20, at: 'night', confirm: true, ...body });
+    assert.equal((await ask({ nightOf: new Date(at).toISOString() }).expect(409)).body.code, 'planned');
+    settingsSet('zigbee_channel_plan_' + gw.peer.id, 'null');
+    assert.equal((await ask({ nightOf: new Date(at - 86400000).toISOString() }).expect(409)).body.code, 'night_over');
+    assert.equal(key(), null);
+    await ask({ nightOf: new Date(at).toISOString() }).expect(200);
   });
 });
 
