@@ -54,6 +54,7 @@ before(async () => {
   require('../src/db/migrations').runMigrations();
   const db = require('../src/db/connection').getDb();
   db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, https_enabled) VALUES ('cloud.example.com', '127.0.0.1', 8081, 1, 1)").run();
+  db.prepare("INSERT OR REPLACE INTO mcp_cloud (id, domain, on_at) VALUES (1, 'mcp.example.com', ?)").run(Date.now());
   built = require('../src/services/caddyConfig').buildCaddyConfig();
   portalHost = require('../src/services/portalConfig').effectivePortalHost().host;
   if (!CADDY) return;
@@ -68,9 +69,10 @@ before(async () => {
     else if (l.writer.filename === '/data/caddy/access.log') l.writer.filename = ACCESS;
   }
   const routes = [
-    { match: [{ path: ['*/abort'] }], handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: `127.0.0.1:${upstream.address().port}` }] }] },
+    { match: [{ path: ['*/abort'] }, { header: { 'X-Abort': ['1'] } }], handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: `127.0.0.1:${upstream.address().port}` }] }] },
     { match: [{ path: ['*/fehler'] }], handle: [{ handler: 'error', error: 'kaputt', status_code: 500 }] },
     { match: [{ path: ['*/weiter'] }], handle: [{ handler: 'static_response', status_code: 302, headers: { Location: ['https://{http.request.host}{http.request.uri}'] } }] },
+    { match: [{ path: ['/mcp/*'] }], handle: [{ handler: 'static_response', status_code: 401, headers: { 'WWW-Authenticate': ['Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource{http.request.uri.path}"'] } }] },
     { match: [{ path: ['/.env'] }], handle: [{ handler: 'static_response', status_code: 404, headers: { 'X-Gc-Block': ['1'], 'X-Gc-App': ['1'] } }] },
     { handle: [{ handler: 'static_response', status_code: 200, body: 'ok' }] },
   ];
@@ -97,6 +99,38 @@ test('Verwaltung und Portal haben einen eigenen Protokollnamen, Dienste nicht; a
   assert.deepEqual(own.writer, access.writer);
 });
 
+test('echtes Caddy: Anmeldung des Cloud-Zugangs: weder state noch code noch die persönliche Adresse, auch nicht in Warnungen', { skip }, async () => {
+  const mine = 'abcdefghijklmnopqrstuvwxyz';
+  const ticket = `aut_${'0a1b2c3d'.repeat(3)}`;
+  const q = `client_id=https%3A%2F%2Fclaude.ai%2Fx&state=ANMELDUNG1&code_challenge=ANMELDUNG2&resource=https%3A%2F%2Fmcp.example.com%2Fmcp%2F${mine}`;
+  await get('gc.example.com', `/oauth/authorize?${q}`);
+  await get('gc.example.com', `/oauth/cloud/callback?code=ANMELDUNG3&state=ANMELDUNG4`);
+  await get('gc.example.com', `/login?returnTo=%2Fsettings%2Fmcp%2Fconnect%2F${ticket}`);
+  await get('gc.example.com', `/settings/mcp/connect/${ticket}`, { Referer: `https://gc.example.com/settings/mcp/connect/${ticket}` });
+  await get('mcp.example.com', `/mcp/${mine}?x=ANMELDUNG5`);
+  await get('mcp.example.com', `/.well-known/oauth-protected-resource/mcp/${mine}`);
+  // the answer breaks off: a warning of the reverse proxy, which names no host of GateControl's
+  const warnings = () => (read(DEFAULT).match(/aborting with incomplete response/g) || []).length;
+  const was = warnings();
+  for (const p of ['/oauth/authorize', '/OAuth/cloud/callback', '/login']) {
+    await get('gc.example.com', `${p}?returnTo=${ticket}&state=ANMELDUNG6`, { 'X-Abort': '1' });
+  }
+  await get('mcp.example.com', `/mcp/${mine}`, { 'X-Abort': '1' });
+  // a service of the person signs in its own way
+  await get('cloud.example.com', '/login?user=dienstanmeldung', { 'X-Abort': '1' });
+  assert.ok(await until(() => warnings() === was + 5));
+  const access = read(ACCESS);
+  const errors = read(DEFAULT);
+  for (const text of [access, errors]) {
+    assert.doesNotMatch(text, /ANMELDUNG/);
+    assert.ok(!text.includes(mine) && !text.includes(ticket));
+  }
+  assert.match(access, /"uri":"\/oauth\/authorize\?REDACTED"/);
+  assert.match(access, /"uri":"\/mcp\/REDACTED\?REDACTED"/);
+  assert.match(access, /oauth-protected-resource\/mcp\/REDACTED/);
+  assert.ok(access.includes('dienstanmeldung') && errors.includes('dienstanmeldung'));
+});
+
 test('die Wege unter /api/v1 im Filter sind die der Oberfläche', () => {
   const { OWN_API } = require('../src/services/caddyOwnLogs');
   const src = ['../src/routes/api/index.js', '../src/routes/index.js'].map((f) => fs.readFileSync(path.join(__dirname, f), 'utf8'));
@@ -107,6 +141,7 @@ test('die Wege unter /api/v1 im Filter sind die der Oberfläche', () => {
 
 test('echtes Caddy: eigene Adressen ohne Suchworte, Dienste ganz, und wer das Protokoll liest, kommt weiter damit zurecht', { skip }, async () => {
   const API = '/api/v1/portal/plugins/gatecontrol-mail/search';
+  const was = (read(DEFAULT).match(/aborting with incomplete response/g) || []).length;
   await get('gc.example.com', `${API}?q=GEHEIM1&f=%7B%22words%22%3A%5B%22GEHEIM2%22%5D%7D`, { Referer: 'https://gc.example.com/logs?q=GEHEIM3' });
   await get('GC.example.com:443', '/logs?q=GEHEIM4?GEHEIM5');
   await get(portalHost, '/auto?t=GEHEIM6');
@@ -123,7 +158,7 @@ test('echtes Caddy: eigene Adressen ohne Suchworte, Dienste ganz, und wer das Pr
   await get('cloud.example.com', '/x/abort?q=dienstabbruch');
   await get('cloud.example.com', '/ende');
   assert.ok(await until(() => read(ACCESS).includes('/ende')));
-  assert.ok(await until(() => (read(DEFAULT).match(/aborting with incomplete response/g) || []).length === 6));
+  assert.ok(await until(() => (read(DEFAULT).match(/aborting with incomplete response/g) || []).length === was + 6));
   const access = read(ACCESS);
   const errors = read(DEFAULT);
   assert.doesNotMatch(access + errors, /GEHEIM/);
@@ -134,7 +169,8 @@ test('echtes Caddy: eigene Adressen ohne Suchworte, Dienste ganz, und wer das Pr
 
   // every request once, each line whole
   const lines = access.trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(lines.filter((l) => l.request.host !== 'bereit.example.com').length, 17);
+  const before = lines.findIndex((l) => l.request.uri.startsWith(API));
+  assert.equal(lines.slice(before).length, 17);
   // the readers: the log pages and the export
   const log = require('../src/services/accessLog');
   const all = await log.entries();

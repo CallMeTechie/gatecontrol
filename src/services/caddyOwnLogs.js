@@ -13,7 +13,8 @@
 //   own        the same file access.log (Caddy opens a file once), its own encoder
 //   own_errors http.log.error of these hosts → stderr, as the default log
 // The warnings of http.handlers.reverse_proxy (an answer that broke off) carry no logger name per host. They are told apart by the
-// path: below /api/v1/ with a first part that GateControl has (OWN_API), /portal, /plugins and /logs — the ones with a search. Other
+// path: below /api/v1/ with a first part that GateControl has (OWN_API), /portal, /plugins and /logs — the ones with a search — and
+// the sign-in of an access from the cloud (/oauth/authorize, /oauth/cloud, /login?returnTo=: state, code, the person's address). Other
 // pages of the management keep their query there, and a service of the person with the very same path loses it.
 
 const NAME = 'gc_own';
@@ -26,6 +27,17 @@ const OWN_API = ['access', 'ai', 'assistant', 'caddy', 'client', 'cloud-accounts
   'storage-targets', 'support-bundles', 'system', 'tags', 'tls', 'tokens', 'users', 'waf', 'webhooks', 'wg'];
 const OWN_PATH = { regexp: `^(?i)(/+(?:api/+v1/+(?:${OWN_API.join('|')})|portal|plugins|logs)(?:/[^?]*)?)\\?.*$`, value: '$1?REDACTED' };
 
+// OAuth: /oauth/authorize (services/mcp/cloudSignIn.js), /oauth/cloud/start and /callback (routes/cloudOAuth.js), and where the first
+// of them sends the browser
+const OWN_SIGN_IN = { regexp: '^(?i)(/+oauth/+(?:authorize|cloud(?:/[^?]*)?)/*)\\?.*$', value: '$1?REDACTED' };
+const OWN_LOGIN = { regexp: '^(?i)(/+login/*)\\?(?:.*&)?returnTo=.*$', value: '$1?REDACTED' };
+// … and what stands in a path: the person's own address of that access (26 characters, whoever knows it finds the door) and the
+// ticket of a sign-in under way
+const SECRET_PATHS = [
+  { regexp: '/mcp/+[a-z2-7]{26}', value: '/mcp/REDACTED' },
+  { regexp: '/aut_[0-9a-f]{24}', value: '/REDACTED' },
+];
+
 const quote = (h) => h.replace(/[.\\+*?()|[\]{}^$]/g, '\\$&');
 const multi = (operations) => ({ filter: 'multi_regexp', operations });
 
@@ -37,15 +49,17 @@ const multi = (operations) => ({ filter: 'multi_regexp', operations });
 function apply(cfg, hosts) {
   const { logs } = cfg.logging;
   const own = [...new Set((hosts || []).map((h) => String(h || '').toLowerCase()).filter(Boolean))].sort();
-  const uriOps = logs.access.encoder.fields['request>uri'].operations;
+  const uriOps = [...logs.access.encoder.fields['request>uri'].operations, ...SECRET_PATHS];
+  logs.access.encoder.fields = { ...logs.access.encoder.fields, 'request>uri': multi(uriOps) };
   // the one-time links count in the container log as well
-  logs.default.encoder.fields = { ...logs.default.encoder.fields, 'request>uri': multi([...uriOps, OWN_PATH]) };
+  logs.default.encoder.fields = { ...logs.default.encoder.fields, 'request>uri': multi([...uriOps, OWN_PATH, OWN_SIGN_IN, OWN_LOGIN]) };
   const srv = cfg.apps.http.servers.srv0;
   if (!own.length || !srv) return;
 
   const strict = {
     ...logs.access.encoder,
-    fields: { ...logs.access.encoder.fields, 'request>uri': multi([...uriOps, QUERY]), 'request>headers>Referer': multi([QUERY]), 'resp_headers>Location': multi([QUERY]) },
+    fields: { ...logs.access.encoder.fields, 'request>uri': multi([...uriOps, QUERY]), 'request>headers>Referer': multi([...SECRET_PATHS, QUERY]), 'resp_headers>Location': multi([...SECRET_PATHS, QUERY]),
+      'resp_headers>Www-Authenticate': multi(SECRET_PATHS) },
   };
   logs.own = { ...logs.access, encoder: strict, include: [`http.log.access.${NAME}`] };
   logs.own_errors = { ...logs.default, encoder: strict, include: [`http.log.error.${NAME}`] };
