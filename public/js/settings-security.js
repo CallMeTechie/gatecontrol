@@ -105,7 +105,8 @@
     const src = Object.keys(b.sources || {}).map((s) => t('st.ipb.src_short.' + s)).join(', ');
     const tg = (b.targets || []).slice(0, 2).join(', ');
     const unk = b.unknownUsers && !b.unknownMain ? tp('st.ipb.detail_unknown', b.unknownUsers) : null;
-    return [src, unk, tg, t('st.ipb.since', { time: when(b.createdAt) })].filter(Boolean).join(' · ');
+    const top = (b.top || []).length ? t('st.ipb.detail_top', { list: b.top.map((x) => x.where + ' (' + num(x.n) + ')').join(', ') }) : null;
+    return [src, unk, top || tg, t('st.ipb.since', { time: when(b.createdAt) })].filter(Boolean).join(' · ');
   }
   function renderBans() {
     const box = $('ipb-bans');
@@ -174,6 +175,10 @@
     if (ipb.config.enabled && lists.length) parts.push(tp('st.ipb.status_lists', lists.length, { entries: num(entries) }));
     setStatus('ipsperre', parts.join(' · '));
   }
+  function lowThreshold() {
+    const n = parseInt($('ipb-threshold').value, 10);
+    $('ipb-threshold-low').hidden = !(n >= 3 && n < 10);
+  }
   function ipbValues() {
     const c = ipb.config;
     const v = {
@@ -198,6 +203,7 @@
   function wireIpb() {
     if (ipbWired) return;
     ipbWired = true;
+    $('ipb-threshold').addEventListener('input', lowThreshold);
     panel('ipb-ban-open', 'ipb-ban-add', async () => {
       const hours = $('ipb-ban-hours').value;
       const r = await call(window.api.post(IPB + '/bans', { ip: $('ipb-ban-ip').value.trim(), hours: hours ? Number(hours) : null, note: $('ipb-ban-note').value.trim() }));
@@ -231,7 +237,7 @@
   window.GCSettingsExt = window.GCSettingsExt || {};
   window.GCSettingsExt.ipsperre = {
     fills: true,
-    load() { wireIpb(); return reloadIpb(); },
+    load() { wireIpb(); return reloadIpb().then((v) => { setTimeout(lowThreshold, 0); return v; }); },
     groups: [{
       fields: ['ipb-enabled', 'ipb-threshold', 'ipb-window', 'ipb-unknown', 'ipb-notify'].concat(SOURCES.map((s) => 'ipb-src-' + s), LISTS.map((l) => 'ipb-list-' + l)),
       map: { enabled: 'ipb-enabled', threshold: 'ipb-threshold', window_min: 'ipb-window', unknown_user_weight: 'ipb-unknown', notify: 'ipb-notify', sources: 'ipb-src-login', lists: 'ipb-list-drop' },

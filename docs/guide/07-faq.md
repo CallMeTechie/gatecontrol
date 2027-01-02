@@ -310,7 +310,7 @@ is often an attack.
 
 At most one line per kind and 5 minutes reaches the log; `repeated` says how
 many came since the last line. Invalid JSON and unknown encodings count for
-the IP block (source “Probing unknown paths”) like a 404 of an unknown path: every ten from
+the IP block (source “Probing unknown paths”) too: every ten from
 one address are one failure. Own addresses, the VPN and the “never block”
 list never count. If the line comes from one of your apps or a gateway, the
 fault is there – copy the line into a ticket.
@@ -324,6 +324,25 @@ fault is there – copy the line into a ticket.
   or port 80 is closed. The server retries by itself.
 
 In detail: [INSTALL.md §9](../../INSTALL.md#9-troubleshooting).
+
+### The IP block locked me out myself. Why?
+
+**Settings › Security › IP block** shows the reason under the addresses blocked
+right now, and so does the log; for “Probing unknown paths” also the five most
+frequent names and paths (without the query, ids replaced by “…”). While the
+block lasts you reach GateControl through the VPN and lift it there. Short
+blocks end by themselves after 10 minutes.
+
+What counts as probing: typical probe paths such as `/.env` at once, otherwise
+every ten **different** paths that do not exist. The same path counts only once
+within the time window. Not counted is what signed-in people and devices ask
+for, what services answer with 404 themselves (missing pictures) and what
+browsers and mail programs ask for on their own (`favicon.ico`, `autodiscover`).
+
+Gateways and apps with valid access reach GateControl from a blocked address
+too. Signing in, pairing and redeeming codes does not work from there. When an
+administrator signed in from the address within the last 7 days, even a short
+block sends a notification.
 
 ### Failed login with a stranger's e-mail address in the log
 
@@ -432,6 +451,23 @@ connected accounts of your users afterwards.
 
 **Check:** under “Local backup files” the newest backup has no ⚠; for the
 off-site target “Test restore” reports no warning.
+
+### “There are files on the storage target already”
+
+When the folder of an area has files GateControl does not know, it asks you
+before anybody sees them. You only learn how many there are, how large they
+are and the date of the newest one.
+
+- **Take the files over:** they appear in the area. Everybody with access to
+  it sees them.
+- **Put them aside and start empty:** the folder gets another name on the
+  storage target, with today's date. Nothing is deleted. You find the name
+  below the area afterwards.
+
+When an area says “Waits for your decision”, GateControl found the files only
+later, for example after an older backup was restored or because the NAS was
+off. New files stay on the server until you decide, so keep an eye on its free
+space.
 
 ### “Files are missing” at a storage target
 

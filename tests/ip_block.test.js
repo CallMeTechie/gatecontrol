@@ -140,8 +140,14 @@ test('block file: exceptions first, bans, lists; Caddy route only with the match
   const route = ipBlock.caddyRoute();
   assert.equal(route['@id'], 'gc_ip_block');
   assert.equal(route.match[0].gc_ipblock.file, ipBlock.blockFile());
-  assert.deepEqual(route.match[0].not, [{ path: ['/.well-known/acme-challenge/*'] }]);
-  assert.equal(route.handle[0].status_code, 403);
+  const own = new URL(require('../config/default').app.baseUrl).hostname;
+  assert.deepEqual(route.match[0].not, [{ path: ['/.well-known/acme-challenge/*'] }, { host: [own], path: ['/api/v1/gateway/*', '/api/v1/client/*'] }]);
+  assert.equal(route.handle[1].status_code, 403);
+  const api = route.handle[0].routes[0];
+  assert.deepEqual(api.match, [{ path: ['/api/*'] }]);
+  assert.equal(api.handle[0].status_code, 503, 'an app must not take it for a refused access');
+  assert.deepEqual(JSON.parse(api.handle[0].body), { ok: false, error: 'address_blocked', code: 'address_blocked' });
+  assert.deepEqual(api.handle[0].headers['Retry-After'], ['300']);
   assert.deepEqual(ipBlock.l4Ranges(), ['185.220.100.23/32']);
   ipBlock._resetForTest({ blockFile: ipBlock.blockFile(), engine: false });
   assert.equal(ipBlock.caddyRoute(), null, 'no matcher in Caddy → no route');

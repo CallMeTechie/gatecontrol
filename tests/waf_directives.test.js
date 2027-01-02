@@ -202,15 +202,16 @@ describe('caddyConfig: waf handler', () => {
   });
 
   it('WAF in use: its logger is kept out of Caddy\'s default log (matched data would land in the container log)', () => {
+    const OWN_ERRORS = 'http.log.error.gc_own'; // errors of GateControl's own hosts have a log of their own (caddyOwnLogs.js)
     waf._setEngineForTest(true);
     const on = buildCaddyConfig([httpRoute({ waf_enabled: 1, waf_mode: 'detect' })]);
-    assert.deepEqual(on.logging.logs.default.exclude, ['http.log.access', 'http.handlers.waf']);
+    assert.deepEqual(on.logging.logs.default.exclude.filter((x) => x !== OWN_ERRORS), ['http.log.access', 'http.handlers.waf']);
     assert.ok(on.logging.logs.access && on.logging.logs.tls, 'access and tls logs untouched');
     const off = buildCaddyConfig([httpRoute({})]);
-    assert.deepEqual(off.logging.logs.default.exclude, ['http.log.access'], 'without WAF only the access lines are excluded');
+    assert.deepEqual(off.logging.logs.default.exclude.filter((x) => x !== OWN_ERRORS), ['http.log.access'], 'without WAF only the access lines are excluded');
     waf._setEngineForTest(false);
     const noEngine = buildCaddyConfig([httpRoute({ waf_enabled: 1 })]);
-    assert.deepEqual(noEngine.logging.logs.default.exclude, ['http.log.access'], 'no handler emitted → no WAF exclusion');
+    assert.deepEqual(noEngine.logging.logs.default.exclude.filter((x) => x !== OWN_ERRORS), ['http.log.access'], 'no handler emitted → no WAF exclusion');
   });
 
   it('forward-auth chain: waf after request_body and before reverse_proxy', () => {

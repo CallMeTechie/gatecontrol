@@ -430,6 +430,8 @@ chmod 600 "$BACKUP"   # contains secrets — protect accordingly
 
 The resulting archive is self-contained and can restore the entire installation. Store it encrypted or on an access-controlled volume.
 
+It also holds the logs (`data/caddy/access.log`, `data/logs/`) with addresses of and requests to your services; older lines hold search words of GateControl too. The backups GateControl makes itself hold no log files.
+
 ### In-UI backup
 
 Settings → Backups → **Download configuration**. This produces a portable JSON file with peers, routes, route auth configs, ACL rules, settings, webhooks, and encrypted keys. The backup contains all accounts, so GateControl asks “Is it you?” before every download (passkey or 2FA code, the password without either). Restore under Settings → **Danger zone** — works across GateControl instances as long as the encryption key is the same (or you are restoring onto the same instance).

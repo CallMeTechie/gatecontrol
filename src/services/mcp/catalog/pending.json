@@ -136,6 +136,7 @@
  "PUT /plugins/:id/media/areas/:area",
  "POST /plugins/:id/media/areas/:area/check",
  "POST /plugins/:id/media/areas/:area/confirm-removals",
+ "POST /plugins/:id/media/areas/:area/found",
  "POST /plugins/:id/media/areas/:area/scan",
  "PUT /plugins/:id/media/settings",
  "POST /plugins/:id/notices/:notice/ack",

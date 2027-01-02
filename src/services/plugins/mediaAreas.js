@@ -74,6 +74,7 @@ const crypto = require('node:crypto');
 const { Readable } = require('node:stream');
 const logger = require('../../utils/logger');
 const { slicer, walkRowids } = require('../../utils/slice');
+const found = require('./mediaFound');
 
 const AREA_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const FORMS = ['blocks', 'files'];
@@ -282,7 +283,7 @@ function info(pluginId, area, { admin = false, pre = null } = {}) {
     error: retired ? 'retired' : failing ? failing.lastError : (lastErr ? lastErr.push_error : null),
     // on this server and in blocks every file is sealed; readable files are plain on the target
     encrypted: form === 'blocks', free: freeOf(eff), sealed: !!a.sealed,
-    ...(admin ? { check: require('./mediaCheck').view(a) } : {}),
+    ...(admin ? { ...found.view(a), check: require('./mediaCheck').view(a) } : {}),
     scan: form === 'files' ? { at: a.scanned_at || null, error: a.scan_error || null, stats: parseStats(a.scan_stats) } : null,
   };
 }
@@ -316,7 +317,7 @@ async function list(pluginId, opts = {}) {
  * 'blocks'; unset: the area's form when it already is on a folder / NAS,
  * else 'files'). Files move in the background; an empty area changes at once.
  */
-function setTarget(pluginId, area, targetId, { form, internal = false } = {}) {
+function planTarget(pluginId, area, targetId, { form, internal = false } = {}) {
   const a = rowOf(pluginId, area);
   if (!a) throw new AreaError('not_found', 'no such area', 404);
   const tid = targetId == null ? null : Number(targetId);
@@ -333,9 +334,17 @@ function setTarget(pluginId, area, targetId, { form, internal = false } = {}) {
   } else {
     f = form || (filesCapable(effectiveTarget(a)) ? a.form : 'files');
   }
-  if (effectiveTarget(a) === tid && a.form === f) return info(pluginId, area, { admin: true });
+  if (effectiveTarget(a) === tid && a.form === f) return { a, tid, f, same: true, asks: false };
   // nothing new goes to a retired target (calling off a move away from it is fine)
   if (!internal && tid != null && retiredAt(tid) && (tid !== a.target_id || effectiveTarget(a) === tid)) throw new AreaError('retired', 'the storage target is retired', 409);
+  // readable files at a place where the area has not been like that: what lies there would appear in it (mediaFound.js)
+  return { a, tid, f, same: false, asks: f === 'files' && !(a.target_id === tid && a.form === 'files' && found.originSettled(a)) };
+}
+
+/** look, found: what mediaFound.js knows about the place; without it the worker looks before anything goes there. */
+function setTarget(pluginId, area, targetId, { form, internal = false, look = null, found: shown = null } = {}) {
+  const { a: was, tid, f, same, asks } = planTarget(pluginId, area, targetId, { form, internal });
+  if (same) return info(pluginId, area, { admin: true });
   const empty = !db().prepare('SELECT 1 FROM plugin_media WHERE plugin = ? AND area = ? LIMIT 1').get(pluginId, area);
   if (empty) {
     db().prepare("UPDATE plugin_media_areas SET target_id = ?, form = ?, moving = 0, moving_to = NULL, updated_at = datetime('now') WHERE plugin = ? AND area = ?")
@@ -344,6 +353,8 @@ function setTarget(pluginId, area, targetId, { form, internal = false } = {}) {
     // files already where they belong count as moved at once (back to where they were, …)
     db().prepare("UPDATE plugin_media_areas SET moving = 1, moving_to = ?, form = ?, updated_at = datetime('now') WHERE plugin = ? AND area = ?").run(tid, f, pluginId, area);
   }
+  db().prepare('UPDATE plugin_media_areas SET look = ?, look_at = ?, found = ?, origin_ok = ? WHERE plugin = ? AND area = ?')
+    .run(asks ? (look == null ? found.LOOK.FIRST : look) : found.LOOK.NONE, nowIso(), shown ? JSON.stringify(shown) : null, found.originSettled(was) ? 1 : 0, pluginId, area);
   syncWantKeys(pluginId, area);
   kick();
   return info(pluginId, area, { admin: true });
@@ -538,7 +549,7 @@ function copyCheck(plugin, plan, bytes) {
  */
 async function copyOnTarget(r, a, n) {
   const want = effectiveTarget(a);
-  if (want == null || r.target_id == null || r.target_id !== want || !r.remote_key || r.stored_form !== a.form || !healthy(want)) return null;
+  if (want == null || found.held(rowOf(a.plugin, a.area)) || r.target_id == null || r.target_id !== want || !r.remote_key || r.stored_form !== a.form || !healthy(want)) return null;
   let d;
   try { d = await driverFor(want); } catch { return null; }
   if (typeof d.copy !== 'function' || (a.form === 'files' && !d.files)) return null;
@@ -1014,6 +1025,7 @@ async function processGone(deadline) {
   const seen = new Map();
   seen.since = Date.now();
   const due = db().prepare(`SELECT * FROM plugin_media_gone WHERE parked IS NULL AND next_at <= ? AND target_id NOT IN ${RETIRED_SQL} ORDER BY id LIMIT 50`).all(nowIso());
+  const waiting = db().prepare(`SELECT * FROM plugin_media_areas a WHERE ${found.HELD_SQL}`).all();
   for (const g of due) {
     if (Date.now() > deadline) return;
     if (!targets().rowOf(g.target_id)) { db().prepare('DELETE FROM plugin_media_gone WHERE id = ?').run(g.id); continue; }
@@ -1023,6 +1035,8 @@ async function processGone(deadline) {
       continue;
     }
     if (!healthy(g.target_id)) continue;
+    // its area waits for a decision about what lies there: nothing changes there
+    if (waiting.some((a) => effectiveTarget(a) === g.target_id && g.remote_key.startsWith(`${rootOf(a.plugin, a.area)}/`))) continue;
     try {
       if (!(await removeOld(g, seen))) { later.run(g.attempts + 1, new Date(Date.now() + retryMs(g.attempts + 1)).toISOString(), g.id); continue; }
       db().prepare('DELETE FROM plugin_media_gone WHERE id = ?').run(g.id);
@@ -1106,7 +1120,7 @@ async function transfer(r, want, form) {
   if (form === 'files' && await d.head(wantKey)) {
     // somebody put a file there on the target: the next scan takes it in (as a conflict copy)
     requestScan(r.plugin, r.area);
-    throw storageError('exists', 'a file of the same name is on the target');
+    await outOfTheWay(r, d, want);
   }
   const src = form === 'files' ? plainSource(cur) : sealedSource(cur);
   await d.put(wantKey, src);
@@ -1125,6 +1139,28 @@ async function transfer(r, want, form) {
   if (!ok.changes) { gone(want, wantKey); return; } // deleted, moved or changed meanwhile: the copy goes again
   if (from != null && (from !== want || fromKey !== wantKey)) gone(from, fromKey);
   noteSuccess(want);
+}
+
+/**
+ * A file lies where `r` belongs. An area that is already there leaves it to its scan (processTransfers). One that is still moving is not
+ * scanned yet: what was decided to be taken in gets the name of a conflict copy; what shows up only now is asked about first.
+ */
+async function outOfTheWay(r, d, want) {
+  const a = rowOf(r.plugin, r.area);
+  const exists = () => storageError('exists', 'a file of the same name is on the target');
+  const root = `${rootOf(r.plugin, r.area)}/`;
+  if (!a || !a.moving || typeof d.move !== 'function' || r.want_key.startsWith(`${root}${HIDDEN}/`)) throw exists();
+  if (a.look === found.LOOK.SCAN) {
+    db().prepare('UPDATE plugin_media_areas SET look = ? WHERE plugin = ? AND area = ? AND look = ?').run(found.LOOK.FIRST, a.plugin, a.area, found.LOOK.SCAN);
+    throw exists();
+  }
+  // only what was decided to be taken in, never an area from before this, and never a file of ours: noted at whatever target
+  if (a.look !== found.LOOK.TAKEN) throw exists();
+  const mine = db().prepare('SELECT 1 FROM plugin_media WHERE target_id = ? AND remote_key = ? LIMIT 1');
+  if (db().prepare('SELECT id FROM storage_targets').all().some((t) => mine.get(t.id, r.want_key))) throw exists();
+  const h = await d.head(r.want_key);
+  if (r.target_id != null && r.remote_key === r.want_key && h && h.size === r.bytes) throw exists();
+  await d.move(r.want_key, root + conflictPath(r.want_key.slice(root.length)));
 }
 
 /**
@@ -1174,7 +1210,7 @@ function maxRowid() { return db().prepare('SELECT COALESCE(MAX(rowid), 0) AS m F
  */
 async function pendingTransfers(max = TRANSFERS_MAX, here = false) {
   const q = db().prepare(`SELECT pm.*, ${WANT_SQL} AS want, a.form AS want_form FROM ${JOIN_SQL}
-    WHERE pm.rowid > ? AND pm.rowid <= ? AND pm.ref_count > 0 AND NOT ${IN_PLACE_SQL} ORDER BY pm.rowid`);
+    WHERE pm.rowid > ? AND pm.rowid <= ? AND pm.ref_count > 0 AND NOT ${IN_PLACE_SQL} AND (${WANT_SQL} IS NULL OR NOT ${found.HELD_SQL}) ORDER BY pm.rowid`);
   // per candidate only (SQLite would look these up for every file of the range)
   const taken = db().prepare('SELECT 1 FROM plugin_media WHERE target_id IS ? AND remote_key = ? AND id <> ? LIMIT 1');
   const dying = db().prepare('SELECT 1 FROM plugin_media_gone WHERE target_id IS ? AND remote_key = ? LIMIT 1');
@@ -1219,7 +1255,7 @@ async function processTransfers(deadline, here = false) {
     n++;
     await s.pause();
     const want = r.want == null ? null : r.want;
-    if (want != null && !healthy(want)) continue;
+    if (want != null && (!healthy(want) || found.held(rowOf(r.plugin, r.area)))) continue;
     // a readable copy on a target (form 'files') only of a file the virus scan let through
     if (want != null && r.want_form === 'files' && (r.scan_blocked || r.scan_state === 'pending')) continue;
     if (r.local === 0 && r.target_id != null && !healthy(r.target_id)) continue;
@@ -1510,7 +1546,7 @@ const SCAN_COLS = 'id, plugin, area, path, version_of, name, mime, owner_user_id
 
 async function doScan(pluginId, area) {
   const a = rowOf(pluginId, area);
-  if (!a || a.form !== 'files' || a.target_id == null || a.moving || retiredAt(a.target_id)) return null;
+  if (!a || a.form !== 'files' || a.target_id == null || a.moving || found.held(a) || retiredAt(a.target_id)) return null;
   const setScan = (error, stats) => db().prepare(`UPDATE plugin_media_areas SET scanned_at = ?, scan_error = ?, scan_stats = ?
     WHERE plugin = ? AND area = ?`).run(nowIso(), error, stats ? JSON.stringify(stats) : a.scan_stats, pluginId, area);
   let d;
@@ -1587,6 +1623,7 @@ async function doScan(pluginId, area) {
     }
     added.push([e, rel]);
   }
+  if (a.look === found.LOOK.SCAN && await found.atFirstScan(a, added)) return null;
   // one transaction per slice instead of a commit per file
   const setMtime = db().prepare('UPDATE plugin_media SET remote_mtime = ? WHERE id = ?');
   await sl.yieldNow();
@@ -1668,6 +1705,9 @@ async function doScan(pluginId, area) {
   // files are still missing since the target failed: the next scan asks as well
   if (outage && stats.missing) stats.outage = true;
   setScan(error, stats);
+  // it is the right place once a file of the area is there: an empty folder may be the one a disk is still to be mounted on
+  if (a.look === found.LOOK.TAKEN) db().prepare('UPDATE plugin_media_areas SET look = 0 WHERE plugin = ? AND area = ? AND look = ?').run(pluginId, area, found.LOOK.TAKEN);
+  if (a.look === found.LOOK.SCAN && (seen.size || stats.added)) db().prepare('UPDATE plugin_media_areas SET look = 0 WHERE plugin = ? AND area = ? AND look = ?').run(pluginId, area, found.LOOK.SCAN);
   db().prepare('DELETE FROM plugin_media_changes WHERE at < ?').run(new Date(Date.now() - CHANGES_KEEP_MS).toISOString());
   if (out.length) {
     const seq = out[out.length - 1].seq;
@@ -1698,7 +1738,7 @@ function changes(pluginId, area, { since = 0, limit = 500, lost = false } = {}) 
 
 /** Areas due for a scan (form 'files', on a target, not moving, healthy, last scan ≥ 15 min ago). */
 function scansDue(now = Date.now()) {
-  const due = db().prepare("SELECT plugin, area, target_id, scanned_at FROM plugin_media_areas WHERE form = 'files' AND target_id IS NOT NULL AND moving = 0").all();
+  const due = db().prepare(`SELECT plugin, area, target_id, scanned_at FROM plugin_media_areas a WHERE form = 'files' AND target_id IS NOT NULL AND moving = 0 AND NOT ${found.HELD_SQL}`).all();
   return due.filter((a) => healthy(a.target_id, now) && (!a.scanned_at || now - Date.parse(a.scanned_at) >= SCAN_EVERY_MS));
 }
 
@@ -1706,9 +1746,9 @@ let scanRun = null;
 /** Start the due scans one after another in the background (never awaited by tick). */
 function startScans() {
   if (scanRun) return;
-  const due = scansDue();
   scanRun = (async () => {
-    for (const a of due) {
+    await found.run();
+    for (const a of scansDue()) {
       try { await require('../../utils/loopStall').withTask('plugins.mediaAreas.scan', () => scanArea(a.plugin, a.area)); } catch (e) { logger.warn({ plugin: a.plugin, area: a.area, err: e.message }, 'plugin media areas: scan failed'); }
     }
     await require('./mediaCheck').run();
@@ -1943,7 +1983,8 @@ async function removeForGood(id, { name, to = null, filesGone = false, copiesGon
       const next = a.target_id !== row.id ? a.target_id : (a.moving && a.moving_to !== row.id && a.moving_to != null && !retiredAt(a.moving_to) ? a.moving_to : place);
       const form = a.sealed || !filesCapable(next) ? 'blocks' : a.form;
       db().prepare(`UPDATE plugin_media_areas SET target_id = ?, form = ?, moving = 0, moving_to = NULL, scan_error = NULL, scan_stats = NULL, scanned_at = NULL,
-        confirm_removals = 0, updated_at = datetime('now') WHERE plugin = ? AND area = ?`).run(next, form, a.plugin, a.area);
+        confirm_removals = 0, look = ?, look_at = ?, found = NULL, updated_at = datetime('now') WHERE plugin = ? AND area = ?`)
+        .run(next, form, form !== 'files' || (next === a.target_id && found.originSettled(a)) ? found.LOOK.NONE : next !== a.target_id && next === a.moving_to ? a.look : found.LOOK.FIRST, a.look_at || nowIso(), a.plugin, a.area);
       syncWantKeys(a.plugin, a.area);
     }
     keepParked(row.id);
@@ -2046,6 +2087,7 @@ async function removeStep(id) {
         if (!now || now.target_id !== id) continue; // deleted meanwhile
         // its bytes came back while we looked, or are coming: the next run
         if (now.local !== r.local || fetching.has(r.id) || wholeHereSync(r)) continue;
+        require('./mediaCheck').keepName(r); // for whoever it belonged to
         media().forget(r.plugin, r.id);
         lost++;
         if (r.area == null || r.ref_count < 1) continue;
@@ -2064,6 +2106,7 @@ async function removeStep(id) {
     }
     await new Promise((r) => setImmediate(r));
   }
+  try { require('./mediaCheck').tellKept(); } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: owners of lost files not told'); }
   const row = targets().rowOf(id);
   if (!row) return;
   // the pass went through: an earlier stop is over
@@ -2087,12 +2130,29 @@ async function removeStep(id) {
   kick();
 }
 
-/** The files that are only on target `id`, in rowid pages: onRows([{ plugin, area, label, path, version, bytes, created_at, sha256 }]). */
-async function lostFiles(id, onRows) {
-  const q = db().prepare(`SELECT pm.plugin, a.label, pm.area, COALESCE(pm.path, pm.version_of, pm.name) AS path, pm.version_at AS version, pm.bytes, pm.created_at, pm.sha256
-    FROM plugin_media pm LEFT JOIN plugin_media_areas a ON a.plugin = pm.plugin AND a.area = pm.area
-    WHERE pm.rowid > ? AND pm.rowid <= ? AND pm.target_id = ? AND pm.local = 0 ORDER BY pm.rowid`);
-  await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => q.all(lo, hi, Number(id)), async (list) => { if (list.length) await onRows(list); });
+/**
+ * What is only at target `id`, for the list of the administrator `viewer`: of every area and person how many and how large, names only of their
+ * own files (mediaCheck.js lost). onRows gets { plugin, label, person, count, bytes } first, then { plugin, label, path, version, bytes, created_at, sha256 }.
+ */
+async function lostFiles(id, viewer, onRows) {
+  const tid = Number(id);
+  const JOIN = 'FROM plugin_media pm LEFT JOIN plugin_media_areas a ON a.plugin = pm.plugin AND a.area = pm.area WHERE pm.rowid > ? AND pm.rowid <= ? AND pm.target_id = ? AND pm.local = 0';
+  const sum = db().prepare(`SELECT pm.plugin, pm.area, a.label, pm.owner_user_id AS owner, COUNT(*) AS n, SUM(pm.bytes) AS b ${JOIN} GROUP BY pm.plugin, pm.area, pm.owner_user_id`);
+  const sums = new Map();
+  await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => sum.all(lo, hi, tid), (list) => {
+    for (const r of list) {
+      const k = JSON.stringify([r.plugin, r.area, r.owner]);
+      const x = sums.get(k) || { ...r, n: 0, b: 0 };
+      x.n += r.n; x.b += r.b;
+      sums.set(k, x);
+    }
+  });
+  const nameOf = db().prepare("SELECT COALESCE(NULLIF(display_name, ''), username) AS name FROM users WHERE id = ?").pluck();
+  if (sums.size) await onRows([...sums.values()].map((x) => ({ plugin: x.plugin, label: x.label || x.area, person: x.owner == null ? null : nameOf.get(x.owner) || null, count: x.n, bytes: x.b })));
+  if (!Number.isSafeInteger(viewer)) return;
+  const own = db().prepare(`SELECT pm.plugin, a.label, pm.area, COALESCE(pm.path, pm.version_of, pm.name) AS path, pm.version_at AS version, pm.bytes, pm.created_at, pm.sha256
+    ${JOIN} AND pm.owner_user_id = ? AND COALESCE(a.sealed, 0) = 0 ORDER BY pm.rowid`);
+  await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => own.all(lo, hi, tid, viewer), async (list) => { if (list.length) await onRows(list); });
 }
 
 /** The bytes of `r` cannot be read: no copy here, and its target is retired. */
@@ -2179,16 +2239,18 @@ function importAreas(pluginId, data) {
   if (!data || typeof data !== 'object') return 0;
   const { decrypt } = require('../../utils/crypto');
   const M = media();
-  const insA = db().prepare(`INSERT OR REPLACE INTO plugin_media_areas (plugin, area, label, target_id, form, moving, moving_to, quota_bytes, admin_quota_bytes)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insA = db().prepare(`INSERT OR REPLACE INTO plugin_media_areas (plugin, area, label, target_id, form, moving, moving_to, quota_bytes, admin_quota_bytes, look, look_at, origin_ok)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`);
   const int = (v) => (Number.isSafeInteger(v) ? v : null);
   const optPath = (v) => { try { return cleanPath(v); } catch { return null; } };
   for (const a of Array.isArray(data.areas) ? data.areas : []) {
     if (!a || !AREA_RE.test(String(a.area))) continue;
     const tid = int(a.target_id);
     const target = tid != null && targets().rowOf(tid) ? tid : null;
-    insA.run(pluginId, a.area, cleanLabel(a.label, a.area), target, target != null && a.form === 'files' && filesCapable(target) ? 'files' : 'blocks',
-      a.moving ? 1 : 0, int(a.moving_to), int(a.quota_bytes), int(a.admin_quota_bytes));
+    const form = target != null && a.form === 'files' && filesCapable(target) ? 'files' : 'blocks';
+    // what came to the target after the backup is not known here: asked about, never taken in by itself
+    insA.run(pluginId, a.area, cleanLabel(a.label, a.area), target, form,
+      a.moving ? 1 : 0, int(a.moving_to), int(a.quota_bytes), int(a.admin_quota_bytes), form === 'files' ? found.LOOK.FIRST : found.LOOK.NONE, nowIso());
   }
   let n = 0;
   for (const e of Array.isArray(data.files) ? data.files : []) {
@@ -2222,9 +2284,10 @@ function importAreas(pluginId, data) {
 
 module.exports = {
   AreaError, AREA_RE, FORMS, CACHE_SETTING, CACHE_DEFAULT, CACHE_MIN, CACHE_MAX, ALERT_AFTER_MS, SCAN_SETTLE_MS, MASS_MIN,
+  HIDDEN, rootOf, planTarget, driverFor, isTargetError, storageError, targetLabel,
   declared, rowOf, rows, ensure, remove, info, list, setTarget, setAdminQuota, confirmRemovals, effectiveTarget, cleanPath, claimInto, move, version, stateOf,
   wantKeyOf, versionName, conflictPath, mimeOf, copyPlan, copyCheck, copyOnTarget, keepCopy, dropCopy, ORPHAN_GRACE_MS,
-  usable, rootOf, driverFor, isTargetError, noteFailure, sizeThere, wholeHere, targetLabel, filesCapable,
+  usable, sizeThere, wholeHere, filesCapable,
   ensureLocal, readRemote, touch, gone, kick, tick, start, stop, transfer, evict, cacheLimit, setCacheLimit, cacheStats, capacityCheck,
   scanArea, changes, requestScan, scansDue,
   removeAllOf, usageProvider, exportAreas, importAreas, healthy, noteFailure, noteSuccess,

@@ -1,6 +1,6 @@
 'use strict';
 
-const { APP_SOCKET, PROBE_SOCKET, SENDER, PORTAL_PEER } = require('../utils/doors');
+const { APP_SOCKET, PROBE_SOCKET, SENDER, PORTAL_PEER, CLOUD } = require('../utils/doors');
 
 /**
  * Upstream block for every reverse_proxy that targets the local Node app
@@ -65,7 +65,7 @@ function appProxy(more = {}, { portal = false, set = {}, port } = {}) {
     headers: {
       request: {
         set: { ...set, 'X-Forwarded-Host': ['{http.request.hostport}'], [SENDER]: [REMOTE], ...(portal ? { [PORTAL_PEER]: [REMOTE] } : {}) },
-        delete: [...(portal ? [] : [PORTAL_PEER]), ...['X-Route-Domain', 'X-Forwarded-Method', 'X-Forwarded-Uri'].filter((h) => !(h in set))],
+        delete: [...(portal ? [] : [PORTAL_PEER]), ...[CLOUD, 'X-Route-Domain', 'X-Forwarded-Method', 'X-Forwarded-Uri'].filter((h) => !(h in set))],
       },
     },
   };

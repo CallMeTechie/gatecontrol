@@ -43,6 +43,12 @@ function register(httpServer, pathname, handler) {
 function dispatch(routes, req, socket, head) {
   const handler = routes.get(pathnameOf(req));
   if (!handler) return; // not ours — unchanged behaviour
+  const ipBlock = require('../services/ipBlock');
+  if (!ipBlock.mayUpgrade(req)) {
+    const { retryS, body } = ipBlock.API_BLOCKED;
+    try { socket.end(`HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nRetry-After: ${retryS}\r\nX-Gc-Block: 1\r\nConnection: close\r\n\r\n${body}`); } catch { /* gone */ }
+    return;
+  }
   try {
     handler(req, socket, head);
   } catch (e) {

@@ -69,6 +69,7 @@ test('generated config with gc_waf_bans and the trusted bypass passes `caddy val
   assert.equal((hs.match(/"handler":"waf"/g) || []).length, 2);
   assert.equal((hs.match(/id:9003/g) || []).length, 2);
   cfg.logging.logs.access.writer.filename = path.join(tmp, 'caddy', 'access.log');
+  if (cfg.logging.logs.own) cfg.logging.logs.own.writer.filename = cfg.logging.logs.access.writer.filename;
   const file = path.join(tmp, 'caddy.json');
   fs.writeFileSync(file, JSON.stringify(cfg));
   const res = spawnSync(CADDY, ['validate', '--config', file], {

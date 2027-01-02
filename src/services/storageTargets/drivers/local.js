@@ -91,12 +91,18 @@ function create(cfg) {
     }
   }
 
+  /** The folder `from` under another name; never over something that is there (`exists`). */
+  const moveFolder = move;
+
   /**
    * Every file below `prefix` (recursive) → [{ key, size, mtime }]; [] with `none` when the folder is missing. What cannot be read is an
    * error, never left out: what a list does not name counts as not there.
+   * max, within (ms): then it stops and `more` of the list says so — only to show how many there are (plugins/mediaFound.js), never to compare.
    */
-  async function list(prefix) {
+  async function list(prefix, { max = Infinity, within = Infinity } = {}) {
     const out = [];
+    const end = Date.now() + within;
+    const enough = () => { if (out.length >= max || Date.now() > end) out.more = true; return out.more; };
     const base = String(prefix || '').replace(/^\/+|\/+$/g, '');
     const walk = async (dir, rel) => {
       let entries;
@@ -108,6 +114,7 @@ function create(cfg) {
         throw StorageError.from(e);
       }
       for (const e of entries) {
+        if (enough()) return;
         const r = rel ? `${rel}/${e.name}` : e.name;
         if (e.isDirectory()) await walk(path.join(dir, e.name), r);
         else if (e.isFile() && !e.name.startsWith('.gc-upload-')) {
@@ -134,7 +141,7 @@ function create(cfg) {
     if (!st.isDirectory()) throw new StorageError('not_found', 'not a folder');
   }
 
-  return { kind: 'local', ranges: true, files: true, where, put, get, head, remove, move, copy, list, space, prepare };
+  return { kind: 'local', ranges: true, files: true, where, put, get, head, remove, move, moveFolder, copy, list, space, prepare };
 }
 
 module.exports = { create };

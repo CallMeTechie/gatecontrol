@@ -227,8 +227,11 @@ function remove(userId, passkeyId, ip, { byAdmin = false } = {}) {
 
 // ── authentication ────────────────────────────────────────────────────
 
-async function beginAuthentication() {
+/** only: the one passkey that is asked for, by a person who is signed in already (services/reauth.js). */
+async function beginAuthentication(only = null) {
   const rp = requireRp();
+  const one = only === null ? null : getDb().prepare('SELECT credential_id, transports FROM admin_passkeys WHERE id = ?').get(only);
+  if (only !== null && !one) throw err('NOT_FOUND', 'Passkey not found');
   // Empty allowCredentials: discoverable credentials, the authenticator
   // picks the account (usernameless) — and the server reveals nothing about
   // which accounts exist.
@@ -236,6 +239,7 @@ async function beginAuthentication() {
     rpID: rp.rpID,
     timeout: CEREMONY_TIMEOUT_MS,
     userVerification: 'required',
+    ...(one ? { allowCredentials: [{ id: one.credential_id, transports: parseTransports(one.transports) }] } : {}),
   });
   return { options, challenge: options.challenge };
 }

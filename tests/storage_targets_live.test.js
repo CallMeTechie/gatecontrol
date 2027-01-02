@@ -86,6 +86,31 @@ for (const kind of ['s3', 'webdav', 'smb']) {
       await d.remove(`${base}/Unter Ordner/zwei ä.bin`);
     });
 
+    it('a folder gets another name with everything in it, never over one that is there; a count that stops early says so', { skip: kind === 's3' ? 'S3 holds no readable files' : false }, async () => {
+      const base = `ordner-${crypto.randomBytes(3).toString('hex')}/Werkstatt ä`;
+      const to = `${base} (2027-01-01)`;
+      const data = crypto.randomBytes(500);
+      await d.put(`${base}/eins.txt`, source(data));
+      await d.put(`${base}/Unter Ordner/zwei.txt`, source(data));
+      const some = await d.list(base, { max: 1, within: 15000 });
+      assert.equal(some.more, true);
+      assert.equal((await d.list(base, { max: 100, within: 15000 })).more, undefined);
+      await d.put(`${to}/da.txt`, source(data));
+      // refused: nothing has changed, here and there
+      await assert.rejects(d.moveFolder(base, to), (e) => e.code === 'exists');
+      await assert.rejects(d.moveFolder(`${base}-missing`, `${to} 3`));
+      assert.deepEqual((await d.list(base)).map((e) => [e.key, e.size]).sort(), [[`${base}/Unter Ordner/zwei.txt`, 500], [`${base}/eins.txt`, 500]]);
+      assert.deepEqual((await d.list(to)).map((e) => e.key), [`${to}/da.txt`]);
+      assert.equal((await d.list(`${to} 3`)).length, 0);
+      await d.moveFolder(base, `${to} 2`);
+      assert.deepEqual((await d.list(`${to} 2`)).map((e) => e.key).sort(), [`${to} 2/Unter Ordner/zwei.txt`, `${to} 2/eins.txt`]);
+      assert.equal((await d.list(base)).none, true);
+      // the old name can be used again at once
+      await d.put(`${base}/Unter Ordner/neu.txt`, source(data));
+      assert.equal((await d.head(`${base}/Unter Ordner/neu.txt`)).size, 500);
+      for (const k of [`${base}/Unter Ordner/neu.txt`, `${to} 2/Unter Ordner/zwei.txt`, `${to} 2/eins.txt`, `${to}/da.txt`]) await d.remove(k);
+    });
+
     // since 1.215.0 (gc.media.copy): a copy on the target itself — S3 CopyObject / UploadPartCopy, WebDAV COPY; SMB has none
     it('copies on the target; never over an existing object (WebDAV); a missing source fails', { skip: kind === 'smb' ? 'SMB copies through GateControl' : false }, async () => {
       assert.equal(typeof d.copy, 'function');

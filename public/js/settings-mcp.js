@@ -28,7 +28,7 @@
 
   async function load() {
     try {
-      const [mcp, c, q] = await Promise.all([get(''), get('/computers'), get('/requests?state=open&limit=50')]);
+      const [mcp, c, q, cloud] = await Promise.all([get(''), get('/computers'), get('/requests?state=open&limit=50'), get('/cloud')]);
       const open = q.requests.filter((r) => r.state === 'open' && !r.byPerson);
       $('st-mcp-open').hidden = !open.length;
       $('st-mcp-requests').replaceChildren(...open.map((r) => row(t('st.mcp.asks'), [r.access && r.access.computer, new Date(r.createdAt).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })].filter(Boolean).join(' · '), null, null, button('st.mcp.look', `/settings/mcp/requests/${r.id}`, true))));
@@ -38,8 +38,12 @@
         const [key, tone] = stateOf(mine, mcp.stopped);
         return row(p.name, mine.map((a) => t('st.mcp.account', { account: a.account })).join(', '), t(`st.mcp.is.${key}`), tone, button('st.mcp.open', `/settings/mcp/computers/${p.id}`, false, p.name));
       }));
+      const joined = cloud.accesses.filter((a) => a.enabled && !a.problem).length;
+      const [is, tone] = cloud.on && mcp.stopped ? ['stopped', 'crit'] : !cloud.on ? ['off', null] : joined ? ['on', 'good'] : ['waiting', 'warn'];
+      $('st-mcp-cloud').replaceChildren(row(t('st.mcp.cloud_row'), joined ? t(joined === 1 ? 'st.mcp.cloud_one' : 'st.mcp.cloud_many', { n: joined }) : null, t(`st.mcp.is.${is}`), tone, button(cloud.on || cloud.accesses.length ? 'st.mcp.open' : 'st.mcp.setup', '/settings/mcp/cloud', false, t('st.mcp.cloud'))));
       if (!c.computers.length) list.append(row(t('st.mcp.none'), t('st.mcp.none_sub'), null, null, button('st.mcp.to_peers', '/peers')));
     } catch (_) {
+      $('st-mcp-cloud').replaceChildren();
       list.replaceChildren(el('li', { class: 'st-empty', role: 'alert', text: t('st.mcp.err') }));
     }
   }

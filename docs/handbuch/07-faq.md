@@ -320,8 +320,8 @@ Methode, Pfad, Adresse (`ip`), die Art (`type`) und die Länge des Inhalts
 
 Je Art steht höchstens eine Zeile in 5 Minuten im Protokoll; `repeated` sagt,
 wie viele seit der letzten Zeile dazukamen. Ungültiges JSON und unbekannte
-Kodierungen zählen für die IP-Sperre (Quelle „Durchsuchen unbekannter Adressen“) wie ein 404 eines
-unbekannten Pfads: je zehn von einer Adresse ein Fehlversuch. Eigene Adressen,
+Kodierungen zählen für die IP-Sperre (Quelle „Durchsuchen unbekannter Adressen“) mit:
+je zehn von einer Adresse ein Fehlversuch. Eigene Adressen,
 das VPN und die Liste „Nie sperren“ zählen nie. Kommt die Zeile von einer
 eigenen App oder einem Gateway, liegt der Fehler dort – dann die Zeile in ein
 Ticket kopieren.
@@ -335,6 +335,25 @@ Ticket kopieren.
   oder Port 80 ist zu. Der Server versucht es von selbst wieder.
 
 Ausführlich: [INSTALL.de.md §9](../../INSTALL.de.md#9-troubleshooting).
+
+### Die IP-Sperre hat mich selbst ausgesperrt. Warum?
+
+Unter **Einstellungen › Sicherheit › IP-Sperre** steht bei „Gerade gesperrt“
+und im Protokoll der Grund, bei „Durchsucht unbekannte Adressen“ auch die fünf
+häufigsten Namen und Wege (ohne Anfrageteil, Kennungen durch „…“ ersetzt).
+Solange die Sperre läuft, kommst du über das VPN in GateControl und hebst sie
+dort auf. Kurze Sperren enden nach 10 Minuten von selbst.
+
+Was als Durchsuchen zählt: typische Suchpfade wie `/.env` sofort, sonst je zehn
+**verschiedene** Wege, die es nicht gibt. Derselbe Weg zählt im Zeitfenster nur
+einmal. Nicht gezählt wird, was angemeldete Personen und Geräte aufrufen, was
+Dienste selbst mit 404 beantworten (fehlende Bilder) und was Browser und
+Mail-Programme von allein fragen (`favicon.ico`, `autodiscover`).
+
+Gateways und Apps mit gültigem Zugang erreichen GateControl auch von einer
+gesperrten Adresse. Anmelden, Koppeln und Codes einlösen geht von dort nicht.
+War von der Adresse in den letzten 7 Tagen ein Administrator angemeldet, kommt
+schon bei einer kurzen Sperre eine Mitteilung.
 
 ### Fehlversuch mit einer fremden E-Mail-Adresse im Protokoll
 
@@ -536,6 +555,23 @@ sieh danach die Passkeys und verbundenen Konten deiner Benutzer durch.
 
 **Prüfen:** Unter „Lokale Backup-Dateien“ steht beim neuesten Backup kein ⚠;
 beim Ziel außer Haus meldet „Wiederherstellung testen“ keine Warnung.
+
+### „Auf dem Speicherziel liegen schon Dateien“
+
+Liegen im Ordner eines Bereichs Dateien, die GateControl nicht kennt, fragt es
+dich, bevor sie jemand sieht. Du erfährst nur Anzahl, Größe und das Datum der
+neuesten Datei.
+
+- **Dateien übernehmen:** Sie erscheinen im Bereich. Alle, die Zugriff darauf
+  haben, sehen sie.
+- **Beiseitelegen und leer beginnen:** Der Ordner bekommt auf dem Speicherziel
+  einen anderen Namen mit dem heutigen Datum. Gelöscht wird nichts. Den Namen
+  findest du danach unter dem Bereich.
+
+Zeigt ein Bereich „Wartet auf deine Entscheidung“, hat GateControl die Dateien
+erst später gefunden, etwa nach dem Einspielen eines älteren Backups oder weil
+die NAS aus war. Bis du entscheidest, bleiben neue Dateien auf dem Server.
+Achte so lange auf dessen freien Platz.
 
 ### „Dateien fehlen“ bei einem Speicherziel
 

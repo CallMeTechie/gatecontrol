@@ -101,6 +101,15 @@ function create(cfg, secret) {
     if (res.status !== 201 && res.status !== 204) throw failure(res.status, 'move');
   }
 
+  /** The folder `from` under another name; never over something that is there (`exists`). */
+  async function moveFolder(from, to) {
+    await ensureDirs(to);
+    const res = await call('MOVE', urlOf(from, true), { headers: { destination: urlOf(to, true).href, overwrite: 'F', depth: 'infinity' }, idleMs: 10 * 60 * 1000 });
+    await net.drain(res.stream);
+    known.clear(); // its folders are not there any more
+    if (res.status !== 201 && res.status !== 204) throw failure(res.status, 'move');
+  }
+
   /** Copy on the server (COPY, Depth 0); never over an existing object (Overwrite: F → `exists`). */
   async function copy(from, to) {
     await ensureDirs(to);
@@ -122,6 +131,7 @@ function create(cfg, secret) {
    * Every file below `prefix` → [{ key, size, mtime }] (PROPFIND Depth 1 per
    * folder — many servers refuse Depth infinity). [] with `none` when the folder is missing. An answer that is not whole is an error, never
    * a list: what a list does not name counts as not there.
+   * max, within (ms): then it stops and `more` of the list says so — only to show how many there are (plugins/mediaFound.js), never to compare.
    */
   function whole(xml) {
     let end = xml.slice(-4000).trimEnd();
@@ -135,12 +145,13 @@ function create(cfg, secret) {
     const t = href.trim();
     if (t.includes('<')) throw new StorageError('protocol', 'the list has a name that cannot be read');
     try {
-      return decodeURIComponent(new URL(unescapeXml(t).replace(/%(?![0-9a-f]{2})/gi, '%25').replace(/#/g, '%23').replace(/\?/g, '%3F'), base).pathname);
+      return decodeURIComponent(new URL(unescapeXml(t).replace(/%(?![0-9a-f]{2})/gi, '%25').replace(/#/g, '%23').replace(/\?/g, '%3F'), base).pathname).replace(/\/{2,}/g, '/');
     } catch { throw new StorageError('protocol', 'the list has a name that cannot be read'); } // no reason to leave the file out
   }
 
-  async function list(prefix) {
+  async function list(prefix, { max = Infinity, within = Infinity } = {}) {
     const out = [];
+    const end = Date.now() + within;
     const basePath = decodeURIComponent(base.pathname);
     const start = String(prefix || '').replace(/^\/+|\/+$/g, '');
     const queue = [start];
@@ -150,6 +161,7 @@ function create(cfg, secret) {
       if (res.status !== 207) throw failure(res.status, 'list');
     };
     while (queue.length) {
+      if (out.length >= max || Date.now() > end) { out.more = true; break; }
       const dir = queue.shift();
       const res = await call('PROPFIND', dir ? urlOf(dir, true) : base, { headers: { depth: '1', 'content-type': 'application/xml' }, body: PROPS });
       const xml = (await net.readBody(res.stream, 64 * 1024 * 1024)).toString('utf8');
@@ -213,7 +225,7 @@ function create(cfg, secret) {
     return net.inspectTls({ url: base, tlsCa, dial: dialOf ? await dialOf() : null });
   }
 
-  return { kind: 'webdav', ranges: true, files: true, put, get, head, remove, move, copy, list, space, prepare, inspectTls };
+  return { kind: 'webdav', ranges: true, files: true, put, get, head, remove, move, moveFolder, copy, list, space, prepare, inspectTls };
 }
 
 module.exports = { create };

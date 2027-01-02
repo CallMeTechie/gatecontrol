@@ -166,6 +166,41 @@ required and server doesn't support SMB3 encryption") fails with
 Bei Synology: Systemsteuerung › Dateidienste › SMB › Erweitert →
 SMB3-Verschlüsselung.“ and that the switch can be turned off.
 
+## Files that are there already
+
+An area of readable files takes in what lies in its folder on the target, and
+everybody with access to the area sees it. So the administrator is asked before
+an area begins at a place with files GateControl does not know (their own, or
+from an earlier server). `services/plugins/mediaFound.js`:
+
+- **Changing the place** (`PUT …/media/areas/<area>`) looks first, at most
+  20,000 files and 15 seconds. Files there: `409 { code: 'found', found: {
+  count, bytes, newest, more, token } }`, nothing has changed. Again with
+  `found: { what: 'take' | 'aside', token }` it happens — only when the same
+  is still there, else `409` once more with `changed: true`. Never a name.
+  Above 20,000 files a change in between is not noticed. Is nothing found in
+  that time and the folder not read to its end, it is not „nothing there“: the
+  area waits for a whole look.
+- **An open question stays with the place:** changed to another target and back,
+  or that target removed, it is asked again (`origin_ok`).
+- **take**: the scan takes them in. One with the name of a file of the area
+  becomes a conflict copy.
+- **aside**: the folder gets the name `<area> (<date>)`. Nothing is deleted or
+  written over. When files of the area are in it too, only the others move,
+  one by one. The name stays in the area's `aside`.
+- **The area waits** when it turns out later: the target did not answer, a
+  backup was put in, the target was removed for another one, or a scan
+  finds files that are older than the change before one of the area was there
+  (a disk that was not mounted).
+  Nothing of it appears, nothing is written to the target or deleted there,
+  new files stay on this server (uploads end with `server_full` when it has
+  less than 512 MB left). `GET …/media/areas` has `found`, and
+  `POST …/media/areas/<area>/found { what, token }` decides. The activity log
+  says `plugin_media_area_found` once.
+- **No question**: sealed blocks, an area that is at the target already (also
+  after the update to this version), its own files, versions of an earlier
+  server in `.gcdrive`, empty files.
+
 ## Two targets, one place
 
 The same folder can be set up twice: by SMB and by WebDAV, or under two paths.
@@ -218,7 +253,9 @@ Readable areas have their scan. It never deletes anything, no file and no entry.
 - **Names** are for whoever owns the file: an administrator sees their own
   (`GET …/media/areas/<area>/missing`), else only how many; of a sealed area
   nobody sees one. Each person is told how many are missing and finds the names
-  in the portal under "Mein Profil" (`GET …/me/profile/missing-files`). None is
+  in the portal under "Mein Profil" (`GET …/me/profile/missing-files`), also
+  after the storage target was removed for good (`plugin_media_lost`, a year, or
+  until they clear the list; a restore ends it). None is
   in the log or in a notice, and Claude Code cannot ask for them.
 - **The cache keeps** every copy of an area nobody has looked at yet, of one with
   the question about the disk open, and of one with missing files until the
@@ -396,7 +433,7 @@ PATCH  /api/v1/storage-targets/:id          { label, …settings, …secrets }  
 DELETE /api/v1/storage-targets/:id
 POST   /api/v1/storage-targets/:id/check    → { check, target }
 GET    /api/v1/storage-targets/:id/usage    → { areas: [{ plugin, pluginName, area, label, count, bytes, here, waiting, only }] }   (here / waiting / only: { count, bytes })
-GET    /api/v1/storage-targets/:id/lost.csv the files that are only on the target
+GET    /api/v1/storage-targets/:id/lost.csv what is only on the target: how much of whom, own files by name
 POST   /api/v1/storage-targets/:id/retire       → { target }   (409 reachable)
 POST   /api/v1/storage-targets/:id/reactivate   → { target }   (409 unreachable, files_missing { areas })
 POST   /api/v1/storage-targets/:id/remove-for-good { name, to, filesGone?, copiesGone? } → { target }   (400 name, 409 reachable, unclear, refuses { reason }, bad_place, no_space, plugin_old)
