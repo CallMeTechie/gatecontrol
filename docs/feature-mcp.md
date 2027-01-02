@@ -330,7 +330,7 @@ Alles fragt immer, auch wenn „Heimnetz“ auf „Allein“ steht, und auch bei
 - **Vorher geprüft:** Gateway an, online, neu genug, Zigbee läuft, kein anderer Wechsel geplant (`planned_already`), Hausalarm aus (`alarm_armed`), kein Firmware-Update. Sonst wird niemand gefragt.
 - **Die gezeigte Nacht gilt:** Der Endpunkt bekommt sie mit (`nightOf`). Ist inzwischen eine andere die nächste oder ein Wechsel geplant, lehnt er ab (`night_over`, `planned`).
 - **Melder** in der Rückfrage erkennt GateControl am Namen oder am Modell. Heißt einer anders, fehlt er dort; der Hinweis auf Rauch- und Wassermelder steht deshalb immer da. Claude bekommt diese Liste nicht.
-- **„Alles stoppen“** gilt auch für einen Wechsel, den Claude geplant hat. Ebenso verfällt er, wenn der Zugang bis dahin abgeschaltet oder entfernt ist (`claude_off`). Was um 03:00 geprüft wird, steht in feature-zigbee-diagnose.md.
+- **„Alles stoppen“** gilt auch für einen Wechsel, den Claude geplant hat. Ebenso verfällt er, wenn der Zugang bis dahin abgeschaltet oder entfernt ist oder aus einem anderen Grund ruht (`claude_off`). Was um 03:00 geprüft wird, steht in feature-zigbee-diagnose.md.
 - **Von Hand bleiben:** Firmware, Zurücksetzen per Touchlink, Thread.
 - **Namen:** Wie jemand ein Zigbee-Gerät, eine Lampe oder einen Bluetooth-Sensor genannt hat, sieht Claude nur, solange die Person „Geräte im Heimnetz“ erlaubt (`called` in `reads/network.js`, für `home.radio`, `home.zigbee_map` und `home.touchlink`). Sonst stehen dort Art, Modell und die Adresse (`ieee`, `mac`), mit der Claude auf ein Gerät zeigt. Die Rückfrage nennt der Person immer den Namen.
 

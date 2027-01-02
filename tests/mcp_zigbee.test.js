@@ -194,6 +194,17 @@ describe('the channel', () => {
     assert.equal(await run(), 'sent');
     assert.deepEqual(sent.filter(([p]) => p === CHANGE), [[CHANGE, { channel: 25 }]]);
   });
+  it('an access that rests because its person is not the one of before takes its plan with it', async () => {
+    answers[CHANGE] = { status: 202, body: { job: { id: 'j', state: 'running', from: 11, to: 25 } } };
+    await yes(await change('home.plan_channel', { channel: 25 }));
+    const row = w.store.access(access.id);
+    const basis = (x) => w.db.prepare('UPDATE mcp_accesses SET person_basis = ? WHERE id = ?').run(x, access.id);
+    basis('x');
+    assert.equal(require('../src/services/mcp/accesses').problemOf(w.store.access(access.id)), 'identity');
+    const before = sent.filter(([p]) => p === CHANGE).length;
+    try { assert.equal(await zd.runPlanned(features.needGateway(gw), zd.plannedChange(gw).at + 1000), 'skipped'); } finally { basis(row.person_basis); }
+    assert.equal(sent.filter(([p]) => p === CHANGE).length, before);
+  });
   it('an access that was switched off or taken away takes its plan with it', async () => {
     answers[CHANGE] = { status: 202, body: { job: { id: 'j', state: 'running', from: 11, to: 25 } } };
     const row = w.store.access(access.id);

@@ -1059,9 +1059,9 @@ function notNow(g, p, now) {
   if (p.plan && require('./assistant/plans/settings').stopped()) return 'assistant_stopped';
   if (p.claude) {
     if (require('./mcp/accesses').stopped()) return 'claude_stopped';
-    // whoever switched the access off or took it away does not expect anything of it any more
+    // whoever switched the access off or took it away does not expect anything of it any more; nor when it rests for another reason
     const a = require('./mcp/store').access(p.access);
-    if (!a || a.enabled !== 1 || a.revoked_at) return 'claude_off';
+    if (!a || a.enabled !== 1 || a.revoked_at || require('./mcp/accesses').problemOf(a)) return 'claude_off';
   }
   if (now - p.at > NIGHT_LATE_MS) return 'late';
   const tel = gf().telemetryOf(g);
