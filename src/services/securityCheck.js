@@ -341,6 +341,13 @@ function checkChildVpn(people) {
 }
 
 /** GET /security/check payload. */
+/** Do only GateControl's own connections reach guacd and the virus scanner (services/localServices.js)? */
+function checkLocalServices() {
+  const s = require('./localServices').status();
+  if (s.on) return check('local_services', 'info', 'pass');
+  return check('local_services', 'info', s.off || s.error ? 'fail' : 'na', [], null, { off: s.off });
+}
+
 async function runCheck({ userId, budgetMs = CAA_BUDGET_MS, people = false } = {}) {
   const db = getDb();
   const routes = loadRoutes(db);
@@ -360,6 +367,7 @@ async function runCheck({ userId, budgetMs = CAA_BUDGET_MS, people = false } = {
     checkBackupOffsite(db),
     checkTlsMin(zones),
     checkAutoUpdate(),
+    checkLocalServices(),
     checkChildVpn(people),
   ];
   const summary = { pass: 0, fail: 0, info: 0 };

@@ -325,6 +325,19 @@ fault is there – copy the line into a ticket.
 
 In detail: [INSTALL.md §9](../../INSTALL.md#9-troubleshooting).
 
+### A program of your own no longer reaches guacd or ClamAV of GateControl
+
+guacd (port 4822, for remote access) and “ClamAV on this server” (port 3310)
+belong to GateControl: only GateControl itself reaches these services. A program
+of your own on the server that does not run as root gets no answer there.
+
+- **Best** set up a service of its own on another port for your program.
+- **Switch it off** with `GC_LOCAL_SERVICES_GUARD=0` in `.env`, then
+  `docker compose up -d`. Then every program on the server reaches these services.
+
+**Check:** Under “Security”, “Remote access and virus scanner on the server” says
+what holds.
+
 ### GateControl cannot be reached after a restart: port 443 is taken
 
 Another program on the server uses port 443 or 80, for example nginx or Apache.

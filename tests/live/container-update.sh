@@ -84,8 +84,14 @@ update() { # $1=image  $2=the result that is expected
 }
 say "2. update to this version"; update "$NEW_IMAGE" updated; check new 000
 docker exec gatecontrol sh -c 'stat -c "%a %U" /run/gatecontrol' | grep -qx '700 root'
+# only GateControl itself reaches guacd (src/services/localServices.js; the rules themselves: local-services.sh)
+guarded() { IN iptables -S 2>/dev/null | grep -c 'GC_LOCAL' || true; }
+[ "$(guarded)" -ge 4 ] || { echo "no rules for the local services"; IN iptables -S; docker logs gatecontrol 2>&1 | grep -a 'local services' | head -3; false; }
+docker kill -s KILL gatecontrol >/dev/null; [ "$(guarded)" -ge 4 ]; docker start gatecontrol >/dev/null
+for _ in $(seq 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' gatecontrol)" = healthy ] && break; sleep 1; done
+check "after it was killed" 000; [ "$(IN iptables -S OUTPUT | grep -c 'GC_LOCAL')" = 1 ]
 say "3. update to one that cannot be opened"; update gc:broken rolled_back; check "after going back" 000
-say "4. the version before on the same data, and this one again"; update gc:old updated; check old 200
+say "4. the version before on the same data, and this one again"; update gc:old updated; check old 200; [ "$(guarded)" = 0 ] || { echo "rules left for the version before"; false; }
 update "$NEW_IMAGE" updated; check "new again" 000
 say "5. another program has port 443 while it starts, longer than supervisord would try"
 docker stop -t 20 gatecontrol >/dev/null
