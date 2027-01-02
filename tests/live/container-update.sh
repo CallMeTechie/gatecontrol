@@ -107,7 +107,9 @@ IN ss -ltnpH 'sport = :443' | grep python >/dev/null || { echo "the other progra
 [ "$(docker inspect -f '{{.State.Health.Status}} {{.RestartCount}}' gatecontrol)" != "healthy 0" ] || { echo "healthy without a web server"; false; }
 tries="$(says 'Caddy ended right after its start')"; echo "tries so far: $tries"
 [ "$tries" -ge 4 ] || { echo "it did not go on trying"; false; }
-wait
-for _ in $(seq 60); do [ "$(page)" = 200 ] && [ "$(docker inspect -f '{{.State.Health.Status}}' gatecontrol)" = healthy ] && break; sleep 1; done
+wait; freed=$SECONDS
+# up to 30 s until the next try, and up to 30 s more until Docker looks at the health again
+for _ in $(seq 120); do [ "$(page)" = 200 ] && [ "$(docker inspect -f '{{.State.Health.Status}}' gatecontrol)" = healthy ] && break; sleep 1; done
 check "port free again" 000
+echo "came by itself after $((SECONDS - freed)) s"
 say "done"
