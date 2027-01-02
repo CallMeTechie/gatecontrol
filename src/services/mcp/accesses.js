@@ -6,6 +6,7 @@
 const { getDb } = require('../../db/connection');
 const store = require('./store');
 const stage = require('./stage');
+const cloud = require('./cloud');
 const { McpError } = require('./errors');
 
 const ACCOUNT_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
@@ -75,12 +76,37 @@ function peerProblem(p, ownerId) {
   return hasDevice(p.id) ? null : 'computer';
 }
 
+/** Claude in the cloud: no computer of this person, so nothing may depend on where it comes from (docs/feature-mcp-cloud.md). */
+const isCloud = (a) => !!a && a.kind === 'cloud';
+const CLOUD_MS = 30 * 86400000;
+/** Only after the person confirmed with exactly this passkey. It takes the place of the one before, whose requests go with it. → id */
+function addCloud(userId, { passkeyId, areas = {}, sees = [] }, now = Date.now()) {
+  if (!admin(userId)) throw new McpError('not_yours');
+  if (stopped()) throw new McpError('stopped'); // „Wieder erlauben“ would bring it to life
+  if (!licensed()) throw new McpError('license');
+  if (!getDb().prepare('SELECT 1 FROM admin_passkeys WHERE id = ? AND user_id = ?').get(passkeyId, userId)) throw new McpError('invalid', { field: 'passkey' });
+  const before = store.accesses().filter((a) => isCloud(a) && a.owner_user_id === userId);
+  const id = store.addCloud({ ownerId: userId, personBasis: personBasis(userId), passkeyId, expiresAt: now + CLOUD_MS, areas: cloudPlan(Object.fromEntries(Object.keys(stage.AREAS).map((x) => [x, 'off'])), areas), sees: cloud.check(sees) }, now);
+  for (const a of before) require('./requests').cancel('off', a.id);
+  return id;
+}
+/** The sections it may look things up in; for a computer „read“ of its areas says it. */
+const seesOf = (a) => (isCloud(a) ? cloud.read(a.sees) : []);
+/** Areas somebody sent for such an access: what it cannot have is refused, not quietly left out. */
+function cloudPlan(base, given) {
+  const next = stage.mergeAreas(base, given);
+  if (store.canonical(stage.cloudAreas(next)) !== store.canonical(next)) throw new McpError('invalid', { field: 'areas' });
+  return next;
+}
+
 /** Why this access does nothing right now, null when it works. */
-function problemOf(a) {
+function problemOf(a, now = Date.now()) {
   if (!a || a.revoked_at || a.enabled !== 1) return 'off';
   if (stopped()) return 'stopped';
   if (!licensed()) return 'license';
   if (!admin(a.owner_user_id)) return 'owner';
+  // an end that is later than it can have been made is none
+  if (isCloud(a)) return !(a.expires_at > now && a.expires_at <= a.created_at + CLOUD_MS) ? 'over' : personBasis(a.owner_user_id) !== a.person_basis ? 'identity' : null;
   const p = peer(a.peer_id);
   const why = peerProblem(p, a.owner_user_id);
   if (why) return why;
@@ -98,7 +124,7 @@ function added(a) {
     .map((x) => [x, require('./functions').loosened(x).filter((f) => !(Array.isArray(known[x]) && known[x].includes(f))).map((f) => f.split('@')[0])]).filter(([, l]) => l.length));
 }
 /** The areas of an access as they count. */
-const areasOf = (a) => ({ ...stage.readAreas(a.areas), ...Object.fromEntries(renewed(a).map((x) => [x, 'ask'])) });
+const areasOf = (a) => (isCloud(a) ? stage.cloudAreas(stage.readAreas(a.areas)) : { ...stage.readAreas(a.areas), ...Object.fromEntries(renewed(a).map((x) => [x, 'ask'])) });
 
 /** Deciding from the computer Claude works on would let Claude decide: a browser there is not enough of a person. */
 function sameComputer(ip, p) {
@@ -106,7 +132,7 @@ function sameComputer(ip, p) {
   return addresses(p).includes(plain);
 }
 
-const KEYS = { create: ['peerId', 'account', 'areas'], change: ['enabled', 'areas', 'webDomain'] };
+const KEYS = { create: ['peerId', 'account', 'areas'], change: ['enabled', 'areas', 'webDomain', 'sees'] };
 /**
  * What the page asks for, checked and complete: exactly this is confirmed and then stored.
  * id null: a new access. → { id, peerId, account, enabled, areas, asks, was }  asks: needs a confirmation
@@ -125,19 +151,30 @@ function plan(id, body, userId) {
   const a = store.access(id);
   if (!a || a.revoked_at) throw new McpError('not_found');
   const was = { enabled: a.enabled === 1, areas: areasOf(a), webDomain: a.web_domain || null };
+  // off is off: it begins anew with the sign-in of Claude, never with a switch
+  if (!isCloud(a) && b.sees !== undefined) throw new McpError('invalid', { field: 'sees' });
+  const sees = !isCloud(a) ? {} : { sees: b.sees === undefined ? seesOf(a) : cloud.check(b.sees) };
+  if (isCloud(a)) was.sees = seesOf(a);
+  if (isCloud(a) && b.webDomain !== undefined) throw new McpError('invalid', { field: 'webDomain' });
+  if (isCloud(a) && b.enabled === true && !was.enabled) throw new McpError('invalid', { field: 'enabled' });
   if (b.enabled !== undefined && typeof b.enabled !== 'boolean') throw new McpError('invalid', { field: 'enabled' });
-  const next = { enabled: b.enabled === undefined ? was.enabled : b.enabled, areas: b.areas === undefined ? was.areas : stage.mergeAreas(was.areas, b.areas), webDomain: b.webDomain === undefined ? was.webDomain : require('./web').domainFor(b.webDomain) };
+  const next = { enabled: b.enabled === undefined ? was.enabled : b.enabled, areas: b.areas === undefined ? was.areas : (isCloud(a) ? cloudPlan : stage.mergeAreas)(was.areas, b.areas), webDomain: b.webDomain === undefined ? was.webDomain : require('./web').domainFor(b.webDomain) };
   const asks = (next.enabled && !was.enabled) || stage.looser(was.areas, next.areas) || (next.webDomain !== was.webDomain && next.webDomain !== null);
+  const more = isCloud(a) && sees.sees.some((s) => !was.sees.includes(s));
+  // it lost what it stands on and is about to go off: loosening it must not give it a new basis
+  if (isCloud(a) && (asks || more) && problemOf(a)) throw new McpError('no_access');
   // others may only make it stricter
-  if (asks && a.owner_user_id !== userId) throw new McpError('not_yours');
-  return { id, peerId: a.peer_id, account: a.account, ...next, asks, was };
+  if ((asks || more) && a.owner_user_id !== userId) throw new McpError('not_yours');
+  return { id, peerId: a.peer_id, account: a.account, ...next, ...sees, asks: asks || more, was };
 }
 /** What the confirmation is bound to: also what it was before, so that nothing changed in between slips in. */
-const purposeOf = (p) => `mcp:access:${store.sha(store.canonical({ id: p.id, peerId: p.peerId, account: p.account, enabled: p.enabled, areas: p.areas, webDomain: p.webDomain || null, was: p.was }))}`;
+const purposeOf = (p) => `mcp:access:${store.sha(store.canonical({ id: p.id, peerId: p.peerId, account: p.account, enabled: p.enabled, areas: p.areas, webDomain: p.webDomain || null, was: p.was, ...(p.sees ? { sees: p.sees } : {}) }))}`;
 
 function save(p, userId, now = Date.now()) {
   if (p.id !== null) {
     if (!store.setAccess(p.id, p)) throw new McpError('not_found');
+    // what was laid by of an answer may hold what is not allowed any more
+    if (p.sees) { store.setSees(p.id, p.sees); require('./parts').drop(p.id); }
     if (p.asks) store.setBasis(p.id, personBasis(userId), computerBasis(peer(p.peerId)));
     return p.id;
   }
@@ -148,10 +185,10 @@ function view(a, userId) {
   const p = peer(a.peer_id);
   const owner = a.owner_user_id == null ? null : getDb().prepare('SELECT username, display_name FROM users WHERE id = ?').get(a.owner_user_id);
   return {
-    id: a.id, peerId: a.peer_id, computer: p ? p.name : null, account: a.account, enabled: a.enabled === 1, problem: problemOf(a), areas: areasOf(a), renewed: renewed(a), added: added(a), webDomain: a.web_domain || null, addresses: require('./web').openFor(a.id).map(({ address, endsAt }) => ({ address, endsAt })), braked: a.brake_at ? new Date(a.brake_at).toISOString() : null, ...require('./grants').view(a.id),
+    id: a.id, kind: isCloud(a) ? 'cloud' : 'computer', ...(isCloud(a) ? { expiresAt: Number.isFinite(new Date(a.expires_at).getTime()) ? new Date(a.expires_at).toISOString() : null, sees: seesOf(a) } : {}), peerId: a.peer_id, computer: p ? p.name : null, account: a.account, enabled: a.enabled === 1, problem: problemOf(a), areas: areasOf(a), renewed: renewed(a), added: added(a), webDomain: a.web_domain || null, addresses: require('./web').openFor(a.id).map(({ address, endsAt }) => ({ address, endsAt })), braked: a.brake_at ? new Date(a.brake_at).toISOString() : null, ...require('./grants').view(a.id),
     owner: owner ? { name: owner.display_name || owner.username, self: a.owner_user_id === userId } : null,
     createdAt: new Date(a.created_at).toISOString(), lastUsedAt: a.last_used_at ? new Date(a.last_used_at).toISOString() : null,
   };
 }
 
-module.exports = { _personBasis: personBasis, _computerBasis: computerBasis, stopped, setStopped, licensed, admin, peer, computers, problemOf, tooNew, areasOf, renewed, sameComputer, plan, purposeOf, save, view };
+module.exports = { isCloud, addCloud, seesOf, CLOUD_MS, _personBasis: personBasis, _computerBasis: computerBasis, stopped, setStopped, licensed, admin, peer, computers, problemOf, tooNew, areasOf, renewed, sameComputer, plan, purposeOf, save, view };

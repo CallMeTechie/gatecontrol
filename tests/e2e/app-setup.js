@@ -154,6 +154,13 @@ async function control(b) {
     db().prepare("UPDATE peers SET client_version = '1.4.0' WHERE id = ?").run(id);
     require('../../src/services/mcp/agents').note(id, 'linux', 'mcp');
   }
+  if (b.claude && b.claude.cloud) { // the door is open and Claude in the cloud has sent the browser here → the ticket
+    db().prepare("INSERT OR REPLACE INTO mcp_cloud (id, domain, on_at) VALUES (1, 'claude.example.com', 1)").run();
+    const signIn = require('../../src/services/mcp/cloudSignIn');
+    const key = db().prepare("SELECT p.id, p.user_id FROM admin_passkeys p JOIN users u ON u.id = p.user_id WHERE u.role = 'admin' ORDER BY p.id LIMIT 1").get();
+    const link = signIn.open(key.user_id, key.id);
+    ids = { ticket: signIn.authorize({ response_type: 'code', client_id: signIn.CLIENT, redirect_uri: signIn.CALLBACK, code_challenge: 'A'.repeat(43), code_challenge_method: 'S256', state: 'e2e', resource: `https://claude.example.com/mcp/${link.path}` }) };
+  }
   if (b.claude && b.claude.mail) {
     for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, v);
   }
