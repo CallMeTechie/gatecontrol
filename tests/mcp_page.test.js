@@ -102,7 +102,9 @@ describe('the page', () => {
     assert.deepEqual((await kim.get(`${B}/computers`)).body.computers.map((c) => c.id).sort(), [box, two].sort());
     w.db.prepare('DELETE FROM api_tokens WHERE peer_id = ?').run(two);
     assert.deepEqual((await kim.get(`${B}/computers`)).body.computers.map((c) => c.id), [box], 'without the agent it is none');
-    assert.deepEqual((await kim.get(`${B}/computers/${box}`)).body.computer, { id: box, name: 'kiste<b>', online: false, agent: '1.3.0', ready: false, old: true });
+    const { onServer, ...computer } = (await kim.get(`${B}/computers/${box}`)).body.computer;
+    assert.deepEqual(computer, { id: box, name: 'kiste<b>', online: false, agent: '1.3.0', ready: false, old: true });
+    assert.ok(['no', 'ask'].includes(onServer), 'what this machine shows of its network (mcp_on_server.test.js)');
     const agent = require('../src/services/tokens').create({ name: 'agent2', scopes: ['client'], peerId: box }).rawToken;
     const says = (h) => supertest(w.app).get('/api/v1/client/ping').set('Authorization', `Bearer ${agent}`).set('X-Client-Platform', 'linux').set(h);
     const ready = async () => (await kim.get(`${B}/computers/${box}`)).body.computer.ready;

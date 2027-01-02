@@ -73,16 +73,17 @@
     });
     const changes = el('input', { type: 'checkbox', role: 'switch', class: 'clc-switch', id: 'clc-changes', 'aria-describedby': 'clc-sub-changes' });
     const facts = [['from', ask.client], ['back', ask.back], ['as', ask.person], ['lasts', T('mcp.cloud.days', { n: ask.days })], ['passkey', ask.passkey || '–']];
-    body.replaceChildren(
+    body.replaceChildren(...[
       el('div', { class: 'clc-what' }, [el('span', { class: 'clc-ic small', 'aria-hidden': 'true' }, [icon('cloud')]), el('h3', { text: T('mcp.cloud.wants') })]),
+      ask.overVpn ? el('div', { class: 'clc-note warn' }, [icon('warn'), el('span', { text: ask.overVpn.text })]) : null,
       card(el('dl', { class: 'clc-facts' }, facts.map(([k, v]) => el('div', {}, [el('dt', { text: T(`mcp.cloud.fact.${k}`) }), el('dd', { text: v })])))),
       card(el('h3', { class: 'clc-title', text: T('mcp.cloud.may_see') }), ...rows),
       card(el('h3', { class: 'clc-title', text: T('mcp.cloud.may_change') }), el('div', { class: 'clc-row' }, [el('div', { class: 'clc-text' }, [el('label', { for: 'clc-changes' }, [el('b', { text: T('mcp.cloud.propose') })]), el('p', { class: 'clc-muted', id: 'clc-sub-changes', text: T('mcp.cloud.propose.sub', { passkey: ask.passkey || '–' }) })]), changes])),
       note('mcp.cloud.goes_to', 'warn', 'warn'),
       note('mcp.cloud.never', 'info'),
       note('mcp.cloud.not_you', 'warn', 'warn'),
-      el('div', { class: 'clc-askbuttons' }, [button('mcp.cloud.agree', () => once(() => agree({ sees: ask.sections.filter((s) => on.has(s)), changes: changes.checked })), 'btn-primary', 'lock'), button('mcp.ui.reject', () => once(async () => { goOn(await call('POST', '/refuse', {})); return true; }), 'clc-red')]),
-    );
+      el('div', { class: 'clc-askbuttons' }, [ask.overVpn ? null : button('mcp.cloud.agree', () => once(() => agree({ sees: ask.sections.filter((s) => on.has(s)), changes: changes.checked })), 'btn-primary', 'lock'), button('mcp.ui.reject', () => once(async () => { goOn(await call('POST', '/refuse', {})); return true; }), 'clc-red')]),
+    ].filter(Boolean));
     const left = Date.parse(ask.expiresAt) - Date.now();
     setTimeout(over, Math.max(1000, Math.min(left, 11 * 60000)));
   }

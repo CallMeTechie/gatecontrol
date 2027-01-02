@@ -39,8 +39,8 @@ const accessFor = (peerId, account) => db().prepare('SELECT * FROM mcp_accesses 
 const aloneFor = (areas) => JSON.stringify(Object.fromEntries(Object.entries(areas).filter(([a, m]) => m === 'alone' && a !== 'read').map(([a]) => [a, require('./functions').loosened(a)])));
 
 function addAccess(a, now) {
-  return Number(db().prepare('INSERT INTO mcp_accesses (owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas, created_at, web_domain, alone) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)')
-    .run(a.ownerId, a.peerId, a.personBasis, a.computerBasis, a.account, JSON.stringify(a.areas), now, a.webDomain || null, aloneFor(a.areas)).lastInsertRowid);
+  return Number(db().prepare('INSERT INTO mcp_accesses (owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas, created_at, web_domain, alone, on_server) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)')
+    .run(a.ownerId, a.peerId, a.personBasis, a.computerBasis, a.account, JSON.stringify(a.areas), now, a.webDomain || null, aloneFor(a.areas), a.onServer ? 1 : 0).lastInsertRowid);
 }
 /** a: { ownerId, personBasis, passkeyId, expiresAt, areas, sees }: an access without a computer. It takes the place of the one before. */
 function addCloud(a, now) {
