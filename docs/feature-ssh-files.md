@@ -69,8 +69,8 @@ Versuch gefundene Fallen von ssh2, die er vermeidet:
 - Namen, die kein UTF-8 sind, lassen sich nicht öffnen. Hier bleiben die rohen Bytes erhalten (`raw`).
 - Lesen und Schreiben in nur einem Block zur Zeit ist auf langen Leitungen langsam. Hier laufen 16 zugleich.
 
-ssh2 ist trotzdem **genau festgelegt** (`1.17.0`), weil Anmeldung und Kanäle daran hängen. Vor dem Anheben müssen
-`tests/remote_files_sftp.test.js` und die Tests des Terminals grün sein.
+ssh2 ist trotzdem **genau festgelegt** (`2.0.0`), weil Anmeldung und Kanäle daran hängen. Vor dem Anheben müssen
+`tests/remote_files_sftp.test.js`, `tests/remote_ssh_kex.test.js` und die Tests des Terminals grün sein.
 
 ## Der Client (`sftp.js`)
 
