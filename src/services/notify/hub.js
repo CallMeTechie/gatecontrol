@@ -76,11 +76,11 @@ const NAMED_TYPES = new Set([
   'support_bundle_uploaded', 'storage_target_unreachable', 'storage_target_recovered', 'storage_files_missing',
   'netwatch_new_device', 'inet_outage', 'ups_on_battery', 'ups_on_line', 'dns_filter_down', 'dns_filter_up',
   'gateway_ssh_started', 'gateway_ssh_denied', 'gateway_ssh_host_key_changed',
-  'gateway_update_failed',
+  'gateway_update_failed', 'killswitch_freed',
 ]);
 const ROUTE_FOR_EVENT = {
   gateway_update: 'gateways', gateway_flap: 'gateways',
-  gateway_state: 'gateways', peer_connection: 'vpn', peer_lifecycle: 'vpn', peer_expired: 'vpn', peer_access_ended: 'vpn',
+  gateway_state: 'gateways', peer_connection: 'vpn', peer_lifecycle: 'vpn', peer_expired: 'vpn', peer_access_ended: 'vpn', killswitch_freed: 'vpn',
   route_state: 'services', route_lifecycle: 'services', route_list: 'services',
   netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways', home_choice: 'gateways',
   wlan_attack: 'gateways', wlan_outage: 'gateways',
@@ -133,6 +133,7 @@ function coreContext(type, details) {
   else if (type === 'waf_ip_banned') collapseKey = 'waf_ban';
   else if (type === 'ip_blocked_day' || type === 'ip_blocked_admin' || type === 'ip_block_mass') collapseKey = 'ip_block';
   else if ((type === 'vpn_key_shared' || type === 'vpn_new_country') && peerId) collapseKey = `vpn_misuse:${peerId}`;
+  else if (type === 'killswitch_freed' && peerId) collapseKey = `killswitch:${peerId}`;
   else if ((type === 'peer_connected' || type === 'peer_disconnected') && peerId) collapseKey = `peer:${peerId}`;
   else if (type === 'backup_reminder' || type === 'autobackup_failed' || type === 'autobackup_incomplete') collapseKey = 'backup';
   else if (type.startsWith('offsite_backup_') && num(d.target_id)) collapseKey = `offsite:${num(d.target_id)}`;

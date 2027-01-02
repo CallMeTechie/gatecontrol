@@ -60,6 +60,8 @@ const CATALOGUE = [
     { id: 'peer_expired', types: ['peer_expired'] },
     // Devices whose app access had ended and that may still get into the VPN (services/deviceAccess.js): once
     { id: 'peer_access_ended', types: ['devices_access_ended'] },
+    // The internet was unblocked by hand on a PC whose kill switch is prescribed (services/killswitchFreed.js)
+    { id: 'killswitch_freed', types: ['killswitch_freed'] },
     { id: 'gateway_state', types: ['gateway_down', 'gateway_alive', 'gateway_offline', 'gateway_recovered'] },
     // A gateway keeps going away and coming back (services/gatewayFlap.js): once per episode, and its end.
     // Meanwhile the row above stays silent unless the gateway stays away.

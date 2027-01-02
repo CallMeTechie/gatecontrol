@@ -73,6 +73,7 @@ router.use(require('./client/rdp'));
 router.use(require('./client/remote'));
 router.use(require('./client/splitTunnel'));
 router.use(require('./client/policy'));
+router.use(require('./client/killswitch'));
 router.use(require('./client/supportBundle'));
 // One-time portal login link after connecting (routes/portal.js GET /auto).
 router.use(require('./client/portalLink'));
