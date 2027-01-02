@@ -131,6 +131,7 @@ function connectSsh({ host, port, secret, verify, onClient, authHandler, readyTi
     const { fingerprint } = require('./sshkeys');
     const c = new Client();
     let hostFail = null;
+    let accepted = null; // the host key verify() said yes to
     let settled = false;
     const done = (err, v) => {
       if (settled) return;
@@ -138,6 +139,8 @@ function connectSsh({ host, port, secret, verify, onClient, authHandler, readyTi
       if (err) { try { c.end(); } catch { /* closed */ } reject(err); } else resolve(v);
     };
     if (typeof onClient === 'function') onClient(c);
+    // which methods the two sides agreed on, once per connection: names from our own list, no address, account or key
+    c.once('handshake', (n) => logger.info({ kex: n.kex, hostKey: n.serverHostKey, cipher: n.cs.cipher, postQuantum: n.kex.startsWith('mlkem') }, 'ssh: key exchange'));
     c.on('ready', () => done(null, c));
     c.on('error', (e) => {
       if (hostFail) return done(hostFail);
@@ -156,8 +159,17 @@ function connectSsh({ host, port, secret, verify, onClient, authHandler, readyTi
       host, port: Number(port) || 22, username: String(secret.username || ''),
       readyTimeout: Number.isInteger(readyTimeout) && readyTimeout > 0 ? readyTimeout : CONNECT_MS, keepaliveInterval: 15000, keepaliveCountMax: 3, tryKeyboard: !!secret.password,
       hostVerifier: (key, cb) => {
+        // A later key exchange on the open connection (the server asks for one after some data or time): the key accepted
+        // at its start, nothing else — and answered at once. While ssh2 waits for an answer it takes the exchange for
+        // finished as soon as the server is, and what goes out then breaks the connection ("Connection corrupted").
+        if (accepted) {
+          const same = accepted.equals(key);
+          if (!same) logger.warn('ssh: another host key on an open connection, ended');
+          return same;
+        }
         const fp = fingerprint(key);
-        Promise.resolve().then(() => verify(fp)).then((ok) => { cb(ok === true); }, (e) => { hostFail = e; cb(false); });
+        const own = Buffer.from(key);
+        Promise.resolve().then(() => verify(fp)).then((ok) => { if (ok === true) accepted = own; cb(ok === true); }, (e) => { hostFail = e; cb(false); });
         return undefined;
       },
     };
