@@ -90,6 +90,18 @@ describe('the web server', () => {
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     assert.equal(checkDomainPolicy(NAME, { skipBaseVerification: true }).error, 'domain_collision');
   });
+  it('is told at once, when it goes on and when it goes off; with another name there is nothing left of the one before', async () => {
+    const OTHER = 'zugang.example.com';
+    dns[OTHER] = { 4: [V4] };
+    const told = []; // what the web server would load at that moment
+    sync = async () => { const c = config(); told.push([c.includes(NAME), c.includes(OTHER)]); return true; };
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    await open(lisa, { passkey: keyOf(lisa) });
+    assert.deepEqual(told, [[true, false]], 'once; whoever joins changes nothing there');
+    await lisa.del(`${B}/cloud`).expect(200);
+    await open(kim, { passkey: keyOf(kim), domain: OTHER });
+    assert.deepEqual(told.slice(1), [[false, false], [false, true]]);
+  });
   it('did not take it: it stays off', async () => {
     for (const fails of [async () => false, async () => { throw new Error('x'); }]) {
       let n = 0;
