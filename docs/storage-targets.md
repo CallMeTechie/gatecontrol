@@ -218,7 +218,9 @@ Readable areas have their scan. It never deletes anything, no file and no entry.
 - **Names** are for whoever owns the file: an administrator sees their own
   (`GET …/media/areas/<area>/missing`), else only how many; of a sealed area
   nobody sees one. Each person is told how many are missing and finds the names
-  in the portal under "Mein Profil" (`GET …/me/profile/missing-files`). None is
+  in the portal under "Mein Profil" (`GET …/me/profile/missing-files`), also
+  after the storage target was removed for good (`plugin_media_lost`, a year, or
+  until they clear the list; a restore ends it). None is
   in the log or in a notice, and Claude Code cannot ask for them.
 - **The cache keeps** every copy of an area nobody has looked at yet, of one with
   the question about the disk open, and of one with missing files until the
@@ -396,7 +398,7 @@ PATCH  /api/v1/storage-targets/:id          { label, …settings, …secrets }  
 DELETE /api/v1/storage-targets/:id
 POST   /api/v1/storage-targets/:id/check    → { check, target }
 GET    /api/v1/storage-targets/:id/usage    → { areas: [{ plugin, pluginName, area, label, count, bytes, here, waiting, only }] }   (here / waiting / only: { count, bytes })
-GET    /api/v1/storage-targets/:id/lost.csv the files that are only on the target
+GET    /api/v1/storage-targets/:id/lost.csv what is only on the target: how much of whom, own files by name
 POST   /api/v1/storage-targets/:id/retire       → { target }   (409 reachable)
 POST   /api/v1/storage-targets/:id/reactivate   → { target }   (409 unreachable, files_missing { areas })
 POST   /api/v1/storage-targets/:id/remove-for-good { name, to, filesGone?, copiesGone? } → { target }   (400 name, 409 reachable, unclear, refuses { reason }, bad_place, no_space, plugin_old)

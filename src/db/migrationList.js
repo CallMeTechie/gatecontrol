@@ -5548,6 +5548,23 @@ const migrations = [
       ALTER TABLE plugin_media_areas ADD COLUMN check_retry TEXT;`,
     detect: (db) => hasColumn(db, 'plugin_media_areas', 'check_retry'),
   },
+  {
+    version: 206,
+    name: 'plugin_media_lost',
+    // names of files that went with a storage target, for whoever they belonged to (services/plugins/mediaCheck.js keepName)
+    sql: `CREATE TABLE IF NOT EXISTS plugin_media_lost (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        plugin TEXT NOT NULL,
+        path TEXT,
+        version_at TEXT,
+        bytes INTEGER NOT NULL DEFAULT 0,
+        at TEXT NOT NULL,
+        told INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_plugin_media_lost_user ON plugin_media_lost(user_id);`,
+    detect: (db) => tableExists(db, 'plugin_media_lost'),
+  },
 ];
 
 module.exports = { migrations };
