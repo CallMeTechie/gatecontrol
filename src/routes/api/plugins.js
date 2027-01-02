@@ -49,7 +49,7 @@ const { loc } = require('../../services/plugins/manifest');
 const { ID_RE, LIMITS } = require('../../services/plugins/constants');
 const { pluginApiLimiter, uploadLimiter } = require('../../middleware/rateLimit');
 const logger = require('../../utils/logger');
-const { actorId, personId } = require('../../utils/principal');
+const { actorId, personId, principal } = require('../../utils/principal');
 
 const router = Router();
 
@@ -771,7 +771,7 @@ function forwarder(userOf, idOf = (req) => req.params.id, opts = {}) {
       const homeCache = !!(p.manifest && p.manifest.permissions && (p.manifest.permissions.homeCache === true || p.manifest.permissions.cameras === true || p.manifest.permissions.vpnDnsPages === true));
       const send = (homeRef) => plugins.request(p.id, { method: req.method, path, query: plainQuery(req.query), body, user, lang: langOf(req), ...(homeRef ? { homeRef } : {}) });
       const call = () => (homeCache
-        ? requestRefs.run(p.id, { ip: req.ip, peerId: req.tokenPeerId == null ? null : req.tokenPeerId, tokenId: req.tokenAuth && !req.tokenService && req.tokenId != null ? req.tokenId : null, local: require('../../services/homeCache').localOf(req), userId: Number.isSafeInteger(user.id) ? user.id : null }, send)
+        ? requestRefs.run(p.id, { ip: req.ip, peerId: req.tokenPeerId == null ? null : req.tokenPeerId, tokenId: req.tokenService ? null : principal(req).tokenId ?? null, local: require('../../services/homeCache').localOf(req), userId: Number.isSafeInteger(user.id) ? user.id : null }, send)
         : send(null));
       const out = person ? await personContext.run(p.id, user.id, req.method !== 'GET' && req.method !== 'HEAD', call, originOf(req)) : await call();
       res.set('Cache-Control', 'no-store');
