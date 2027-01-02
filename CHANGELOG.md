@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.425.0] — 2027-01-02
+
+### Features
+- Meldung annehmen, dass der Kill-Switch am PC aufgehoben wurde (#834)
+
+---
+
 ## [1.424.0] — 2027-01-02
 
 ### Features
