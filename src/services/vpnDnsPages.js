@@ -196,7 +196,7 @@ async function grantOwn(userId, { peerId, domain } = {}) {
   ownDevice(userId, peerId);
   return grant({ peerId, domain, minutes: HOUR_MINUTES }, { actor: actorOf(userId), own: true });
 }
-/** → how many ended (0: it had run out). Another person's answers like one that is not there. */
+/** → how many ended (0: it had run out or never was). Another person's: ERR_NOT_FOUND, like a device that is not there. */
 function endOwn(userId, id) {
   const g = rows().find((r) => r.id === id);
   if (!g) return 0;

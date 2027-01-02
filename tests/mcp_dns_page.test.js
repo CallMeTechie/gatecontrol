@@ -68,6 +68,31 @@ describe('Claude Code: one page for an hour', () => {
     assert.deepEqual(rows(), []);
   });
 
+  it('another administrator sees „a page“ and the device, never its name, and may say no', async () => {
+    const mia = await w.person(`mia${++n}`, { passkey: false });
+    const look = async (who, id) => JSON.stringify([(await who.get(`/api/v1/mcp/requests/${id}`).expect(200)).body, (await who.get('/api/v1/mcp/requests').expect(200)).body, (await who.get(`/api/v1/mcp/accesses/${access.id}/log`).expect(200)).body]);
+    const propose = () => w.mcp.propose(access.id, { steps: [{ function: 'home.dns_page', params: { device: phone, domain: 'shop.example' } }], reason: 'kim needs shop.example', request_key: `page-${String(++n).padStart(8, '0')}` });
+    const check = async (r) => {
+      const theirs = await look(mia, r.id);
+      assert.ok(!theirs.includes('shop.example'), theirs);
+      assert.ok(!theirs.includes(w.store.request(r.id).digest), 'nothing that proves a guess');
+      assert.ok(theirs.includes('mcp.word.a_page') && theirs.includes('handy'));
+      const own = await look(kim, r.id);
+      assert.ok(own.includes('"value":"shop.example"') && own.includes('kim needs') && !own.includes('mcp.word.a_page'));
+    };
+    const r = await propose();
+    await check(r);
+    await yes(r);
+    await check(r);
+    const back = await w.requests.undo(access.id, r.id); // names it as well
+    assert.ok(!(await look(mia, back.id)).includes('shop.example'));
+    const no = await mia.post(`/api/v1/mcp/requests/${back.id}/reject`, {}).expect(200);
+    assert.equal(no.body.request.state, 'rejected');
+    assert.ok(!JSON.stringify(no.body).includes('shop.example'));
+    assert.equal(rows().length, 1, 'still open: taking it back was refused');
+    for (const t of ['activity_log', 'notifications']) assert.ok(!JSON.stringify(w.db.prepare(`SELECT * FROM ${t}`).all()).includes('shop.example'), t);
+  });
+
   it('asks during access for a while, too', async () => {
     const was = grants.live;
     grants.live = (id, kind) => (kind === grants.FULL ? { until: Date.now() + 3600_000 } : was(id, kind));

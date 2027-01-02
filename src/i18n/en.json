@@ -12630,6 +12630,7 @@
   "mcp.word.second_app": "Code from an app",
   "mcp.word.days_1": "1 day",
   "mcp.word.days_n": "{{n}} days",
+  "mcp.word.a_page": "a page",
   "mcp.word.hours_1": "1 hour",
   "mcp.word.hours_n": "{{n}} hours",
   "mcp.word.minutes_n": "{{n}} minutes",

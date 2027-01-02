@@ -294,7 +294,7 @@ module.exports = {
   }),
   // ─── One page for an hour, on a VPN device of this person (services/vpnDnsPages.js) ───
   'home.dns_page': {
-    route: 'POST /system/dns/pages', area: 'home', effect: 'change', always: true,
+    route: 'POST /system/dns/pages', area: 'home', effect: 'change', always: true, private: { 'mcp.line.dns_page': 'mcp.word.a_page' }, // like the activity log of the DNS protection
     de: 'DNS-Schutz: eine Seite eine Stunde erlauben', en: 'DNS protection: allow one page for an hour',
     params: { device: { type: 'id', say: 'Number of a VPN device of the person themselves, from peers.list' }, domain: { type: 'text', max: 253, say: 'The blocked page, like example.com; everything below it opens, too. Always for one hour' } },
     clean: pageClean, state: (p, ctx) => pageState(p, ctx),
@@ -319,7 +319,7 @@ module.exports = {
     out: (b) => ({ allowed: true, until: b.page.until, ...(b.page.stronger ? { still_blocked_by: b.page.stronger } : {}) }),
   },
   'home.dns_page_end': {
-    route: 'DELETE /system/dns/pages/:id', area: 'home', effect: 'change', always: true,
+    route: 'DELETE /system/dns/pages/:id', area: 'home', effect: 'change', always: true, private: { 'mcp.line.dns_page_shut': 'mcp.word.a_page' },
     de: 'DNS-Schutz: eine erlaubte Seite wieder sperren', en: 'DNS protection: block an allowed page again',
     params: { device: { type: 'id', say: 'Number of a VPN device of the person themselves, from peers.list' }, domain: { type: 'text', max: 253, say: 'The page as it was allowed' } },
     clean: pageClean, state: (p, ctx) => pageState(p, ctx),
