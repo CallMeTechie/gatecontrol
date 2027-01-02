@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.422.0] — 2027-01-02
+
+### Features
+- Rückfrage vor dem Verlassen, wenn in einem Plugin etwas offen ist (#831)
+
+---
+
 ## [1.421.0] — 2027-01-02
 
 ### Features
