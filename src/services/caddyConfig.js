@@ -1468,6 +1468,12 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     }
   }
 
+  // the own addresses are logged without what people look for (services/caddyOwnLogs.js)
+  // the access from the cloud has an address of its own (services/mcp/cloudSignIn.js)
+  let mcpCloudHost = null;
+  try { mcpCloudHost = require('./mcp/cloudSignIn').domain(); } catch (err) { logger.warn({ err: err.message }, 'mcp cloud: its address unavailable'); }
+  require('./caddyOwnLogs').apply(caddyConfig, [gcHost, ...vpnMgmtHosts, ...portalHosts, mcpCloudHost]);
+
   // L4 config
   if (l4Routes.length > 0) {
     const activeL4Routes = [];
