@@ -5583,11 +5583,12 @@ process — TCP sockets, WebSockets and, since 1.216.0, IMAP sessions
   another tab of the portal asks nothing: the frame is only hidden and goes
   on running; what it said still counts when the page is closed then. Signing
   out and the end of a session never wait for an answer. A new document in
-  the frame starts with `false`. When the plugin itself opens another page
+  the frame that has `window.GC` starts with `false`; do not load another
+  kind of page into your own frame, a `true` can outlast it. When the plugin itself opens another page
   (`GC.openSettings`, `GC.navigate`, `GC.openPortal`, `GC.openUrl` …), its own
   `true` does not count: save first. While **another** plugin on the page has
-  something open, such a call only works right after a click or a key and at
-  most every 1.5 seconds. Say `true` only when something is really
+  something open, such a call only works right after a click or a key in
+  this frame and at most every 1.5 seconds. Say `true` only when something is really
   stuck (saving failed or takes long), not with every key: the question can
   cost the last request a page sends while it goes away — measured in
   Chromium, it arrives when nobody is asked, and not when somebody closes the

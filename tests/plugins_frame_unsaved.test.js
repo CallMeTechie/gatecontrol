@@ -48,7 +48,7 @@ describe('in the page', () => {
     vm.runInNewContext(read('plugin-bridge.js'), { window, navigator, document, CustomEvent: class {}, MutationObserver: class { observe() {} }, JSON, Blob, URL, indexedDB: null, fetch: async () => { throw new Error('no fetch'); }, Date: FakeDate, setTimeout: (fn) => later.push(fn), Number, Promise, Object, Set });
     const fire = (type, e) => (handlers[type] || new Set()).forEach((fn) => fn(e));
     return {
-      frames, fire, went, click: (is = true) => { navigator.userActivation.isActive = is; },
+      frames, fire, went, click: (i) => { navigator.userActivation.isActive = i !== null; if (i !== null) document.activeElement = frames[i]; },
       loaded(i) { frames[i].on.load(); later.splice(0).forEach((fn) => fn()); },
       nav: (i, page = 'seite') => fire('message', { source: frames[i].contentWindow, origin: 'null', data: { type: 'gc-nav', page } }), later: (ms) => { now += ms; }, listens: () => (handlers.beforeunload || new Set()).size,
       say: (i, is, more = {}) => fire('message', { source: frames[i].contentWindow, origin: 'null', data: { type: 'gc-unsaved', is }, ...more }),
@@ -115,14 +115,16 @@ describe('in the page', () => {
     p.say(0, true); p.say(1, true);
     for (let i = 0; i < 50; i += 1) { p.nav(0); p.later(2000); }
     assert.equal(p.went.length, 0, 'nobody clicked');
-    p.click();
+    p.click(1); p.nav(0);
+    assert.equal(p.went.length, 0, 'the click was in the other frame');
+    p.click(0);
     p.nav(0, 'gibt-es-nicht');
-    p.nav(0); p.nav(0); p.nav(1);
+    p.nav(0); p.nav(0);
     assert.deepEqual([p.went.length, p.leave().asked], [1, 1], 'once after the click, and the other one counts');
     p.later(1500);
     p.nav(0);
     assert.equal(p.went.length, 2);
-    p.click(false); p.later(1500); p.say(1, false);
+    p.click(null); p.later(1500); p.say(1, false);
     p.nav(0);
     assert.equal(p.went.length, 3, 'nothing of another one open: as before, without a click');
   });

@@ -100,6 +100,9 @@ module.exports = (ctx) => {
         await loop(6000); // later than what counts as a click: this call from outside is one for the browser
         await p.waitForTimeout(9000);
         step('plugin unsaved: without a click it cannot make the browser ask about another one', asked.length === 0 && where() === '/', JSON.stringify(asked));
+        await (await inside('fb')).click('#t');
+        for (let i = 0; i < 5; i += 1) { await p.keyboard.type('abc'); await p.waitForTimeout(800); }
+        step('plugin unsaved: nor while somebody types in the other one', asked.length === 0 && where() === '/', String(asked.length));
         await (await inside('fa')).click('#t');
         await p.waitForTimeout(6000);
         step('plugin unsaved: after a click a few times at most', asked.length >= 1 && asked.length <= 4 && where() === '/', String(asked.length));

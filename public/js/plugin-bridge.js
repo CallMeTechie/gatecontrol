@@ -287,12 +287,13 @@
   /**
    * May this frame change the page now? As ever while no other frame has something open. Else the browser will ask, and a plugin
    * must not make it ask again and again: only after a click or a key, and not twice within 1.5 seconds.
+   * The browser counts a click for the whole page, so the focus must be in this frame: typing in another one is not for it.
    */
   function maySwitch(frame) {
     const now = Date.now();
     if (openIn(frame)) {
       const ua = navigator.userActivation;
-      if ((ua && ua.isActive !== true) || now - lastSwitch < 1500) return false;
+      if ((ua && ua.isActive !== true) || document.activeElement !== frame || now - lastSwitch < 1500) return false;
       lastSwitch = now;
     }
     switching = { frame, until: now + 1000 };
