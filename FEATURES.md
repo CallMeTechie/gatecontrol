@@ -1246,6 +1246,7 @@ log, Caddy's access log and remote desktop sessions.
   aufgetreten"), webhooks and alert e-mails pick it up.
 - **Zugriffe** (access log with status classes and counts) and **Gespeicherte Filter** (saved filters and export templates,
   shared by all administrators, table `log_saved_views`).
+- GateControl's own addresses (management, portal, `/api/`) are logged without what follows the question mark: `…/search?REDACTED`. What people look for stands in no log. Your services are logged with the whole address.
 - **Export** — current view, selection, one problem, time window around an
   entry, or the **Fehlerbericht** (ZIP: README with versions, `problems.json`,
   per problem up to 10 examples with all entries ±10 s, `versions.json`);

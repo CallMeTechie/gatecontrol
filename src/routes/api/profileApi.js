@@ -23,8 +23,10 @@
  *   DELETE …/profile/emails/:id            → { ok, profile }
  *   GET    …/profile/export                the JSON file "Meine Daten" (Content-Disposition: attachment)
  *
- *   GET    …/profile/missing-files         { ok, files: [{ plugin, path, version, bytes }], count }: the person's own files that are neither
- *                                            at their storage target nor on this server (services/plugins/mediaCheck.js)
+ *   GET    …/profile/missing-files         { ok, files: [{ plugin, path, version, bytes, goneAt? }], count, gone }: the person's own files that are neither
+ *                                            at their storage target nor on this server (services/plugins/mediaCheck.js); gone: of these, how
+ *                                            many went with their storage target for good (goneAt: when)
+ *   DELETE …/profile/missing-files         → { ok, cleared }: the names of the latter go
  *
  * "Meine Orte" (services/places.js, docs/feature-user-profile.md "Meine Orte"):
  *   GET    …/profile/places[?shared=1]     { ok, places, family, limits, options, search[, shared] }
@@ -209,6 +211,9 @@ function handlers(userIdOf, opts, { confirmEmail, also } = {}) {
       res.set('Cache-Control', 'no-store');
       try { return res.json({ ok: true, ...require('../../services/plugins/mediaCheck').ownLost(userIdOf(req)) }); } catch (err) { return sendError(req, res, err, 'missing files'); }
     },
+    clearMissingFiles(req, res) {
+      try { return res.json({ ok: true, cleared: require('../../services/plugins/mediaCheck').clearGone(userIdOf(req)) }); } catch (err) { return sendError(req, res, err, 'missing files'); }
+    },
     async searchPlaces(req, res) {
       res.set('Cache-Control', 'no-store');
       try {
@@ -238,6 +243,7 @@ function mount(router, h, { write = [], guard = [], read = [] } = {}) {
   router.delete('/profile/emails/:id', ...w, h.removeEmail);
   router.get('/profile/export', ...w, h.exportData);
   router.get('/profile/missing-files', ...r, h.missingFiles);
+  router.delete('/profile/missing-files', ...w, h.clearMissingFiles);
   router.get('/profile/places', ...r, h.listPlaces);
   router.post('/profile/places', ...w, h.addPlace);
   router.get('/profile/places/:id', ...r, h.getPlace);

@@ -430,6 +430,8 @@ chmod 600 "$BACKUP"   # enthält Secrets — entsprechend schützen
 
 Das Archiv ist self-contained und kann die komplette Installation wiederherstellen. Verschlüsselt oder auf einem Access-kontrollierten Volume speichern.
 
+Es enthält auch die Protokolle (`data/caddy/access.log`, `data/logs/`) mit Adressen und Zugriffen deiner Dienste, in älteren Zeilen auch mit Suchworten aus GateControl. Die Sicherungen, die GateControl selbst anlegt, enthalten keine Protokolldateien.
+
 ### In-UI-Backup
 
 Einstellungen → Backups → **Konfiguration herunterladen**. Liefert eine portable JSON-Datei mit Peers, Routen, Route-Auth-Configs, ACL-Regeln, Settings, Webhooks und verschlüsselten Keys. Die Sicherung enthält alle Konten, darum fragt GateControl vor jedem Herunterladen „Bist du es?“ (Passkey bzw. 2FA-Code, ohne beides das Passwort). Wiederherstellen unter Einstellungen → **Gefahrenzone** — funktioniert über Instanzen hinweg, solange der Encryption-Key identisch ist (oder dieselbe Instanz ist).

@@ -3,7 +3,7 @@
 const { Router } = require('express');
 const { requireAuth, requireAdmin, guestOnly, safeClaudeLink } = require('../middleware/auth');
 const { csrfProtection } = require('../middleware/csrf');
-const { adminPageLimiter, loginLimiter, passkeyLoginLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter } = require('../middleware/rateLimit');
+const { adminPageLimiter, loginLimiter, passkeyLoginLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter, mcpAuthorizeLimiter } = require('../middleware/rateLimit');
 const config = require('../../config/default');
 const { hasFeature } = require('../services/license');
 const { stringsWithPrefix } = require('../middleware/i18n');
@@ -773,13 +773,13 @@ router.get('/users/:id/devices/:peerId', apiLimiter, requireAuth, (req, res) => 
 // MCP access: one computer, one request, access for a while (docs/feature-mcp.md „Oberfläche“), below its section of the
 // settings. It leads to confirmations, so no page may show it inside itself.
 const MCP_HOME = '/settings/mcp';
-const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.', 'mcp.ask.', 'mcp.line.', 'mcp.word.', 'mcp.warn.', 'mcp.did.', 'mcp.fn.'];
-function claudePage(req, res, { peer = null, request = null, time = null }) {
+const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.', 'mcp.ask.', 'mcp.line.', 'mcp.word.', 'mcp.warn.', 'mcp.did.', 'mcp.fn.', 'mcp.cloud.'];
+function claudePage(req, res, { peer = null, request = null, time = null, connect = null, cloud = false }) {
   const csp = res.getHeader('Content-Security-Policy');
   if (typeof csp === 'string') res.setHeader('Content-Security-Policy', csp.replace(/frame-ancestors [^;]*/, "frame-ancestors 'none'"));
   res.setHeader('X-Frame-Options', 'DENY');
   return res.render(`${res.locals.theme}/pages/claude-code.njk`, {
-    title: `${res.locals.t('nav.settings')} / ${res.locals.t('st.nav.mcp')}`, activeNav: 'settings', claudePeer: peer, claudeRequest: request, claudeTimePage: time,
+    title: `${res.locals.t('nav.settings')} / ${res.locals.t('st.nav.mcp')}`, activeNav: 'settings', claudePeer: peer, claudeRequest: request, claudeTimePage: time, claudeConnect: connect, claudeCloud: cloud,
     claudeI18n: JSON.stringify(stringsWithPrefix(req.language || res.locals.language, CLAUDE_I18N_PREFIXES)).replace(/</g, '\\u003c'),
   });
 }
@@ -789,6 +789,9 @@ router.get(`${MCP_HOME}/computers/:id`, apiLimiter, requireAuth, (req, res) => {
   const peer = id && require('../services/mcp/accesses').peer(id);
   return peer ? claudePage(req, res, { peer: { id: peer.id, name: peer.name } }) : res.redirect(MCP_HOME);
 });
+
+/** Claude in the cloud: switching it on, who is connected, what it may see (docs/feature-mcp-cloud.md „Eingang“). */
+router.get(`${MCP_HOME}/cloud`, apiLimiter, requireAuth, (req, res) => (adminOrRedirect(req, res) ? claudePage(req, res, { cloud: true }) : undefined));
 
 /** One request of Claude Code: what it wants to change, to confirm or to refuse. The page says itself when there is none. */
 router.get(`${MCP_HOME}/requests/:request`, apiLimiter, requireAuth, (req, res) => {
@@ -802,6 +805,18 @@ router.get(`${MCP_HOME}/access/:id/:what`, apiLimiter, requireAuth, (req, res) =
   const id = positiveId(req.params.id);
   const ok = id && ['start', 'changes'].includes(req.params.what) && require('../services/mcp/store').access(id);
   return ok ? claudePage(req, res, { time: { id, what: req.params.what } }) : res.redirect(MCP_HOME);
+});
+
+/** Claude in the cloud asks to be let in (docs/feature-mcp-cloud.md „Anmeldung“). Whatever does not fit gets the same page as what is not there. */
+router.get('/oauth/authorize', mcpAuthorizeLimiter, (req, res) => {
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  const id = require('../services/mcp/cloudSignIn').authorize(req.query);
+  if (!id) return res.status(404).render(`${res.locals.theme}/pages/404.njk`, { title: '404' });
+  return res.redirect(`/login?returnTo=${encodeURIComponent(`${MCP_HOME}/connect/${id}`)}`);
+});
+router.get(`${MCP_HOME}/connect/:ticket`, apiLimiter, requireAuth, (req, res) => {
+  if (!adminOrRedirect(req, res)) return undefined;
+  return require('../services/mcp/cloudSignIn').TICKET_RE.test(req.params.ticket) ? claudePage(req, res, { connect: req.params.ticket }) : res.redirect(MCP_HOME);
 });
 
 // The addresses from before, in older notices, bookmarks and logs: put together anew from their checked parts. The browser

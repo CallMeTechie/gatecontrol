@@ -209,12 +209,17 @@ function safeClaudeLink(v) {
   const m = typeof v === 'string' ? CLAUDE_LINK_RE.exec(v) : null;
   return m ? `/settings/mcp/requests/req_${hex12(m[1])}${hex12(m[2])}` : null;
 }
+/** Claude in the cloud sent the browser here (services/mcp/cloudSignIn.js): the page on which a person agrees. */
+function safeConnectLink(v) {
+  const m = typeof v === 'string' ? /^\/settings\/mcp\/connect\/aut_([0-9a-f]{12})([0-9a-f]{12})$/.exec(v) : null;
+  return m ? `/settings/mcp/connect/aut_${hex12(m[1])}${hex12(m[2])}` : null;
+}
 // „Rechner verbinden“ (docs/feature-linux-pairing.md): the QR code of a computer opens it on a phone nobody is signed in on; and the own
 // account („Das war ich nicht“, services/mcp/factors.js). These addresses, nothing behind them.
 const FIXED_PAGES = Object.freeze(['/rechner-verbinden', '/profile']);
 const safeFixedPage = (v) => FIXED_PAGES.find((p) => p === v) || null;
 /** Any page „Freigaben“ of the assistant, a request of Claude Code, or one of those, a login may return to. */
-const safeApprovalsLink = (v) => safePlanLink(v) || safeWatchLink(v) || safeClaudeLink(v) || safeFixedPage(v);
+const safeApprovalsLink = (v) => safePlanLink(v) || safeWatchLink(v) || safeClaudeLink(v) || safeConnectLink(v) || safeFixedPage(v);
 
 // Paths below /api/v1 that a session WITHOUT the admin role may still use:
 // its own profile, password, language, 2FA and portal PIN, the session probe
@@ -302,4 +307,4 @@ function homeFor(user) {
   return user && user.role === 'admin' ? '/dashboard' : '/profile';
 }
 
-module.exports = { requireAuth, requireAdmin, requireAdminSession, requirePerson, guestOnly, safeReturnTo, safeGatewayLink, safePlanLink, safeWatchLink, safeClaudeLink, safeApprovalsLink, SELF_SERVICE_PATHS, extractToken, accessOf, isAdminSession, sessionAllowed, homeFor };
+module.exports = { requireAuth, requireAdmin, requireAdminSession, requirePerson, guestOnly, safeReturnTo, safeGatewayLink, safePlanLink, safeWatchLink, safeClaudeLink, safeConnectLink, safeApprovalsLink, SELF_SERVICE_PATHS, extractToken, accessOf, isAdminSession, sessionAllowed, homeFor };

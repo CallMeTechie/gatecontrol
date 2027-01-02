@@ -28,6 +28,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -128,6 +130,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -201,6 +205,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -288,6 +294,8 @@ jobs:
       E2E_OUT: /tmp/gc-e2e/shots
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -356,7 +364,7 @@ jobs:
       - name: Browser scenarios
         env:
           NODE_PATH: /tmp/pw/node_modules
-        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy sshfiles sshfilesadmin sshfilescopy claudecode sshfilestext sshfilespictures sshfileszip sshfilesfind sshfilesrights sshfilespath gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice newdevice cursor linuxpair' }}
+        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone storagefound storagecheck logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy sshfiles sshfilesadmin sshfilescopy claudecode sshfilestext sshfilespictures sshfileszip sshfilesfind sshfilesrights sshfilespath gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice newdevice cursor linuxpair homechoice deviceaccess emptylist' }}
 
       - name: App log
         if: failure()
@@ -380,6 +388,8 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'mutation-test')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
