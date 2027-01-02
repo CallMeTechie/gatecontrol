@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.413.0] — 2027-01-01
+
+### Features
+- Prüfen, ob alle Dateien auf dem Speicherziel liegen (#818)
+
+---
+
 ## [1.412.0] — 2027-01-01
 
 ### Features

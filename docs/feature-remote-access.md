@@ -122,6 +122,12 @@ The core adds:
 * **Host keys** — pinned per target: the first connection asks the person to confirm the fingerprint, a
   different key blocks and lands in the activity log (`remote_host_key_changed`). `gc.remote.hostKeys.*` for the
   plugin (pin a key the Linux agent reported, reset after a planned change).
+* **Key exchange** — what ssh2 offers by default, in its order. On Node ≥ 24.7 (the image) that starts with the
+  post-quantum `mlkem768x25519-sha256`; a device that does not know it (OpenSSH before 9.9, dropbear before 2025) gets
+  the same classical method as before, and so does everything on Node 22. The type of the host key does not depend on
+  it, a pinned key stays valid. The log has one line per connection (`ssh: key exchange` with `kex`, `hostKey`,
+  `cipher`, `postQuantum`), without address or name. When the device renews the keys of an open connection, the host key
+  has to be the one accepted at its start (`connectSsh` in `term.js`; `tests/remote_ssh_kex.test.js`).
 * **Keys** — `gc.remote.vault.generate` makes an ed25519 pair in the core; the plugin shows the public key for
   `authorized_keys`, the private one never leaves the vault.
 * **Native apps** — `POST /api/v1/client/remote/term-token` turns a ticket into a WebSocket token for an app
