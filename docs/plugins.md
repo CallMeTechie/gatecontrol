@@ -3984,8 +3984,8 @@ filtern". Without it `gc.vpnDns` does not exist and the host answers
 `blockForeignDns`, `status().foreignDns`, `devices()[].foreignDnsBlocked`)
 and `4` since 1.267.0 (profiles shared with a home network: `profile.home`,
 `homes()`; the setting `homeInternet`, `devices()[].internetPaused` /
-`.timesSuspended`, the reason `paused`, `blockedBy.pause`) and `5` since the
-version after 1.409 (single pages for a while, see below).
+`.timesSuspended`, the reason `paused`, `blockedBy.pause`) and `5` with
+single pages for a while (see below): ask for the number, not the version.
 
 **Nothing runs without such a plugin.** The filter service is started, and the
 DNS chain claimed, only while the settings say `enabled` **and** a plugin with
