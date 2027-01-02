@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.421.0] — 2027-01-02
+
+### Features
+- Ablehnungen eines Zugangs nennen einen festen Code (#825)
+
+---
+
 ## [1.420.0] — 2027-01-02
 
 ### Features
