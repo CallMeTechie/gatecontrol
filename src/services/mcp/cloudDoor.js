@@ -82,7 +82,7 @@ function view({ userId, ip = null }, now = Date.now()) {
   const on = name();
   const link = on ? signIn.linkOf(userId) : null;
   return {
-    licensed: accesses.licensed(), stopped: !!accesses.stopped(), on: !!on, elsewhere: !on && accesses.onItsComputer(ip), domain: on || suggestion(), passkeys: passkeys(userId), sections: require('./cloud').NAMES, needs: require('./stage').SEEN,
+    licensed: accesses.licensed(), stopped: !!accesses.stopped(), on: !!on, elsewhere: (!on && accesses.onItsComputer(ip)) || accesses.cloudFrom(ip) !== null, overVpn: accesses.cloudFrom(ip), domain: on || suggestion(), passkeys: passkeys(userId), sections: require('./cloud').NAMES, needs: require('./stage').SEEN,
     waiting: link && link.until > now ? { address: `https://${on}/mcp/${link.path}`, until: new Date(link.until).toISOString(), secondsLeft: Math.ceil((link.until - now) / 1000) } : null,
     accesses: store.accesses().filter(accesses.isCloud).map((a) => ({ ...accesses.view(a, userId), passkey: keyName(a) })).sort((a, b) => Number(!!(b.owner && b.owner.self)) - Number(!!(a.owner && a.owner.self))),
   };
@@ -102,6 +102,8 @@ function wanted(body, who) {
   const on = name();
   // a door into the whole server: as „Wieder erlauben“
   if (!on && accesses.onItsComputer(who.ip)) throw new McpError('same_computer');
+  const from = accesses.cloudFrom(who.ip); // also when it is on: a new connection, or a longer one
+  if (from) throw new McpError('cloud_over_vpn', from);
   const domain = on || clean(b.domain);
   if (!domain) throw new McpError('name', { reason: 'invalid' });
   return { domain, passkey: key.id, turnsOn: !on, purpose: `mcp:cloud:open:${store.sha(store.canonical({ domain, passkey: key.id, turnsOn: !on }))}` };

@@ -149,6 +149,8 @@ async function control(b) {
     agents.agent = () => { const c = require('../../config/default').app; const was = c.baseUrl; c.baseUrl = 'https://gate.example.com'; try { return line(); } finally { c.baseUrl = was; } };
     claude = { id, ip: '10.8.0.41', token: require('../../src/services/tokens').create({ name: 'agent', scopes: ['client'], peerId: id }).rawToken };
   }
+  // is the computer the one GateControl runs on? 'yes', 'ask' (GateControl cannot see it), 'no'
+  if (b.claude && b.claude.server) require('../../src/services/mcp/onServer')._setForTest({ interfaces: () => (b.claude.server === 'yes' ? { wg0: [{ address: '10.8.0.41', internal: false }] } : {}), sees: () => b.claude.server !== 'ask' });
   if (b.claude && b.claude.version) db().prepare("UPDATE peers SET client_version = ? WHERE name = 'debian-werkstatt'").run(b.claude.version); // not said yet what it can do
   if (b.claude && b.claude.agent) { // updated: the version that can do it
     const id = db().prepare("SELECT id FROM peers WHERE name = 'debian-werkstatt'").get().id;
@@ -158,6 +160,7 @@ async function control(b) {
   if (b.claude && b.claude.cloud) { // the door is open and Claude in the cloud has sent the browser here → the ticket
     const signIn = require('../../src/services/mcp/cloudSignIn');
     const key = db().prepare("SELECT p.id, p.user_id FROM admin_passkeys p JOIN users u ON u.id = p.user_id WHERE u.role = 'admin' ORDER BY p.id LIMIT 1").get();
+    if (!signIn.door()) db().prepare("INSERT OR REPLACE INTO mcp_cloud (id, domain, on_at) VALUES (1, 'claude.example.com', 1)").run();
     const link = signIn.open(key.user_id, key.id);
     ids = { ticket: signIn.authorize({ response_type: 'code', client_id: signIn.CLIENT, redirect_uri: signIn.CALLBACK, code_challenge: require('crypto').createHash('sha256').update('v'.repeat(64)).digest('base64url'), code_challenge_method: 'S256', state: 'e2e', resource: `https://claude.example.com/mcp/${link.path}` }) };
   }

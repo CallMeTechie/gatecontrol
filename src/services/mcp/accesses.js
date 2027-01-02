@@ -137,7 +137,30 @@ function sameComputer(ip, p) {
 /** Does somebody decide here from a computer on which Claude works? Then it could be Claude: nothing for the whole server from there. */
 const onItsComputer = (ip) => store.accesses().some((a) => sameComputer(ip, peer(a.peer_id)));
 
-const KEYS = { create: ['peerId', 'account', 'areas'], change: ['enabled', 'areas', 'webDomain', 'sees'] };
+/** Why nobody may decide about this access from there, null when they may. access: as stored, or { peer_id, on_server } of one being made */
+function wrongPlace(ip, access) {
+  const p = access ? peer(access.peer_id) : null;
+  if (sameComputer(ip, p)) return 'same_computer';
+  const onServer = require('./onServer');
+  return p && (access.on_server === 1 || onServer.holds(access)) && !onServer.otherDevice(ip, p.id) ? 'over_vpn' : null;
+}
+/**
+ * Whatever gives Claude in the cloud more (switching it on, a new connection, more to see or to do; longer is a new connection): while Claude
+ * Code works on the server itself, this is for another device in the VPN. → as serverAt(), null when it is fine.
+ * Ending, taking away and rejecting never ask for this.
+ */
+const cloudFrom = (ip) => serverAt(ip);
+/**
+ * Is this the wrong place for what concerns the whole server, because Claude Code works on it, or did until a day ago? → { until: ISO | null }
+ * (null: as long as it does), null when it is fine.
+ */
+function serverAt(ip, now = Date.now()) {
+  const onServer = require('./onServer');
+  if (store.accesses().some((a) => !isCloud(a) && onServer.holds(a) && onServer.alive(a) && wrongPlace(ip, a))) return { until: null };
+  const wrong = onServer.ended(now).filter((x) => sameComputer(ip, peer(x.peerId)) || !onServer.otherDevice(ip, x.peerId));
+  return wrong.length ? { until: new Date(Math.max(...wrong.map((x) => x.until))).toISOString() } : null;
+}
+const KEYS = { create: ['peerId', 'account', 'areas', 'onServer'], change: ['enabled', 'areas', 'webDomain', 'sees'] };
 /**
  * What the page asks for, checked and complete: exactly this is confirmed and then stored.
  * id null: a new access. → { id, peerId, account, enabled, areas, asks, was }  asks: needs a confirmation
@@ -151,7 +174,10 @@ function plan(id, body, userId) {
     if (typeof b.account !== 'string' || !ACCOUNT_RE.test(b.account) || b.account === 'root') throw new McpError('invalid', { field: 'account' });
     if (peerProblem(peer(b.peerId), userId)) throw new McpError('invalid', { field: 'peerId' });
     if (store.accessFor(b.peerId, b.account)) throw new McpError('exists');
-    return { id, peerId: b.peerId, account: b.account, enabled: true, areas: stage.mergeAreas(stage.defaults(), b.areas === undefined ? {} : b.areas), asks: true, was: null };
+    if (b.onServer !== undefined && typeof b.onServer !== 'boolean') throw new McpError('invalid', { field: 'onServer' });
+    // GateControl cannot see it, so the person has to say it: no answer is not a no
+    if (b.onServer === undefined && require('./onServer').about(peer(b.peerId)) === 'ask') throw new McpError('on_server_unknown');
+    return { id, onServer: b.onServer === true || require('./onServer').is(peer(b.peerId)), peerId: b.peerId, account: b.account, enabled: true, areas: stage.mergeAreas(stage.defaults(), b.areas === undefined ? {} : b.areas), asks: true, was: null };
   }
   const a = store.access(id);
   if (!a || a.revoked_at) throw new McpError('not_found');
@@ -173,7 +199,7 @@ function plan(id, body, userId) {
   return { id, peerId: a.peer_id, account: a.account, ...next, ...sees, asks: asks || more, was };
 }
 /** What the confirmation is bound to: also what it was before, so that nothing changed in between slips in. */
-const purposeOf = (p) => `mcp:access:${store.sha(store.canonical({ id: p.id, peerId: p.peerId, account: p.account, enabled: p.enabled, areas: p.areas, webDomain: p.webDomain || null, was: p.was, ...(p.sees ? { sees: p.sees } : {}) }))}`;
+const purposeOf = (p) => `mcp:access:${store.sha(store.canonical({ id: p.id, peerId: p.peerId, account: p.account, enabled: p.enabled, areas: p.areas, webDomain: p.webDomain || null, was: p.was, ...(p.onServer ? { onServer: true } : {}), ...(p.sees ? { sees: p.sees } : {}) }))}`;
 
 function save(p, userId, now = Date.now()) {
   if (p.id !== null) {
@@ -190,10 +216,10 @@ function view(a, userId) {
   const p = peer(a.peer_id);
   const owner = a.owner_user_id == null ? null : getDb().prepare('SELECT username, display_name FROM users WHERE id = ?').get(a.owner_user_id);
   return {
-    id: a.id, kind: isCloud(a) ? 'cloud' : 'computer', ...(isCloud(a) ? { expiresAt: Number.isFinite(new Date(a.expires_at).getTime()) ? new Date(a.expires_at).toISOString() : null, sees: seesOf(a) } : {}), peerId: a.peer_id, computer: p ? p.name : null, account: a.account, enabled: a.enabled === 1, problem: problemOf(a), areas: areasOf(a), renewed: renewed(a), added: added(a), webDomain: a.web_domain || null, addresses: require('./web').openFor(a.id).map(({ address, endsAt }) => ({ address, endsAt })), braked: a.brake_at ? new Date(a.brake_at).toISOString() : null, ...require('./grants').view(a.id),
+    id: a.id, kind: isCloud(a) ? 'cloud' : 'computer', ...(isCloud(a) ? { expiresAt: Number.isFinite(new Date(a.expires_at).getTime()) ? new Date(a.expires_at).toISOString() : null, sees: seesOf(a) } : {}), peerId: a.peer_id, computer: p ? p.name : null, account: a.account, enabled: a.enabled === 1, problem: problemOf(a), areas: areasOf(a), renewed: renewed(a), added: added(a), webDomain: a.web_domain || null, onServer: a.on_server === 1, addresses: require('./web').openFor(a.id).map(({ address, endsAt }) => ({ address, endsAt })), braked: a.brake_at ? new Date(a.brake_at).toISOString() : null, ...require('./grants').view(a.id),
     owner: owner ? { name: owner.display_name || owner.username, self: a.owner_user_id === userId } : null,
     createdAt: new Date(a.created_at).toISOString(), lastUsedAt: a.last_used_at ? new Date(a.last_used_at).toISOString() : null,
   };
 }
 
-module.exports = { isCloud, addCloud, seesOf, CLOUD_MS, _personBasis: personBasis, _computerBasis: computerBasis, stopped, setStopped, licensed, admin, peer, computers, problemOf, tooNew, areasOf, renewed, sameComputer, onItsComputer, plan, purposeOf, save, view };
+module.exports = { isCloud, addCloud, seesOf, CLOUD_MS, _personBasis: personBasis, _computerBasis: computerBasis, stopped, setStopped, licensed, admin, peer, computers, problemOf, tooNew, areasOf, renewed, sameComputer, wrongPlace, serverAt, cloudFrom, onItsComputer, plan, purposeOf, save, view };

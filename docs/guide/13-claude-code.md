@@ -424,6 +424,25 @@ the change from the dashboard. If the new backup line works, press “Works”.
 You are confirming from the computer you want to connect. Open GateControl on
 another device.
 
+#### “Claude works on the GateControl server itself here”
+
+Claude Code runs on the same computer as GateControl. Then you confirm only with
+another device over the VPN, for example your phone: switch the VPN on and open
+the notification. Rejecting and stopping work from anywhere.
+
+The same then holds when you want to connect Claude over the internet, extend
+that access or allow it more. If you have no other device in the VPN yet, set one
+up under “Devices”. If you remove the access for Claude on the server, this holds
+for another 24 hours. The page says until when.
+
+Single requests that Claude makes over the internet you still confirm from
+anywhere with your passkey, also without the VPN. Use your phone or another
+computer for that, **not the browser on the server**. GateControl cannot reliably
+tell whether you are sitting there, and does not stop you.
+
+**Caution:** Use an account for Claude there that cannot become root and may not
+use Docker. An account with these rights can get around every question.
+
 #### It stays at “Waiting for Claude Code”
 
 - Did you run the command under the account you typed?

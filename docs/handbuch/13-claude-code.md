@@ -439,6 +439,25 @@ Das Gateway läuft seit über einer Stunde über die Notleitung oder meldet sich
 Du bestätigst von dem Rechner aus, den du verbinden willst. Öffne GateControl
 auf einem anderen Gerät.
 
+#### „Claude arbeitet hier auf dem GateControl-Server selbst“
+
+Claude Code läuft auf demselben Rechner wie GateControl. Dann bestätigst du nur
+mit einem anderen Gerät über das VPN, zum Beispiel am Handy: Schalte das VPN ein
+und öffne die Mitteilung. Ablehnen und Anhalten gehen überall.
+
+Dasselbe gilt dann, wenn du Claude über das Internet verbinden, den Zugang
+verlängern oder mehr erlauben willst. Hast du noch kein anderes Gerät im VPN,
+richte unter „Geräte“ eins ein. Entfernst du den Zugang für Claude auf dem
+Server, gilt das noch 24 Stunden. Die Seite nennt den Zeitpunkt.
+
+Einzelne Anfragen, die Claude über das Internet stellt, bestätigst du weiter
+überall mit deinem Passkey, auch unterwegs ohne VPN. Nimm dafür dein Handy oder
+einen anderen Rechner, **nicht den Browser auf dem Server**. GateControl kann
+nicht sicher erkennen, ob du gerade dort sitzt, und hält dich davon nicht ab.
+
+**Achtung:** Nimm dort für Claude ein Konto, das nicht root werden und Docker
+nicht benutzen darf. Ein Konto mit diesen Rechten kann jede Rückfrage umgehen.
+
 #### Es bleibt bei „Wartet auf Claude Code“
 
 - Hast du den Befehl unter dem Konto ausgeführt, das du eingegeben hast?
