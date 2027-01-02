@@ -12,8 +12,9 @@
 // (srv0.logs.logger_names) and with it
 //   own        the same file access.log (Caddy opens a file once), its own encoder
 //   own_errors http.log.error of these hosts → stderr, as the default log
-// The warnings of http.handlers.reverse_proxy carry no logger name per host. They are told apart by the path: below /api/v1/ with a
-// first part that GateControl has (OWN_API), /portal and /plugins.
+// The warnings of http.handlers.reverse_proxy (an answer that broke off) carry no logger name per host. They are told apart by the
+// path: below /api/v1/ with a first part that GateControl has (OWN_API), /portal, /plugins and /logs — the ones with a search. Other
+// pages of the management keep their query there, and a service of the person with the very same path loses it.
 
 const NAME = 'gc_own';
 const QUERY = { regexp: '\\?.*$', value: '?REDACTED' };
@@ -23,7 +24,7 @@ const OWN_API = ['access', 'ai', 'assistant', 'caddy', 'client', 'cloud-accounts
   'gateway-locations', 'gateway-pools', 'gateway-ssh', 'gateways', 'groups', 'integrations/con10er', 'license', 'linux-pairing', 'logs', 'mcp', 'me', 'net-trial',
   'notify', 'peer-groups', 'peers', 'ping', 'plugin-catalog', 'plugins', 'portal', 'principals', 'profile', 'rdp', 'routes', 'security', 'settings', 'smtp',
   'storage-targets', 'support-bundles', 'system', 'tags', 'tls', 'tokens', 'users', 'waf', 'webhooks', 'wg'];
-const OWN_PATH = { regexp: `^(/(?:api/v1/(?:${OWN_API.join('|')})|portal|plugins)(?:/[^?]*)?)\\?.*$`, value: '$1?REDACTED' };
+const OWN_PATH = { regexp: `^(?i)(/+(?:api/+v1/+(?:${OWN_API.join('|')})|portal|plugins|logs)(?:/[^?]*)?)\\?.*$`, value: '$1?REDACTED' };
 
 const quote = (h) => h.replace(/[.\\+*?()|[\]{}^$]/g, '\\$&');
 const multi = (operations) => ({ filter: 'multi_regexp', operations });

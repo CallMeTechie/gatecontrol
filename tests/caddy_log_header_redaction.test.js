@@ -37,7 +37,8 @@ test('default log (container log) redacts the token headers and leaves the acces
   assert.equal(def.encoder.format, 'filter');
   assert.deepEqual(def.encoder.wrap, { format: 'json' });
   assertRedacts(def.encoder.fields, 'default');
-  assert.deepEqual(def.exclude, ['http.log.access']);
+  // (the errors of GateControl's own hosts have a log of their own, services/caddyOwnLogs.js)
+  assert.deepEqual(def.exclude.filter((x) => x !== 'http.log.error.gc_own'), ['http.log.access']);
   assert.equal(def.writer, undefined, 'stays on stderr');
 });
 

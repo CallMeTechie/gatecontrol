@@ -114,6 +114,7 @@ test('echtes Caddy: eigene Adressen ohne Suchworte, Dienste ganz, und wer das Pr
   await get('gc.example.com', '/x/fehler?q=GEHEIM8', { Referer: 'https://gc.example.com/x?q=GEHEIM9' });
   await get('gc.example.com', `${API}/abort?q=GEHEIM10`);
   await get('gc.example.com', '/.env?x=GEHEIM11');
+  for (const p of ['/logs/abort', '/API/V1/Peers/abort', '//api/v1/peers/abort', '/plugins/abort']) await get('gc.example.com', `${p}?q=GEHEIM13`);
   await get('gc.example.com', '/peers');
   // a service of the person: as before, but for a Referer of GateControl
   await get('cloud.example.com', '/suche?q=dienstwort', { Referer: 'https://cloud.example.com/a?b=dienstherkunft' });
@@ -122,7 +123,7 @@ test('echtes Caddy: eigene Adressen ohne Suchworte, Dienste ganz, und wer das Pr
   await get('cloud.example.com', '/x/abort?q=dienstabbruch');
   await get('cloud.example.com', '/ende');
   assert.ok(await until(() => read(ACCESS).includes('/ende')));
-  assert.ok(await until(() => (read(DEFAULT).match(/aborting with incomplete response/g) || []).length === 2));
+  assert.ok(await until(() => (read(DEFAULT).match(/aborting with incomplete response/g) || []).length === 6));
   const access = read(ACCESS);
   const errors = read(DEFAULT);
   assert.doesNotMatch(access + errors, /GEHEIM/);
@@ -133,7 +134,7 @@ test('echtes Caddy: eigene Adressen ohne Suchworte, Dienste ganz, und wer das Pr
 
   // every request once, each line whole
   const lines = access.trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(lines.filter((l) => l.request.host !== 'bereit.example.com').length, 13);
+  assert.equal(lines.filter((l) => l.request.host !== 'bereit.example.com').length, 17);
   // the readers: the log pages and the export
   const log = require('../src/services/accessLog');
   const all = await log.entries();
