@@ -58,7 +58,7 @@ test('header names are in Go canonical form (the filter matches case-sensitively
 const HARMLESS = new Set(`X-Accel-Buffering X-Activ8-Sha256 X-Amz-Content-Sha256 X-Amz-Copy-Source X-Amz-Copy-Source-Range X-Amz-Date X-Client-Features X-Client-Ip
   X-Client-Name X-Client-Platform X-Client-Type X-Client-Version X-Con10er-Installation X-Content-Sha256 X-Content-Type-Options X-Dns-Prefetch-Control
   X-Download-Options X-Forwarded-For X-Forwarded-Host X-Forwarded-Method X-Forwarded-Port X-Forwarded-Prefix X-Forwarded-Proto X-Forwarded-Uri X-Frame-Options
-  X-Gatecontrol X-Gateway-Target X-Gateway-Target-Domain X-Gc-Backup-Incomplete X-Gc-Block X-Gc-Local X-Gc-Plugin X-Gc-Portal-Peer-Ip X-Gc-Sender X-Gc-Tls-Group X-Gzip
+  X-Gatecontrol X-Gateway-Target X-Gateway-Target-Domain X-Gc-App X-Gc-Backup-Incomplete X-Gc-Block X-Gc-Local X-Gc-Plugin X-Gc-Portal-Peer-Ip X-Gc-Sender X-Gc-Tls-Group X-Gzip
   X-Infection-Found X-Peer-Id X-Permitted-Cross-Domain-Policies X-Powered-By X-Real-Ip X-Robots-Tag X-Route-Domain X-Snapshot-At X-Title X-Ua-Compatible
   X-Upload-Content-Length X-Upload-Content-Type X-Violations-Found X-Virus-Id X-Wopi-Proof X-Wopi-Proofold X-Xss-Protection`.split(/\s+/));
 

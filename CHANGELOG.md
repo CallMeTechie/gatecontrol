@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.414.0] — 2027-01-02
+
+### Features
+- SSH-Verbindungen nutzen den quantensicheren Schlüsselaustausch, wenn das Gerät ihn kann (#819)
+
+---
+
+## [1.413.0] — 2027-01-01
+
+### Features
+- Prüfen, ob alle Dateien auf dem Speicherziel liegen (#818)
+
+---
+
+## [1.412.0] — 2027-01-01
+
+### Features
+- die eine Zeile aktualisiert den Agenten auf verbundenen Rechnern (#809)
+
+---
+
 ## [1.411.0] — 2027-01-01
 
 ### Features

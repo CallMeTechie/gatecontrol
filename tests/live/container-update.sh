@@ -9,8 +9,40 @@ set -euo pipefail
 NEW_IMAGE="$1"; OLD_COMMIT="$2"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DIR="$(mktemp -d)"; REPO=localhost:5000/callmetechie/gatecontrol
-trap 'echo "── log of the container"; docker logs --tail 60 gatecontrol 2>&1 | cut -c1-300 || true; echo "── update.sh"; tail -40 "$DIR/update.log" 2>/dev/null || true' ERR
+ports() { sudo ss -atnpH '( sport = :80 or sport = :443 or sport = :2019 or sport = :3000 )' || true; }
+failed() {
+  echo "── who has the ports of the host"; ports; echo "── all that listens"; sudo ss -ltnp || true
+  echo "── processes of the container"; docker top gatecontrol -eo pid,ppid,user,lstart,args 2>&1 | cut -c1-200 || true
+  echo "── first time a port was taken"; docker logs -t gatecontrol 2>&1 | grep -m 3 'address already in use' | cut -c1-300 || true
+  echo "── log of the container"; docker logs --tail 60 gatecontrol 2>&1 | cut -c1-300 || true
+  echo "── update.sh"; tail -40 "$DIR/update.log" 2>/dev/null || true
+}
+trap failed ERR
 say() { echo "── $*"; }
+
+# The machine must not have the ports itself. Said who has one; in CI a service of the machine is stopped, anything else ends the test here:
+# further down it would look like a fault of the container. (Two Caddys of the same account share a port, they never say „in use“.)
+free() { # $@=ports
+  local p who pid unit
+  for p in "$@"; do
+    for _ in $(seq 10); do
+      who="$(sudo ss -atnpH "sport = :$p" | grep -v TIME-WAIT || true)"
+      [ -z "$who" ] && continue 2
+      echo "port $p is taken: $who"
+      pid="$(grep -o 'pid=[0-9]*' <<<"$who" | head -1 | cut -d= -f2 || true)"
+      if [ "$pid" = 1 ]; then unit="$(systemctl list-sockets --all --no-legend | awk -v p=":$p" '$1 ~ p"$" {print $2; exit}')"
+      else unit="$([ -z "$pid" ] || ps -o unit= -p "$pid" | tr -d ' ')"; fi
+      [ -z "$pid" ] || ps -o pid,ppid,user,lstart,args -p "$pid" || true
+      case "$unit" in
+        docker*|containerd*|ssh*|systemd*|dbus*|*runner*|*hosted*|*agent*|*provision*) echo "not stopped: $unit keeps the machine going" ;;
+        *.service|*.socket) if [ "${CI:-}" = true ]; then sudo systemctl stop "$unit"; echo "stopped $unit"; else echo "not stopped outside of CI: $unit"; fi ;;
+        *) echo "no service of this machine" ;;
+      esac
+      sleep 1
+    done
+    echo "::error::port $p of this machine is not free"; sudo ss -ltnp || true; exit 1
+  done
+}
 
 docker run -d --name registry -p 127.0.0.1:5000:5000 registry:2 >/dev/null
 sudo modprobe wireguard || true
@@ -50,6 +82,7 @@ services:
     restart: unless-stopped
 EOF
 offer gc:old
+free 80 443 2019 3000
 (cd "$DIR" && docker compose up -d --wait --wait-timeout 150)
 page() { curl -sk --max-time 15 --resolve gate.internal:443:127.0.0.1 -o /dev/null -w '%{http_code}' https://gate.internal/login; }
 admin() { curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:2019/config/ || true; }

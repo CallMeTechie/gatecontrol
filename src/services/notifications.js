@@ -45,7 +45,7 @@ const CATALOGUE = [
     { id: 'waf_ip_banned', types: ['waf_ip_banned'] },
     // IP block over every entry point (services/ipBlock.js): a ban of one
     // day (third ban in a row) and many bans at once.
-    { id: 'ip_block', types: ['ip_blocked_day', 'ip_block_mass'] },
+    { id: 'ip_block', types: ['ip_blocked_day', 'ip_blocked_admin', 'ip_block_mass'] },
     // VPN misuse (services/vpnGuard.js): one key at two places, a new country.
     { id: 'vpn_misuse', types: ['vpn_key_shared', 'vpn_new_country'] },
     // Virus scan (services/scan): a finding, the scanner not reachable, old signatures.
@@ -85,7 +85,7 @@ const CATALOGUE = [
     { id: 'resources', types: ['resource_alert', 'resource_recovered', 'gateway_disk_alert', 'gateway_disk_recovered'] },
     // A storage target (docs/storage-targets.md) has failed for 15 minutes —
     // plugin media wait on this server — and works again.
-    { id: 'storage_problem', types: ['storage_target_unreachable', 'storage_target_recovered'] },
+    { id: 'storage_problem', types: ['storage_target_unreachable', 'storage_target_recovered', 'storage_files_missing'] },
     // A device sent a support bundle (docs/feature-support-bundle.md); the
     // inbox is System › Support-Pakete. System topic: admins only.
     { id: 'support_bundle', types: ['support_bundle_uploaded'] },
