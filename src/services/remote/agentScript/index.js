@@ -6,6 +6,7 @@
 //
 //   script()                                                        → { body, etag } | null
 //   installer({ code, account?, name?, ssh?, tmux?, desktop?, open? }) → { url, wget, curl } | null
+//   agent()                                                         → { version, url, wget, curl } | null   the line without a code
 //
 // agent.sh is a fixed file. The only thing filled in is the origin of GC_BASE_URL — a setting, never something of
 // a request — and only when it is a plain https origin; without one there is no script (null, GET /agent.sh → 404).
@@ -88,4 +89,15 @@ function installer(a) {
   return { url, wget: 'wget -qO- ' + url + run, curl: 'curl -fsSL ' + url + run };
 }
 
-module.exports = { script, installer, origin, InstallerError, DEFAULT_ACCOUNT, FILE };
+/**
+ * The agent agent.sh installs, and the line without a code: on a computer that is connected already it updates the agent, on a new one
+ * it shows a code for an administrator. null without a plain https address.
+ */
+function agent() {
+  const s = script();
+  if (!s) return null;
+  const url = origin() + '/agent.sh';
+  return { version: /^version='(\d+\.\d+\.\d+)'$/m.exec(s.body)[1], url, wget: 'wget -qO- ' + url + ' | sh', curl: 'curl -fsSL ' + url + ' | sh' };
+}
+
+module.exports = { script, installer, agent, origin, InstallerError, DEFAULT_ACCOUNT, FILE };

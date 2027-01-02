@@ -43,7 +43,7 @@ install_old() { # an agent that cannot do it yet
   if sh_box 'command -v dpkg' >/dev/null; then f=gatecontrol-agent_amd64.deb; elif sh_box 'command -v pacman' >/dev/null; then f=gatecontrol-agent_x86_64.pkg.tar.zst; fi
   curl -fsSL --retry 3 -o "$work/$f" "https://github.com/CallMeTechie/gatecontrol-linux-agent/releases/download/v1.4.0/$f"
   docker cp -q "$work/$f" "$box:/$f"
-  sh_box "case $f in *.deb) apt-get update && apt-get install -y /$f ;; *.zst) pacman -Sy --noconfirm && pacman -U --noconfirm /$f ;; *) dnf install -y /$f ;; esac" >"$work/out" 2>&1 || { tail -n 20 "$work/out"; fail 'the old agent does not install'; }
+  sh_box "case $f in *.deb) apt-get update && apt-get install -y --allow-downgrades /$f ;; *.zst) pacman -Sy --noconfirm && pacman -U --noconfirm /$f ;; *) dnf ${1:-install} -y /$f ;; esac" >"$work/out" 2>&1 || { tail -n 20 "$work/out"; fail 'the old agent does not install'; }
 }
 
 say 'no terminal and no code: nothing is changed'
@@ -79,9 +79,22 @@ grep -qx 'used 1111-1111-1111-1111' "$work/facts" || fail 'the typed code did no
 keys_of kim | grep 'gatecontrol-agent:100001$' >/dev/null || fail 'no key line for kim'
 
 if [ -z "$stop" ]; then
-  say 'connected already: it says so and changes nothing'
-  typed root '' || fail 'connected already is no error'
-  expect 'schon verbunden'
+  say 'connected already and up to date: it says so, asks nothing and changes nothing'
+  mine() { sh_box 'sha256sum /var/lib/gatecontrol-agent/token /etc/gatecontrol-agent/agent.json'; }
+  mine >"$work/mine"
+  typed root '' || { cat "$work/out"; fail 'connected already is no error'; }
+  cat "$work/out"
+  grep -qE 'ist aktuell, der Rechner ist verbunden|Es gibt nichts Neues|Fertig' "$work/out" || fail 'it does not say that all is well'
+  mine | diff "$work/mine" - || fail 'the sign-in or the shares changed'
+
+  say 'connected already with an older agent: updated by the same line, without a code or a question'
+  install_old downgrade
+  typed root '' || { cat "$work/out"; fail 'the update failed'; }
+  cat "$work/out"
+  expect "gatecontrol-agent wurde von 1.4.0 auf $version aktualisiert"
+  [ "$(in_box gatecontrol-agent version | sed 's/.* //')" = "$version" ] || fail 'not updated'
+  in_box gatecontrol-agent status >/dev/null || fail 'the service does not run'
+  mine | diff "$work/mine" - || fail 'the sign-in or the shares changed'
 fi
 [ "$(keys_of kim | grep -c gatecontrol-agent)" = 1 ] || fail 'the key line changed'
 

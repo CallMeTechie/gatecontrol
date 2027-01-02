@@ -108,7 +108,10 @@ async function computer(id) {
   const agents = require('./agents');
   const agent = row.client_platform === 'linux' ? row.client_version || null : null;
   const ready = row.client_platform === 'linux' && agents.can(id);
-  return { id, name: p.name, online, agent, ready, old: !ready && agent !== null && agents.old(agent) };
+  const old = !ready && agent !== null && agents.old(agent);
+  // the one line that updates it (GET /agent.sh); without an https address there is none
+  const line = old ? require('../remote/agentScript').agent() : null;
+  return { id, name: p.name, online, agent, ready, old, ...(line ? { update: line.wget } : {}) };
 }
 
 const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused', 'mcp_web_closed', 'mcp_brake', 'mcp_grant_started', 'mcp_grant_ended'];
