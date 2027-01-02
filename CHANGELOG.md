@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.428.0] — 2027-01-02
+
+### Features
+- einzelne Seiten zu Hause auch ohne VPN erlauben (#837)
+
+---
+
 ## [1.427.0] — 2027-01-02
 
 ### Features
