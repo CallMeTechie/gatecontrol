@@ -155,6 +155,66 @@ describe('a change', () => {
     assert.equal(await code(() => change(a, 'routes.visible', on)), 'refused');
     assert.equal(await code(() => change(connect({ web: 'ask', outward: 'ask' }), 'routes.visible', on)), null);
   });
+  it('what an open address leads through is an opening as well, whatever the function is about', async () => {
+    const pools = require('../src/services/gatewayPool');
+    const spare = (await require('../src/services/gateways').createGateway({ name: 'dachboden' })).peer.id;
+    const pool = Number(w.db.prepare("INSERT INTO gateway_pools (name, mode, failback_cooldown_s, enabled) VALUES ('haus', 'failover', 60, 1)").run().lastInsertRowid);
+    const join = (...ids) => { w.db.prepare('DELETE FROM gateway_pool_members WHERE pool_id = ?').run(pool); ids.forEach((id, i) => w.db.prepare('INSERT INTO gateway_pool_members (pool_id, peer_id, priority) VALUES (?, ?, ?)').run(pool, id, i + 1)); };
+    join(gw);
+    assert.ok(pools.getPool(pool));
+    const through = route('tor.example.com', 1);
+    w.db.prepare("UPDATE routes SET target_kind = 'gateway', peer_id = NULL, target_pool_id = ?, target_lan_host = '192.168.1.9', target_lan_port = 80 WHERE id = ?").run(pool, through);
+    const away = Number(w.db.prepare("INSERT INTO peers (name, public_key, allowed_ips, enabled) VALUES ('ruht', 'k-ruht', '10.8.0.77/32', 0)").run().lastInsertRowid);
+    w.db.prepare('UPDATE routes SET peer_id = ? WHERE id = ?').run(away, route('schlaf.example.com', 1));
+    w.db.prepare('UPDATE gateway_meta SET proxy_port = 8080 WHERE peer_id = ?').run(gw);
+    const wishes = { exchange: ['pools.gateways', { pool, gateways: String(spare) }], more: ['pools.gateways', { pool, gateways: `${gw},${spare}` }], said: ['pools.settings', { pool, message: 'Ruf an' }], woken: ['peers.switch', { id: away, on: true }], port: ['gateways.port', { id: gw, port: 8081 }] };
+    const all = { web: 'ask', devices: 'ask' };
+    for (const [k, [f, p]] of Object.entries(wishes)) {
+      assert.equal(await code(() => change(connect(all), f, p)), 'refused', k);
+      assert.equal(await code(() => change(connect({ devices: 'ask' }, ['devices']), f, p)), 'refused', `${k} without the web addresses`);
+      const r = await change(connect({ ...all, outward: 'ask' }), f, p);
+      const [step] = store.steps(r.id);
+      assert.equal(step.effect, 'outward', k);
+      assert.match(JSON.stringify(store.parse(step.texts).warnings), /behind_open/, k);
+      w.db.prepare('DELETE FROM mcp_requests').run();
+    }
+    // … never beside anything else
+    assert.equal(await code(() => w.mcp.propose(connect({ ...all, outward: 'ask' }).id, { steps: [{ function: 'peers.switch', params: { id: away, on: true } }, { function: 'routes.note', params: { id: route('notiz.example.com'), note: 'x' } }], request_key: 'cloud-key-beside-1' })), 'apart');
+    // a pool that is off and comes on
+    w.db.prepare('UPDATE gateway_pools SET enabled = 0 WHERE id = ?').run(pool);
+    assert.equal(await code(() => change(connect(all), 'pools.settings', { pool, on: true })), 'refused');
+    w.db.prepare('UPDATE gateway_pools SET enabled = 1 WHERE id = ?').run(pool);
+    // less, or nothing on the internet behind it: as ever
+    join(gw, spare);
+    for (const [f, p] of [['pools.gateways', { pool, gateways: String(gw) }], ['pools.settings', { pool, on: false }], ['pools.settings', { pool, name: 'heim' }], ['peers.switch', { id: gw, on: false }]]) assert.equal(await code(() => change(connect(all), f, p)), null, `${f} ${JSON.stringify(p)}`);
+    w.db.prepare('UPDATE routes SET external_enabled = 0').run();
+    for (const [f, p] of [['pools.gateways', { pool, gateways: String(spare) }], wishes.woken, wishes.port, wishes.said]) assert.equal(await code(() => change(connect(all), f, p)), null, `closed: ${f}`);
+    // opened since it was asked: not what she confirmed
+    const a = connect(all);
+    const r = await change(a, ...wishes.port);
+    w.db.prepare('UPDATE routes SET external_enabled = 1 WHERE id = ?').run(through);
+    await w.approve(kim, r);
+    assert.notEqual((await w.rest(r.id)).state, 'done');
+    assert.equal(w.db.prepare('SELECT proxy_port FROM gateway_meta WHERE peer_id = ?').get(gw).proxy_port, 8080);
+    w.db.prepare('DELETE FROM routes').run();
+    w.db.prepare('DELETE FROM gateway_pools WHERE id = ?').run(pool);
+    w.db.prepare('DELETE FROM peers WHERE id IN (?, ?)').run(away, spare);
+  });
+  it('a certificate for an open address that rests is an opening', async () => {
+    const id = route('zert.example.com', 1);
+    w.db.prepare("INSERT OR REPLACE INTO tls_status (host, state) VALUES ('zert.example.com', 'paused')").run();
+    assert.equal(await code(() => change(connect({ web: 'ask' }), 'routes.certificate_retry', { address: 'zert.example.com' })), 'refused');
+    assert.equal(await code(() => change(connect({ web: 'ask', outward: 'ask' }), 'routes.certificate_retry', { address: 'zert.example.com' })), null);
+    w.db.prepare('UPDATE routes SET external_enabled = 0 WHERE id = ?').run(id);
+    assert.equal(await code(() => change(connect({ web: 'ask' }), 'routes.certificate_retry', { address: 'zert.example.com' })), null);
+  });
+  it('nothing takes a home past the filter', async () => {
+    assert.ok(!cloud.mayChange('home.dhcp_stop'));
+    w.db.prepare("UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?").run(JSON.stringify({ telemetry: { capabilities: ['dhcp', 'dns', 'netwatch'] } }), gw);
+    const ask = (p) => change(connect({ home: 'ask' }), 'home.dhcp_settings', { gateway: gw, ...p });
+    assert.equal(await code(() => ask({ dns: 'router' })), 'refused');
+    assert.equal(await code(() => ask({ new_hours: 3 })), null, 'everything else of it goes');
+  });
   it('asked before, switched off since: not carried out', async () => {
     const a = connect({ web: 'ask' });
     const r = await change(a, 'routes.note', { id: route('weg.example.com'), note: 'neu' });

@@ -12975,6 +12975,7 @@
   "mcp.line.personal_also": "Also",
   "mcp.line.personal_not": "Not included",
   "mcp.warn.personal_never": "Claude never sees mails, chats, the vault, files, notes or locations, not even yours.",
+  "mcp.warn.behind_open": "Also concerns what is open on the internet: {{names}}. Whoever opens that ends up afterwards where this leads.",
   "mcp.err.minutes": "Choose how long it should last.",
   "mcp.err.running": "This is running already. End it first, then you can choose again.",
   "mcp.err.no_device": "8 and 24 hours need one of your devices to get notifications.",

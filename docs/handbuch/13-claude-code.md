@@ -331,7 +331,7 @@ Am Anfang nichts. Auf der Seite stellst du jeden Bereich auf **„Fragen“** od
 | Bereich | Was dazugehört |
 |---|---|
 | Webadressen ändern | im VPN anlegen, umbenennen, woanders hinführen, ein- und ausschalten |
-| Ins Internet öffnen | alles, was danach jeder erreichen kann |
+| Ins Internet öffnen | alles, was danach jeder erreichen kann, auch Änderungen an Geräten und Verbünden, über die eine offene Webadresse führt |
 | Geräte und Gateways | Namen, Tags, ein- und ausschalten, Updates von Gateways, Verbünde |
 | Heimnetz | Adressvergabe, Haus-Failover, Notleitung, Zwischenspeicher |
 

@@ -12975,6 +12975,7 @@
   "mcp.line.personal_also": "Dazu",
   "mcp.line.personal_not": "Nicht dabei",
   "mcp.warn.personal_never": "Mails, Chats, Tresor, Dateien, Notizen und Standorte sieht Claude nie, auch deine nicht.",
+  "mcp.warn.behind_open": "Betrifft auch, was im Internet offen ist: {{names}}. Wer das öffnet, landet danach dort, wo es hier hinführt.",
   "mcp.err.minutes": "Wähle, wie lange es gelten soll.",
   "mcp.err.running": "Das läuft schon. Beende es zuerst, dann kannst du neu wählen.",
   "mcp.err.no_device": "8 und 24 Stunden gehen nur, wenn eines deiner Geräte Mitteilungen bekommt.",

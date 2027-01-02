@@ -323,7 +323,7 @@ Nothing at first. On the page you set each area to **“Ask”** or **“Off”*
 | Area | What belongs to it |
 |---|---|
 | Change web addresses | make them in the VPN, rename, lead elsewhere, switch on and off |
-| Open to the internet | everything that anybody can reach afterwards |
+| Open to the internet | everything that anybody can reach afterwards, also changes to devices and pools an open web address leads through |
 | Devices and gateways | names, tags, switch on and off, updates of gateways, pools |
 | Home network | address assignment, house failover, backup line, cache |
 

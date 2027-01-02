@@ -70,6 +70,14 @@ async function prepared(access, step, requestId = null, undo = false, byPerson =
   if (!byPerson && accesses.isCloud(access) && (!cloud.mayChange(fn.id) || stage.stageOf(fn, accesses.areasOf(access)) === 'refuse')) throw new McpError('refused', { function: fn.id });
   const r = await fn.prepare(step.params, { access, userId: access.owner_user_id, requestId, undo });
   if (typeof r.target !== 'string' || !r.target) throw new Error(`function ${fn.id} names no target`);
+  if (!byPerson && accesses.isCloud(access)) {
+    if (r.unprotects) throw new McpError('refused', { function: fn.id });
+    // what somebody on the internet meets afterwards is an opening, whatever the function is about
+    if (r.opens) {
+      if (stage.stageOf({ ...fn, effect: 'outward' }, accesses.areasOf(access)) === 'refuse') throw new McpError('refused', { function: fn.id });
+      Object.assign(r, { effect: 'outward', single: true });
+    }
+  }
   // said now, not after somebody confirmed it for nothing: what cannot be compared would never run
   try { for (const v of [r.params, r.before, r.texts]) store.canonical(v); } catch (e) {
     logger.error({ err: e.message, function: fn.id }, 'mcp: function lays out what cannot be compared');

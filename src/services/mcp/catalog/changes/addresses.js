@@ -393,11 +393,13 @@ module.exports = {
     state({ address }) {
       if (!known(address)) throw new McpError('not_found', { field: 'address' });
       const s = require('../../../tlsGuard').statusFor([address])[0];
-      return { state: s ? s.state : null };
+      const r = getDb().prepare('SELECT id FROM routes WHERE LOWER(domain) = ?').get(lower(address));
+      return { state: s ? s.state : null, open: !!r && isPublic(routeState(r.id)) };
     },
     plan({ address }, now) {
       if (!['failed', 'paused'].includes(now.state)) throw new McpError('no_change');
-      return { target: `certificate:${address}`, did: ['certificate_asked', { address: written(address) }], lines: [['address', written(address)]], warnings: ['certificate_few'] };
+      // it paused for want of one: with it the address answers again
+      return { target: `certificate:${address}`, effect: now.open ? 'outward' : 'change', did: ['certificate_asked', { address: written(address) }], lines: [['address', written(address)]], warnings: ['certificate_few'] };
     },
     call: ({ address }) => ({ params: { host: address } }),
     out: (b) => ({ state: b.status ? b.status.state : null }),
