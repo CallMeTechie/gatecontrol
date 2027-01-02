@@ -70,10 +70,10 @@ function remember(key, entry) {
 // ─── Core events ────────────────────────────────────────────────────────
 
 const NAMED_TYPES = new Set([
-  'account_locked', 'waf_ip_banned', 'ip_blocked_day', 'vpn_key_shared', 'vpn_new_country', 'malware_found', 'peer_connected', 'peer_disconnected', 'peer_created', 'peer_deleted',
+  'account_locked', 'waf_ip_banned', 'ip_blocked_day', 'ip_blocked_admin', 'vpn_key_shared', 'vpn_new_country', 'malware_found', 'peer_connected', 'peer_disconnected', 'peer_created', 'peer_deleted',
   'peer_expired', 'gateway_down', 'gateway_alive', 'gateway_offline', 'gateway_recovered', 'route_down',
   'route_up', 'route_created', 'route_deleted', 'resource_alert', 'resource_recovered',
-  'support_bundle_uploaded', 'storage_target_unreachable', 'storage_target_recovered',
+  'support_bundle_uploaded', 'storage_target_unreachable', 'storage_target_recovered', 'storage_files_missing',
   'netwatch_new_device', 'inet_outage', 'ups_on_battery', 'ups_on_line', 'dns_filter_down', 'dns_filter_up',
   'gateway_ssh_started', 'gateway_ssh_denied', 'gateway_ssh_host_key_changed',
   'gateway_update_failed',
@@ -131,13 +131,14 @@ function coreContext(type, details) {
   else if (type.startsWith('resource_') && d.resource) collapseKey = `resource:${sanitize.line(d.resource, 20)}`;
   else if (['login_failed', 'login_2fa_failed', 'passkey_login_failed', 'app_signin_failed'].includes(type)) collapseKey = 'login_failed';
   else if (type === 'waf_ip_banned') collapseKey = 'waf_ban';
-  else if (type === 'ip_blocked_day' || type === 'ip_block_mass') collapseKey = 'ip_block';
+  else if (type === 'ip_blocked_day' || type === 'ip_blocked_admin' || type === 'ip_block_mass') collapseKey = 'ip_block';
   else if ((type === 'vpn_key_shared' || type === 'vpn_new_country') && peerId) collapseKey = `vpn_misuse:${peerId}`;
   else if ((type === 'peer_connected' || type === 'peer_disconnected') && peerId) collapseKey = `peer:${peerId}`;
   else if (type === 'backup_reminder' || type === 'autobackup_failed' || type === 'autobackup_incomplete') collapseKey = 'backup';
   else if (type.startsWith('offsite_backup_') && num(d.target_id)) collapseKey = `offsite:${num(d.target_id)}`;
   else if (['tls_renewal_failed', 'tls_expiring', 'tls_recovered'].includes(type)) collapseKey = 'tls';
   else if (type.startsWith('storage_target_') && num(d.targetId)) collapseKey = `storage:${num(d.targetId)}`;
+  else if (type === 'storage_files_missing' && num(d.targetId)) collapseKey = `storage_files:${num(d.targetId)}`;
   else if (type === 'netwatch_new_device' && peerId) collapseKey = `netwatch:${peerId}`;
   else if ((type === 'ups_on_battery' || type === 'ups_on_line') && peerId) collapseKey = `ups:${peerId}`;
   else if ((type === 'dns_filter_down' || type === 'dns_filter_up') && peerId) collapseKey = `dns:${peerId}`;
@@ -256,6 +257,13 @@ function coreFacts(lang, type, details, ctx) {
         f('route', d.host || d.domain || null),
         f('port', num(d.port)),
         f('duration', num(d.duration_h) ? text.t(lang, 'push.fact.hours', { count: String(num(d.duration_h)) }) : null),
+      ].filter(Boolean);
+    }
+    if (type === 'ip_blocked_admin') {
+      return [
+        f('ip', d.ip),
+        f('hits', num(d.hits)),
+        f('duration', num(d.duration_min) ? text.t(lang, 'push.fact.minutes', { count: String(num(d.duration_min)) }) : null),
       ].filter(Boolean);
     }
     if (type === 'ip_blocked_day') {
@@ -486,6 +494,17 @@ function emitMcp(type, { userId, requestId, accessId, grantId, n = 0, factor, wh
     eventId: 'mcp_request', eventType: type, topic: 'admin_notice', source: 'system', priority: MCP_NOTES[type],
     title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`, when ? { when: when(lang) } : type === 'mcp_full_still' ? { n: String(n) } : undefined)), collapseKey: about, ttlS,
     data: sanitize.data({ route: 'inbox', ...(actions.length ? { actions } : {}) }, { core: true }).data, target: { users: [num(userId)] },
+  }, { route: { users: [num(userId)], unmutable: true } });
+}
+
+/** Files of a person are nowhere any more (services/plugins/mediaCheck.js): to them, without names; which ones stands in their profile. */
+function emitFilesMissing({ userId, count }) {
+  if (!num(userId) || !num(count)) return null;
+  const lang = text.userLang(num(userId));
+  return publish({
+    eventId: 'storage_problem', eventType: 'storage_files_missing', topic: 'admin_notice', source: 'system', priority: 'normal',
+    title: sanitize.title(text.t(lang, 'push.files_missing.title')), body: sanitize.body(text.t(lang, count === 1 ? 'push.files_missing.body_one' : 'push.files_missing.body', { n: String(count) })), collapseKey: `files-missing:${userId}`,
+    data: sanitize.data({ route: 'inbox', actions: [{ id: 'files_missing_look', label: text.t(lang, 'push.files_missing.look'), type: 'open_portal', target: '/portal' }] }, { core: true }).data, target: { users: [num(userId)] },
   }, { route: { users: [num(userId)], unmutable: true } });
 }
 
@@ -1153,7 +1172,7 @@ function topicsForUser(userId, lang) {
 
 function _resetForTest() { lastEmit.clear(); }
 
-module.exports = { emitMcp, emitNetTrial,
+module.exports = { emitMcp, emitNetTrial, emitFilesMissing,
   emitActivity, webhookAllowed, publish, claimMail, sweepEmail, releaseHeld, tick, revoke, emitPlugin,
   sendManual, sendTest, resend, onAck, markRead, syncRead, topicsForUser, writeDelivery, pushRows, licensed,
   coreContext, coreTitle, coreFacts, coreBody, sendMailNow, deliverLate, fmtWhen, wlanUpdate, updateOpen, revokeOpen, _resetForTest,

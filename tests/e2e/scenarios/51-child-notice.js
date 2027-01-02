@@ -24,6 +24,8 @@ module.exports = (ctx) => {
       const both = async (p, name) => { await shot(p, name + '-light', false); await theme(p, 'dark'); await shot(p, name + '-dark', false); await theme(p, 'light'); };
       const text = (p, s) => p.evaluate((x) => { const n = document.querySelector(x); return n ? n.textContent : ''; }, s);
       const wide = (p) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+      // found and shown in one go: the page draws its list anew while it loads the rest, and an element held on to would be gone
+      const show = (p, sel, has = '') => p.evaluate(([x, y]) => { const n = [...document.querySelectorAll(x)].filter((e) => e.textContent.includes(y)).pop(); if (!n) throw new Error(`not there: ${x} ${y}`); n.scrollIntoView({ block: 'center' }); }, [sel, has]);
       const ROW = '.db-prow[data-kind="child_vpn"]';
       try {
         await page.goto(B + '/login');
@@ -37,13 +39,13 @@ module.exports = (ctx) => {
         await visible(page, ROW);
         const row = await text(page, ROW);
         step('child: the dashboard says who, which device, why, what helps, and that it needs the VPN', /gelten im VPN nicht voll für Ben Beispiel/.test(row) && /Bens-Tablet/.test(row) && /wird nichts gefiltert/.test(row) && /Schalte den DNS-Schutz ein/.test(row) && /Ist das VPN aus/.test(row), row);
-        await page.locator(ROW).scrollIntoViewIfNeeded();
+        await show(page, ROW);
         await both(page, 'child-1280-dashboard');
 
         const small = watch(await (await first.context().browser().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light', storageState: await context.storageState() })).newPage());
         await small.goto(B + '/dashboard');
         await visible(small, ROW);
-        await small.locator(ROW).scrollIntoViewIfNeeded();
+        await show(small, ROW);
         const fits = await wide(small);
         await both(small, 'child-390-dashboard');
 
@@ -51,11 +53,11 @@ module.exports = (ctx) => {
         await page.waitForFunction(() => /Regeln für Kinder im VPN/.test(document.getElementById('sc-checks').textContent), null, { timeout: 9000 });
         const sec = await text(page, '#sc-checks');
         step('child: „Sicherheit“ has it as a check, with the reason', /Ben Beispiel: Bens-Tablet – nichts wird gefiltert/.test(sec));
-        await page.getByText('Regeln für Kinder im VPN').first().scrollIntoViewIfNeeded();
+        await show(page, '#sc-checks *', 'Regeln für Kinder im VPN');
         await both(page, 'child-1280-security');
         await small.goto(B + '/security');
         await small.waitForFunction(() => /Regeln für Kinder im VPN/.test(document.getElementById('sc-checks').textContent), null, { timeout: 9000 });
-        await small.getByText('Regeln für Kinder im VPN').first().scrollIntoViewIfNeeded();
+        await show(small, '#sc-checks *', 'Regeln für Kinder im VPN');
         step('child: the phone: nothing sticks out', fits && await wide(small));
         await both(small, 'child-390-security');
 
