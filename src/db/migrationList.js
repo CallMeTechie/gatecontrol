@@ -5466,6 +5466,18 @@ const migrations = [
     detect: () => false,
   },
   {
+    version: 201,
+    name: 'plugin_media_areas_found',
+    // Files GateControl does not know in the folder of an area on a storage target (services/plugins/mediaFound.js). Areas from before: 0,
+    // never asked.
+    sql: `ALTER TABLE plugin_media_areas ADD COLUMN look INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE plugin_media_areas ADD COLUMN look_at TEXT;
+      ALTER TABLE plugin_media_areas ADD COLUMN found TEXT;
+      ALTER TABLE plugin_media_areas ADD COLUMN aside TEXT;
+      ALTER TABLE plugin_media_areas ADD COLUMN origin_ok INTEGER NOT NULL DEFAULT 1;`,
+    detect: (db) => hasColumn(db, 'plugin_media_areas', 'origin_ok'),
+  },
+  {
     version: 198,
     name: 'mcp_cloud_access',
     // An access without a computer: Claude in the cloud (docs/feature-mcp-cloud.md, services/mcp/). passkey_id: the one passkey
