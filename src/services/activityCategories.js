@@ -11,7 +11,7 @@
 
 const CATEGORIES = Object.freeze({
   login: Object.freeze(['login', 'logout', 'passkey_login', 'account_', 'app_signin']),
-  peer: Object.freeze(['peer_', 'gateway_', 'client_', 'pool_', 'wg_']),
+  peer: Object.freeze(['peer_', 'gateway_', 'client_', 'pool_', 'wg_', 'killswitch_']),
   route: Object.freeze(['route_', 'routes_', 'host_', 'service_bundle_', 'domain_', 'rdp_route_', 'share_', 'circuit_breaker_']),
   security: Object.freeze(['waf_', 'tls_', 'security_', 'passkey_added', 'passkey_removed', 'password_changed',
     'user_2fa_', 'token_', 'machine_binding_']),

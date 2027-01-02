@@ -637,6 +637,19 @@ const serviceKeyLimiter = rateLimit({
 });
 module.exports.serviceKeyLimiter = serviceKeyLimiter;
 
+// POST /api/v1/client/killswitch/freed — an app says it once after connecting, and keeps it when it is refused here.
+const killswitchFreedLimiter = rateLimit({
+  windowMs: 3600 * 1000,
+  max: 6,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => (req.tokenAuth ? `killswitch-freed:${req.tokenId}` : `killswitch-freed:${ipKeyGenerator(req.ip)}`),
+  handler: (req, res) => {
+    res.status(429).json({ ok: false, error: 'rate_limited' });
+  },
+});
+module.exports.killswitchFreedLimiter = killswitchFreedLimiter;
+
 // POST/DELETE /api/v1/client/location — location sharing on tap: 10 per
 // minute and device (a person tapping, not a tracker).
 const clientLocationLimiter = rateLimit({

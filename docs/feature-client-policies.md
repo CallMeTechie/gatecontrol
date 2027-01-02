@@ -83,6 +83,19 @@ automatisches Verbinden beim Start/Neustart, Split-Tunnel-Sperre,
 Einstellungs-Sperre, ausgeblendeter Serverwechsel und gesperrtes manuelles
 Trennen in der App (bei `always_on`).
 
+### Notausgang am PC
+
+Auch ein vorgeschriebener Kill-Switch lässt sich am PC aufheben, mit Administratorrechten und bis das VPN wieder steht. So sitzt
+niemand ohne Internet fest. Die App meldet das, sobald sie den Server wieder erreicht:
+
+`POST /api/v1/client/killswitch/freed` mit `{ "at": ["2027-01-02T10:00:00.000Z"] }` → `{ ok: true }`
+
+* Nur für das eigene Gerät, höchstens 10 Zeiten je Meldung und 6 Meldungen in der Stunde.
+* Jede Zeit steht einmal im Protokoll (`killswitch_freed`), auch wenn die App sie noch einmal schickt. Liegt sie in der Zukunft
+  oder mehr als 90 Tage zurück, geht die Uhr des PCs falsch (`clock: "wrong"`), und der Text nennt sie nicht.
+* Administratoren bekommen eine Mitteilung, wenn der Kill-Switch für das Gerät vorgeschrieben ist. Sonst bleibt es beim Protokoll.
+* Die App behält eine Meldung, bis der Server sie annimmt. Mit einem älteren Server läuft sie ohne weiter.
+
 ## Sicherheitsmodell
 
 Die Richtlinie wird **vom Client** angewendet. Sie verhindert versehentliche
