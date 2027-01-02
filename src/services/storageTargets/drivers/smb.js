@@ -88,7 +88,7 @@ function create(cfg, secret) {
    * `allow`: NT_STATUS codes that are no error for this run (a folder that exists).
    * `optional`: lines of extra queries whose failure is no error for this run (their NT_STATUS is not looked at).
    */
-  async function run(commands, { feed = null, drain = null, allow = [], optional = null, long = false } = {}) {
+  async function run(commands, { feed = null, drain = null, allow = [], optional = null, long = false, within = null } = {}) {
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'gc-smb-'));
     const authFile = path.join(dir, 'auth');
     const fifo = path.join(dir, 'data');
@@ -116,7 +116,8 @@ function create(cfg, secret) {
       let side = null;
       if (feed) side = feed(fifo);
       else if (drain) side = drain(fifo);
-      const timer = long ? null : setTimeout(() => child.kill('SIGKILL'), OP_TIMEOUT_MS);
+      let cut = false;
+      const timer = within ? setTimeout(() => { cut = true; child.kill('SIGKILL'); }, within) : long ? null : setTimeout(() => child.kill('SIGKILL'), OP_TIMEOUT_MS);
       const res = await exited;
       if (timer) clearTimeout(timer);
       if (side) await unblock(fifo, feed ? 'reader' : 'writer', side);
@@ -129,6 +130,7 @@ function create(cfg, secret) {
       if (bad) throw new StorageError(codeOf(bad), `${bad}`);
       // never half of it: what a list does not name counts as not there
       if (size > (long ? LONG_OUT : SHORT_OUT)) throw new StorageError('protocol', 'smbclient said too much');
+      if (cut) return { out: text, side: null, cut };
       if (res.code !== 0) throw new StorageError('failed', `smbclient exited with ${res.code}`);
       return { out: text, side: side ? await side : null };
     } finally {
@@ -237,19 +239,23 @@ function create(cfg, secret) {
     await run([`rename ${q(a)} ${q(b)}`]);
   }
 
+  /** The folder `from` under another name; never over something that is there (`exists`). */
+  const moveFolder = move;
+
   // one line of `ls`: name (may hold spaces), attributes, size, date
   const LS_RE = /^ {2}(.+?)\s+([A-Za-z]*)\s+(\d+)\s+(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4})\s*$/;
 
   /**
    * Every file below `prefix` (recurse ls) → [{ key, size, mtime }]; [] with `none` when the folder is missing. Half of a list is an error,
    * never a list: what it does not name counts as not there.
+   * max, within (ms): then it stops and `more` of the list says so — only to show how many there are (plugins/mediaFound.js), never to compare.
    */
-  async function list(prefix) {
+  async function list(prefix, { max = Infinity, within = null } = {}) {
     const rel = String(prefix || '').replace(/^\/+|\/+$/g, '');
     const start = smbPath(rel);
     let r;
     try {
-      r = await run(['recurse ON', 'prompt OFF', `ls ${q((start ? start + '\\' : '') + '*')}`], { long: true, allow: ['NT_STATUS_NO_SUCH_FILE'] });
+      r = await run(['recurse ON', 'prompt OFF', `ls ${q((start ? start + '\\' : '') + '*')}`], { long: true, within, allow: ['NT_STATUS_NO_SUCH_FILE'] });
     } catch (e) {
       if (e.code !== 'not_found') throw e;
       const there = (p) => run([`cd ${q(p)}`]).then(() => true, (x) => { if (x.code === 'not_found') return false; throw x; });
@@ -262,12 +268,14 @@ function create(cfg, secret) {
     const rootLen = root.length ? root.join('\\').length + 1 : 0;
     const out = [];
     let cur = start;
+    if (r.cut) out.more = true;
     for (const line of r.out.split(/\r?\n/)) {
       if (line.startsWith('\\')) { cur = line.slice(1).trim(); continue; }
       const m = LS_RE.exec(line);
       if (!m) continue;
       const name = m[1].trimEnd();
       if (name === '.' || name === '..' || m[2].includes('D')) continue;
+      if (out.length >= max) { out.more = true; break; }
       const full = (cur ? cur + '\\' : '') + name;
       out.push({ key: full.slice(rootLen).split('\\').join('/'), size: Number(m[3]), mtime: Date.parse(m[4]) || null });
     }
@@ -289,7 +297,7 @@ function create(cfg, secret) {
     await run(dirs.length ? dirs : ['ls'], { allow: ['NT_STATUS_OBJECT_NAME_COLLISION'] });
   }
 
-  return { kind: 'smb', ranges: false, files: true, put, get, head, remove, move, list, space, prepare };
+  return { kind: 'smb', ranges: false, files: true, put, get, head, remove, move, moveFolder, list, space, prepare };
 }
 
 module.exports = { create, codeOf, encryptArgs, noEncryption };

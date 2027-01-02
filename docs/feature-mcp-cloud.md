@@ -7,7 +7,7 @@ Claude in der Claude-App und in Cloud-Sitzungen benutzt den MCP-Zugang über das
 | 1 | Zugang ohne Rechner (`kind = 'cloud'`, Migration 198) und seine Regeln. Noch kein Weg, einen anzulegen, und kein Eingang | **vorhanden** |
 | 2 | „Nachsehen“ je Abschnitt (`services/mcp/cloud.js`, Migration 199) und eigene Werkzeuge | **vorhanden** |
 | 3 | Anmeldung (OAuth 2.1), Schlüssel, Zustimmungsseite (`cloudSignIn.js`, `routes/mcpCloud.js`, Migration 200), noch nicht erreichbar | **vorhanden** |
-| 4 | Eigener Name im Webserver, Einschalten, Liste der Zugänge | geplant |
+| 4 | Eingang: eigener Name im Webserver, Einschalten, Seite `/settings/mcp/cloud` (`cloudDoor.js`) | **vorhanden** |
 | 5 | Ändern: festgelegter Passkey, Hinweis auf der Seite der Anfrage | geplant |
 
 ## Grundsätze
@@ -51,7 +51,7 @@ Der Bereich `read` bleibt für diesen Zugang aus. An seine Stelle treten fünf A
 
 ## Anmeldung (Teil 3)
 
-Code: `services/mcp/cloudSignIn.js`, `routes/mcpCloud.js`, Seite `/settings/mcp/connect/<Nummer>` (`claude-connect.js`). Solange in `mcp_cloud` nichts eingeschaltet ist, gibt es nichts davon; einschalten lässt es sich noch nicht.
+Code: `services/mcp/cloudSignIn.js`, `routes/mcpCloud.js`, Seite `/settings/mcp/connect/<Nummer>` (`claude-connect.js`). Solange in `mcp_cloud` nichts eingeschaltet ist, gibt es nichts davon.
 
 **Eigener Name.** Unter ihm gibt es nur diese Wege, alles andere ist 404, auch GateControl selbst, und auch, solange alles gestoppt ist:
 
@@ -78,6 +78,20 @@ Antwort bekommt nur, wer von einer Adresse verbunden ist, die Anthropic für Con
 - Gespeichert werden nur Prüfsummen. Keine der Tabellen steht in einer Sicherung.
 
 **Alles ungültig** macht: ausschalten, entfernen (dann ist auch die Kennung weg), „Alles stoppen“, eine geänderte Anmeldung, und eine eingespielte Sicherung. Nach ihr ist auch der Eingang aus.
+
+## Eingang (Teil 4)
+
+Code: `services/mcp/cloudDoor.js`, Seite `/settings/mcp/cloud` (`cloudPage` in `claude-code.js`).
+
+- **Einschalten** kann ein Administrator, nur mit einem Passkey, der schon zählt, und nicht von einem Rechner aus, auf dem Claude arbeitet (`same_computer`, wie „Wieder erlauben“). Die Bestätigung gilt für genau diesen Namen und diesen Passkey. Wer danach selbst verbinden will, öffnet ebenso, ohne Namen.
+- **Name** (`check`): gültig, frei (Routen, Hosts und ihre weiteren Namen, Verwaltung, Portal, VPN-Namen), im Internet auf diesen Server gerichtet, CAA erlaubt das Zertifikat. Ein Platzhalter-Eintrag genügt. Geprüft wird vor der Bestätigung und noch einmal beim Einschalten. Solange er vergeben ist, bekommt ihn niemand sonst: keine Route, auch keine Portweiterleitung, kein Host, kein Portal (`routeDomainPolicy`, `routes.assertDomainAvailable`, `portalConfig`).
+- **Webserver** (`site`): ein Eintrag nur, solange es an ist. Er lässt die Wege aus `PATHS` durch, nur über https und nur von den Adressen aus `cloudRange.js` (`remote_ip`). Alles andere ist 404. Übernimmt der Webserver ihn nicht, bleibt es aus (`web_server`).
+- **Absender**: Node prüft dieselben Adressen noch einmal (Teil 3).
+- **Merkmal**: Der Webserver sagt mit jedem Aufruf unter diesem Namen `X-GC-Cloud` und setzt den Host fest. Auf allen anderen Wegen nimmt er es weg, am Port verschwindet es auch (`utils/doors.js`). Node gibt nur damit Antwort, und alles andere, worin der Name in irgendeiner Schreibweise steht, bekommt 404. So ist GateControl selbst unter diesem Namen nie da, auch nicht in dem Moment, in dem es ausgeschaltet wird.
+- **IP-Sperre**: Die Adressen von Claude teilen sich alle, die Claude benutzen. Unter diesem Namen zählen dort deshalb weder 404 noch 429, und eine Sperre von selbst oder aus einer Liste gilt hier nicht, auch keine der Web-Firewall (`claude()` in `ipBlock.js`, `wafBans.banRoute`). Was ein Administrator in einer der beiden Listen von Hand sperrt, gilt auch hier. An allen anderen Namen und für alle anderen Adressen bleibt die Sperre, wie sie ist. Die Grenzen stehen in `mcpCloudLimiter`.
+- **Köpfe**: Antworten unter diesem Namen tragen nichts von dem, was die übrige Anwendung mitschickt.
+- **Ausschalten** kann jeder Administrator ohne Bestätigung. Es gilt für alle und sofort: Schlüssel weg, Zugänge aus, Fenster zu. Danach folgt der Webserver.
+- **API**: `GET /cloud`, `POST /cloud/name`, `POST /cloud/open/confirm`, `POST /cloud/open`, `DELETE /cloud/open`, `DELETE /cloud`. Die Adresse einer Person sieht nur sie selbst, und nur, solange das Fenster offen ist.
 
 ## Ende
 

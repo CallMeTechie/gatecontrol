@@ -548,6 +548,29 @@ module.exports = (ctx) => {
         await page.reload();
         step('claude: in the menu of the Linux computer, not of a phone', !phone && await menu(claude.id));
 
+        // ── Claude in the cloud: off, switched on with the passkey, the address ──
+        await page.goto(`${B}/settings/mcp`);
+        await page.waitForSelector('#st-mcp-cloud a');
+        step('claude: cloud: off at first, and the way to it from the settings', await has('Aus', '#st-mcp-cloud') && await has('Einrichten', '#st-mcp-cloud'));
+        await pics('91-cloud-einstellungen');
+        await page.click('#st-mcp-cloud a');
+        await page.waitForSelector('#clc-body .btn-primary');
+        step('claude: cloud: what it is, before it is on', await has('Ausgeschaltet') && await has('Anthropic: alles, was Claude hier nachsieht'));
+        await pics('92-cloud-aus');
+        await page.click('#clc-body .btn-primary');
+        await page.waitForSelector('.gcd-dialog .clc-good');
+        step('claude: cloud: a name is suggested and checked', /^claude\./.test(await page.inputValue('#clc-cloudname')) && await has('Der Name zeigt auf GateControl', '.gcd-dialog'));
+        await page.fill('#clc-cloudname', 'kein name');
+        await page.waitForSelector('.gcd-dialog .clc-err:not(:empty)');
+        step('claude: cloud: not with a name that does not work', await page.isDisabled('.gcd-dialog .btn-primary'));
+        await page.fill('#clc-cloudname', 'claude.example.com');
+        await page.waitForSelector('.gcd-dialog .clc-good:not(:empty)');
+        await pics('93-cloud-einschalten');
+        await page.click('.gcd-dialog .btn-primary');
+        await page.waitForSelector('#clc-body .clc-code');
+        step('claude: cloud: on, her address, and what to do with it', /^https:\/\/claude\.example\.com\/mcp\/[a-z2-7]{26}$/.test(await page.textContent('#clc-body .clc-code code')) && await has('Noch 30 Minuten'));
+        await pics('94-cloud-adresse');
+
         // ── Claude in the cloud wants to be let in ──
         const cloud = (await world({ claude: { cloud: true } })).ids;
         await page.goto(`${B}/settings/mcp/connect/${cloud.ticket}`);
@@ -558,9 +581,30 @@ module.exports = (ctx) => {
         await page.click('label[for="clc-see-home"]');
         await page.click('.clc-askbuttons .btn-primary');
         await page.waitForURL('https://claude.ai/api/mcp/auth_callback?**', { timeout: 20000 });
+        const code = new URL(page.url()).searchParams.get('code');
         step('claude: cloud: agreed with the passkey, back to Claude with a code and what it gave along', /^gco_/.test(new URL(page.url()).searchParams.get('code')) && new URL(page.url()).searchParams.get('state') === 'e2e');
         await page.goto(`${B}/settings/mcp/connect/${cloud.ticket}`);
         step('claude: cloud: once only', await has('Diese Anfrage gibt es nicht mehr'));
+        step('claude: cloud: the code gives keys that work', (await world({ claude: { cloudCode: code } })).ids.works);
+        await page.goto(`${B}/settings/mcp/cloud`);
+        await page.waitForSelector('#clc-body .clc-seg');
+        step('claude: cloud: who is connected, until when, and with which passkey', await has('Kim Beispiel (du)') && await has('gilt bis') && await has('bestätigt mit'));
+        const sees = () => page.$$eval('#clc-body .clc-seg button:first-child', (l) => l.map((x) => x.getAttribute('aria-pressed')).join());
+        step('claude: cloud: what she chose', (await sees()) === 'true,false,false,true,false', await sees());
+        await pics('95-cloud-verbunden');
+        await page.click('#clc-body .clc-seg[aria-label="Zustand und Störungen"] button:last-child');
+        await page.waitForFunction(() => document.querySelector('#clc-body .clc-seg button:first-child').getAttribute('aria-pressed') === 'false');
+        step('claude: cloud: less goes at once', (await sees()) === 'false,false,false,true,false', await sees());
+        await page.click('#clc-body .clc-tolog');
+        step('claude: cloud: its log', await has('Nachgesehen') && await has('Zugang angelegt'));
+        await pics('96-cloud-protokoll');
+        await page.goBack();
+        await page.waitForSelector('#clc-body .clc-seg');
+        await page.click('#clc-body .clc-card:first-child .clc-red');
+        step('claude: cloud: off asks first', await has('Danach müssen sich alle neu verbinden', '.gcd-dialog'));
+        await page.click('.gcd-dialog .btn-danger');
+        await page.waitForSelector('#clc-body :text("Ausgeschaltet. Zum Weitermachen")');
+        step('claude: cloud: off for everybody', await has('Neu verbinden'));
 
         // ── Removing the access ──
         await page.goto(`${B}/settings/mcp/computers/${claude.id}`);

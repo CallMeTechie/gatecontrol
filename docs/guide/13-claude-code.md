@@ -290,6 +290,55 @@ get a notice and switch it on again.
 If you remove an access, its web addresses stay. The window shows you which.
 With **“Close them, too”** they go at the same time.
 
+## In the Claude app and in cloud sessions
+
+Claude can look things up in GateControl without your computer as well: from claude.ai, from
+your phone and from cloud sessions. This is a way in of its own from the internet, and it is
+**off** after the update.
+
+### Switching it on
+
+You need a **passkey** that already counts. A password or a 2FA app is not enough here. If you
+have none yet, the page leads you there.
+
+1. Open **Settings → MCP access**, click **“Set up”** next to “Claude over the internet”, then
+   **“Switch on”**.
+   This does not work from a computer on which Claude Code works. Take your phone, for example.
+2. Check the suggested name, for example `claude.example.com`. If your domain has a wildcard
+   entry (`*`), there is nothing else to do. Otherwise the page tells you which entry to add at
+   your DNS provider.
+3. Choose the passkey you want to confirm with. Take one on a different device from the one you
+   work with Claude on.
+4. Copy your address and open the connectors in Claude. Click **“+ Add”**, then **“Add custom
+   connector”**. Put in the address, click **“Continue”** and then **“Add”**. You have 30
+   minutes for that.
+5. Claude opens a page of GateControl. Choose what Claude may see and agree with the passkey.
+
+> **Important:** Agree only if you have just pressed “Connect” in Claude yourself. Do not pass
+> your address on.
+
+### What Claude sees
+
+You allow each section on its own: state and problems, web addresses, devices and gateways, home
+network, plugins. Switching one off works at once, switching one on you confirm with the passkey.
+Claude cannot change anything this way yet.
+
+- Claude never sees here whether the device of a person is online right now.
+- Problems name the web address concerned only if you allow “Web addresses” as well.
+- What Claude looks up goes to Anthropic and stands in your conversations afterwards.
+
+### Extending and ending
+
+- The access lasts **30 days**. In the last week **“Extend”** appears. To extend it, remove
+  the connector in Claude and add it again.
+- **“End”** takes the access from one person, **“Switch off”** from everybody. Every administrator
+  can do both. Afterwards you connect Claude again. Remove the connector in Claude yourself.
+- After **“Stop everything”**, after a changed sign-in and after a backup was restored the access
+  is over as well.
+
+> **Important:** If you want to move the name to another server or give up the domain, click
+> “Switch off” **first**. Otherwise Claude sends its keys to whoever has the name afterwards.
+
 ## “New passkey for your account”
 
 You get this notice when a passkey or a 2FA app is added to your account. If it
@@ -322,7 +371,8 @@ There are two exceptions:
   not certain. So never write passwords into names or descriptions.
 - Every program in the same account of the computer can use the access as well,
   and so can `root` on that computer.
-- It works only through the VPN. The access cannot be reached from the internet.
+- The access of a computer works only through the VPN. Only the access for the Claude app can be
+  reached from the internet, and only if you switch it on.
 - After 600 lookups in an hour Claude waits until the next full hour.
 
 ## Troubleshooting
@@ -339,6 +389,14 @@ There are two exceptions:
 
 For more than an hour the gateway has been on the backup line, or it is not heard of any more. Open
 the change from the dashboard. If the new backup line works, press “Works”.
+
+#### Claude cannot connect over the internet
+
+- Is the half hour over? Click “Connect Claude” on the page once more.
+- Is there an old address in Claude? Remove the connector there and add it again with the address
+  the page shows.
+- Does it say “This request does not exist any more”? Start connecting in Claude once more and
+  sign in as the person the address belongs to.
 
 #### “Claude works on this computer”
 

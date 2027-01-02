@@ -16,7 +16,7 @@ let w, kim, lisa, S, accesses, store, pk;
 const verifier = 'v'.repeat(64);
 const s256 = (v) => crypto.createHash('sha256').update(v).digest('base64url');
 const CLAUDE = '160.79.104.10'; // one of the addresses it comes from (cloudRange.js)
-const at = (method, path) => supertest(w.app)[method](path).set('Host', HOST).set('X-Forwarded-For', CLAUDE);
+const at = (method, path) => supertest(w.app)[method](path).set('Host', HOST).set('X-Forwarded-For', CLAUDE).set('X-GC-Cloud', '1');
 const form = (path, b) => at('post', path).type('form').send(b);
 const row = (id) => w.db.prepare('SELECT * FROM mcp_accesses WHERE id = ?').get(id);
 const resource = (link) => `https://${HOST}/mcp/${link.path}`;
@@ -353,8 +353,9 @@ describe('its name', () => {
   it('off, it is not there, and the rest is as before', async () => {
     w.db.prepare('DELETE FROM mcp_cloud').run();
     assert.equal((await supertest(w.app).get('/oauth/authorize').query({ client_id: S.CLIENT })).status, 404);
-    assert.equal((await form('/oauth/token', { client_id: S.CLIENT })).status, (await supertest(w.app).post('/not/there').type('form').send({})).status, 'like any address that is not there');
-    assert.equal((await at('get', '/login')).status, 200, 'the name means nothing');
+    assert.equal((await form('/oauth/token', { client_id: S.CLIENT })).status, 404);
+    assert.equal((await supertest(w.app).get('/login').set('Host', HOST)).status, 200, 'the name means nothing');
+    assert.equal((await at('get', '/login')).status, 404, 'the web server still says so for a moment: nothing of GateControl');
   });
   it('while everything is stopped, without a licence and with a dot at its end there is nothing under it either', async () => {
     const c = await connected();
@@ -374,7 +375,7 @@ describe('its name', () => {
     const most = 15000; // what node takes of a header at all is 16 KB
     for (const h of ['.'.repeat(most), `${HOST}${'.'.repeat(most)}x`, `x${HOST.repeat(most / HOST.length)}x`, 'claude.'.repeat(most / 7), `${'0'.repeat(most)}:`, ':'.repeat(most)]) {
       const from = process.hrtime.bigint();
-      for (let i = 0; i < 20; i += 1) handler({ headers: { host: h, 'x-forwarded-host': h }, socket: {}, ip: null, url: '/' }, { set() {}, status() { return this; }, end() {} }, () => {});
+      for (let i = 0; i < 20; i += 1) handler({ headers: { host: h, 'x-forwarded-host': h }, socket: {}, ip: null, url: '/' }, { set() {}, getHeaderNames: () => [], status() { return this; }, end() {} }, () => {});
       const ms = Number(process.hrtime.bigint() - from) / 1e6;
       assert.ok(ms < 500, `${h.slice(0, 20)}… ${ms} ms`);
     }

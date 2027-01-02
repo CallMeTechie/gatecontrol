@@ -621,6 +621,7 @@ describe('removed for good', () => {
     await remove({ name: 'NAS 2', to: disk }).expect(200);
     await areas.runRemovals();
     assert.equal(targets.get(tid), null);
+    await require('../src/services/plugins/mediaFound').run(); // looks first what is there
     await areas.tick();
     assert.equal(rowOf(a).target_id, disk);
     assert.equal(fs.readFileSync(path.join(tmp, PID, 'weiter', 'Fotos', '0.txt'), 'utf8'), 'weiter 0');

@@ -3,11 +3,11 @@
 // Access for Claude Code on one computer (/settings/mcp/computers/<id>, templates/aurora/pages/claude-code.njk, docs/feature-mcp.md
 // „Oberfläche“): connect, what Claude may do, the log, stop everything. And one request (/settings/mcp/requests/<id>): what is going to
 // change, confirm or refuse, what became of it. Everything comes from /api/v1/mcp and stands here
-// as text only. Also access for a while (/settings/mcp/access/<n>/start, …/changes): switching it on, and what it left. The server decides what needs „Bist du es?“ (confirm_required), this page only asks then.
+// as text only. Also access for a while (/settings/mcp/access/<n>/start, …/changes): switching it on, and what it left. And Claude in the cloud (/settings/mcp/cloud). The server decides what needs „Bist du es?“ (confirm_required), this page only asks then.
 (function () {
   const box = document.getElementById('clc');
   const D = window.GCDialog;
-  if (!box || !D || !(box.dataset.peerId || box.dataset.request || box.dataset.access)) return;
+  if (!box || !D || !(box.dataset.peerId || box.dataset.request || box.dataset.access || box.dataset.cloud)) return;
   const el = D.el;
   const body = document.getElementById('clc-body');
   const peerId = Number(box.dataset.peerId);
@@ -434,9 +434,9 @@
     return card(h(T('mcp.ui.agent_old')), el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_sub', { computer, v: state.computer.agent || '–' }) }), el('div', { class: 'clc-buttons' }, [el('a', { class: 'btn', href: AGENT, target: '_blank', rel: 'noopener noreferrer', text: T('mcp.ui.agent_get') }), button(T('mcp.ui.again'), null, load)]));
   }
 
-  function stopped() {
+  function stopped(then = load) {
     return card(two(h(T('mcp.ui.stopped'), 'red'), state.stopped.by ? T('mcp.ui.stopped_by', { name: state.stopped.by, when: when(state.stopped.at) }) : null, state.factor.ready ? button(T('mcp.ui.resume'), null, async () => {
-      try { if (await confirmed('POST', '/resume', '/resume/confirm', {}, T('mcp.ui.resume_text'))) load(); } catch (e) { failed(e); }
+      try { if (await confirmed('POST', '/resume', '/resume/confirm', {}, T('mcp.ui.resume_text'))) then(); } catch (e) { failed(e); }
     }, 'btn-primary') : null));
   }
   async function stop() {
@@ -743,10 +743,10 @@
       chipOf(x), right ? el('div', { class: 'clc-act' }, [right]) : null]);
   }
 
-  async function drawLog(a) {
+  async function drawLog(a, back = load) {
     const list = el('ul', { class: 'clc-log' });
     const kinds = el('div', { class: 'clc-kinds', role: 'group', 'aria-label': T('mcp.ui.log_title') });
-    body.replaceChildren(el('div', { class: 'clc-logtop' }, [h(T('mcp.ui.log_title')), button(T('mcp.ui.back'), 'back', () => { window.history.replaceState(null, '', window.location.pathname); load(); })]), kinds, el('section', { class: 'clc-card' }, [list]));
+    body.replaceChildren(el('div', { class: 'clc-logtop' }, [h(T('mcp.ui.log_title')), button(T('mcp.ui.back'), 'back', () => { window.history.replaceState(null, '', window.location.pathname); back(); })]), kinds, el('section', { class: 'clc-card' }, [list]));
     let r;
     try { r = await call('GET', `/accesses/${a.id}/log`); } catch (e) { list.append(el('li', { role: 'alert', text: e.message })); return; }
     const show = () => {
@@ -777,9 +777,188 @@
     show();
     if (r.entries.some((x) => x.undo)) body.append(note(T('mcp.ui.undo_note')));
   }
-  window.addEventListener('hashchange', () => { if (state) draw(); });
+  // ─── Claude in the cloud (/settings/mcp/cloud, docs/feature-mcp-cloud.md „Eingang“) ───
 
-  document.addEventListener('gc:claude-time', () => { if (state && !box.dataset.access && !document.querySelector('.gcd-dialog') && !window.location.hash) load(); });
-  if (box.dataset.access) timePage(Number(box.dataset.access), box.dataset.what);
+  async function cloudPage() {
+    let c = null;
+    let next = null;
+    const P = (k, p) => T(`mcp.cloud.page.${k}`, p);
+    const day = (iso) => new Date(iso).toLocaleDateString(lang, { day: 'numeric', month: 'long' });
+    const fresh = (x) => { c = { ...x, at: performance.now() }; show(); };
+    async function look() {
+      try { const [s, x] = await Promise.all([call('GET', ''), call('GET', '/cloud')]); state = s; fresh(x); } catch (e) { body.replaceChildren(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [button(T('mcp.ui.retry'), null, look)]))); }
+      body.removeAttribute('aria-busy');
+    }
+    const own = () => c.accesses.find((a) => a.owner && a.owner.self) || null;
+    const works = (a) => a.enabled && !a.problem;
+    const ready = () => c.passkeys.filter((p) => p.from === null);
+
+    /** Nothing to confirm with yet: the page leads there instead of ending in an error. */
+    function keyless() {
+      if (!c.passkeys.length) return card(h(P('no_passkey')), el('p', { class: 'clc-muted', text: P('no_passkey_sub') }), el('div', {}, [link(T('mcp.ui.factor_passkey'), '/profile#passkeys')]));
+      return note(P('young', { when: when(c.passkeys.map((p) => p.from).sort()[0]) }));
+    }
+
+    /** The name (only while it is off) and the passkey; then with that passkey at once. */
+    function openDialog() {
+      let submit = () => {};
+      let over = false;
+      const verb = c.on ? 'do_connect' : 'do_turn_on';
+      const d = D.dialog({ title: P(c.on ? 'connect' : 'turn_on_title'), wide: true, onEnter: () => submit() });
+      d.overlay.classList.add('clc-dialog');
+      d.promise.then(() => { over = true; });
+      const keys = ready();
+      let chosen = keys.find((p) => !p.synced) || keys[0];
+      const list = el('ol', { class: 'clc-steps' });
+      const err = el('p', { class: 'clc-err', role: 'alert' });
+      const synced = el('p', { class: 'clc-muted', text: P('synced') });
+      synced.hidden = !chosen.synced;
+      const ok = button(P(verb), 'lock', () => submit(), 'btn-primary');
+      let good = c.on;
+      ok.disabled = !good;
+      const input = el('input', { type: 'text', id: 'clc-cloudname', class: 'form-input', maxLength: 253, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', inputmode: 'url', 'aria-describedby': 'clc-cloudsays' });
+      const says = el('p', { class: 'clc-muted', id: 'clc-cloudsays', role: 'status' });
+      let asks = 0;
+      const unsure = () => { asks += 1; good = false; ok.disabled = true; return asks; };
+      async function checkName() {
+        const n = unsure();
+        says.className = 'clc-muted';
+        says.textContent = P('checking');
+        let r;
+        try { r = (await call('POST', '/cloud/name', { domain: input.value })).name; } catch (e) { r = { ok: false, text: e.message }; }
+        if (over || n !== asks) return;
+        good = r.ok;
+        ok.disabled = !good;
+        says.className = r.ok ? 'clc-good' : 'clc-err';
+        says.textContent = r.text;
+      }
+      if (!c.on) {
+        input.value = c.domain || '';
+        let wait = null;
+        input.addEventListener('input', () => { unsure(); says.textContent = ''; clearTimeout(wait); if (input.value.trim()) wait = setTimeout(checkName, 900); });
+        list.append(step(1, P('name'), el('label', { class: 'clc-muted', for: 'clc-cloudname', text: P('name_sub') }), input, says, el('div', {}, [button(P('check'), null, checkName)])));
+      }
+      list.append(step(c.on ? 1 : 2, P('passkey'), el('p', { class: 'clc-muted', id: 'clc-keyhint', text: P('passkey_sub') }),
+        el('div', { role: 'radiogroup', 'aria-describedby': 'clc-keyhint', 'aria-label': P('passkey') }, keys.map((p) => {
+          const r = el('input', { type: 'radio', name: 'clc-key', value: String(p.id), on: { change: () => { chosen = p; synced.hidden = !p.synced; } } });
+          r.checked = p === chosen;
+          return el('label', { class: 'clc-check' }, [r, el('span', { text: p.name })]);
+        })), synced));
+      d.body.append(list, err);
+      d.foot.append(button(T('mcp.ui.cancel'), null, () => d.close(null), 'btn-ghost'), ok);
+      if (c.on) ok.focus(); else { input.focus(); if (input.value) checkName(); }
+      submit = async () => {
+        if (ok.disabled) return;
+        err.textContent = '';
+        ok.disabled = true;
+        const data = { passkey: chosen.id, ...(c.on ? {} : { domain: input.value }) };
+        try {
+          const r = await decide({ method: 'passkey' }, () => call('POST', '/cloud/open/confirm', data), (confirmation) => { ok.lastChild.textContent = P('working'); return call('POST', '/cloud/open', { ...data, confirmation }); }, P('confirm'));
+          if (r) { d.close(true); say(P('waits')); fresh(r); return; }
+        } catch (e) { err.textContent = e.message; }
+        ok.lastChild.textContent = P(verb);
+        ok.disabled = !good;
+      };
+    }
+
+    /** The address, and what to do with it in Claude. */
+    function waiting() {
+      const code = el('code', { text: c.waiting.address });
+      const copy = button(T('mcp.ui.copy'), 'copy', async () => {
+        try { await navigator.clipboard.writeText(c.waiting.address); copy.lastChild.textContent = T('mcp.ui.copied'); } catch (_) { const r = document.createRange(); r.selectNodeContents(code); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }
+      });
+      const cancel = button(T('mcp.ui.cancel'), null, async () => { const r = await once(() => call('DELETE', '/cloud/open')); if (r) fresh(r); });
+      const top = two(h(P('waits'), 'amber'), P('waits_sub', { left: left(c.waiting.secondsLeft) }), cancel);
+      top.querySelector('p').dataset.left = '';
+      return card(top, el('ol', { class: 'clc-steps' }, [
+        step(1, P('step1'), el('div', { class: 'clc-code' }, [code, copy]), el('p', { class: 'clc-muted', text: P('step1_sub') })),
+        step(2, P('step2'), el('p', { class: 'clc-muted', text: P('step2_sub') }), el('div', {}, [el('a', { class: 'btn', href: 'https://claude.ai/customize/connectors', target: '_blank', rel: 'noopener noreferrer', text: P('to_claude') })])),
+        step(3, P('step3'), el('p', { class: 'clc-muted', text: P('step3_sub') })),
+      ]));
+    }
+
+    function person(a) {
+      const self = !!(a.owner && a.owner.self);
+      const name = a.owner ? (self ? P('you', { name: a.owner.name }) : a.owner.name) : '–';
+      const sub = works(a) ? [a.lastUsedAt ? T('mcp.ui.last', { ago: ago(a.lastUsedAt) }) : null, P('until', { day: day(a.expiresAt) }), a.passkey ? P('with', { name: a.passkey }) : null].filter(Boolean).join(' · ') : P(`is.${a.problem || 'off'}`);
+      const again = self && !c.elsewhere && !c.stopped && !c.waiting && c.licensed && ready().length && (!works(a) || Date.parse(a.expiresAt) - Date.now() < 7 * 86400000);
+      return two(h(name, works(a) ? 'green' : 'grey'), sub, again ? button(P(works(a) ? 'longer' : 'again'), null, openDialog, 'btn-primary') : null,
+        button(T('mcp.ui.log'), 'log', () => { window.location.hash = `log-${a.id}`; }, 'clc-tolog'), button(P('end'), null, () => end(a), 'clc-red'));
+    }
+    async function sure(title, text, yes) {
+      const d = D.dialog({ title });
+      d.overlay.classList.add('clc-dialog');
+      d.body.append(el('p', { text }));
+      const ok = button(yes, null, () => d.close(true), 'btn-danger');
+      d.foot.append(button(T('mcp.ui.cancel'), null, () => d.close(false), 'btn-ghost'), ok);
+      ok.focus();
+      return await d.promise === true;
+    }
+    async function end(a) {
+      if (!await sure(P('end_title'), P('end_text', { name: a.owner ? a.owner.name : '–' }), P('end'))) return;
+      await once(() => call('DELETE', `/accesses/${a.id}`));
+      look();
+    }
+    async function turnOff() {
+      if (!await sure(P('off_title'), P('off_text'), P('off_do'))) return;
+      const r = await once(() => call('DELETE', '/cloud'));
+      if (r) { say(P('off')); fresh(r); }
+    }
+
+    /** What she lets it see: less at once, more with the passkey. */
+    function sections(a) {
+      const set = async (s, on) => {
+        const sees = c.sections.filter((x) => (x === s ? on : a.sees.includes(x)));
+        try { if (await confirmed('PUT', `/accesses/${a.id}`, `/accesses/${a.id}/confirm`, { sees }, P('confirm_sees'))) say(T('mcp.ui.saved')); } catch (e) { await failed(e); }
+        look();
+      };
+      return card(h(P('may_see')), ...c.sections.map((s) => two(el('b', { text: T(`mcp.cloud.sees.${s}`) }), T(`mcp.cloud.sees.${s}.sub`),
+        el('div', { class: 'clc-seg', role: 'group', 'aria-label': T(`mcp.cloud.sees.${s}`) }, [true, false].map((v) => el('button', { type: 'button', 'aria-pressed': String(a.sees.includes(s) === v), text: v ? P('allowed') : T('mcp.ui.mode.off'), on: { click: () => { if (a.sees.includes(s) !== v) set(s, v); } } }))))));
+    }
+
+    function show() {
+      clearTimeout(next);
+      if (window.location.hash.startsWith('#log-')) {
+        const a = c.accesses.find((x) => `#log-${x.id}` === window.location.hash);
+        if (a) { drawLog(a, look); return; }
+      }
+      const a = own();
+      const n = c.accesses.filter(works).length;
+      const out = [];
+      if (!c.licensed) { const hint = el('div', { class: 'clc-card' }); hint.append(window.GCLicenseHint ? window.GCLicenseHint.render('api_tokens', { title: T('mcp.ui.license') }) : el('p', { text: T('mcp.ui.license') })); out.push(hint); }
+      if (state.stopped) out.push(stopped(look));
+      const can = c.licensed && !c.stopped;
+      const go = can && ready().length && !c.waiting && !a && !c.elsewhere ? button(P(c.on ? 'connect' : 'turn_on'), null, openDialog, 'btn-primary') : null;
+      out.push(card(two(h(P(c.on ? 'on' : 'off'), c.on ? 'green' : 'grey'), c.on ? P(!n ? 'on_none' : n === 1 ? 'on_one' : 'on_many', { n }) : P('off_sub'), go, c.on ? button(P('off_do'), null, turnOff, 'clc-red') : null),
+        a || c.waiting ? null : el('dl', { class: 'clc-facts' }, ['look', 'never', 'to'].map((k) => el('div', {}, [el('dt', { text: P(`about.${k}`) }), el('dd', { text: P(`about.${k}_what`) })])))));
+      if (can && !c.waiting && !ready().length) out.push(keyless());
+      else if (can && c.elsewhere) out.push(note(P('elsewhere')));
+      if (c.waiting) out.push(waiting());
+      if (c.accesses.length) out.push(card(h(P('people')), ...c.accesses.map(person)));
+      if (a && works(a)) out.push(sections(a), note(T('mcp.cloud.never')));
+      if (c.accesses.length && !state.stopped) out.push(card(two(h(T('mcp.ui.stop')), T('mcp.ui.stop_sub'), button(T('mcp.ui.stop_do'), 'stop', async () => { await once(() => call('POST', '/stop', {})); look(); }, 'clc-red'))));
+      body.replaceChildren(...out);
+      if (c.waiting) next = setTimeout(watch, 5000);
+    }
+    /** While it waits: drawn anew only when something became of it, so that nobody loses the place on the page. */
+    async function watch() {
+      let x = null;
+      try { x = await call('GET', '/cloud'); } catch (_) { x = null; }
+      const same = (y) => JSON.stringify([!!y.waiting, y.accesses.map((a) => [a.id, a.enabled, a.expiresAt])]);
+      if (!c.waiting || window.location.hash || document.querySelector('.gcd-dialog')) return;
+      if (x && same(x) !== same(c)) { say(P(x.accesses.some((a) => a.owner && a.owner.self && works(a)) ? 'connected' : 'waits_over')); fresh(x); return; }
+      const sub = body.querySelector('[data-left]');
+      if (x && sub) sub.textContent = P('waits_sub', { left: left(x.waiting.secondsLeft) });
+      next = setTimeout(watch, 5000);
+    }
+    window.addEventListener('hashchange', () => { if (c) show(); });
+    look();
+  }
+
+  if (!box.dataset.cloud) window.addEventListener('hashchange', () => { if (state) draw(); });
+
+  document.addEventListener('gc:claude-time', () => { if (state && !box.dataset.access && !box.dataset.cloud && !document.querySelector('.gcd-dialog') && !window.location.hash) load(); });
+  if (box.dataset.cloud) cloudPage();
+  else if (box.dataset.access) timePage(Number(box.dataset.access), box.dataset.what);
   else if (box.dataset.request) request(box.dataset.request); else load();
 }());

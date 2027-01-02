@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.417.0] — 2027-01-02
+
+### Features
+- Claude über das Internet verbinden, ohne Rechner (#826)
+
+---
+
+## [1.416.0] — 2027-01-02
+
+### Features
+- Liste verlorener Dateien nennt Namen nur, wem sie gehören (#823)
+
+---
+
 ## [1.415.0] — 2027-01-02
 
 ### Features
