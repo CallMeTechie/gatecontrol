@@ -187,7 +187,7 @@ function checkApprove(id, digest, who) {
   const r = row(id);
   const access = store.access(r.access_id);
   if (!accesses.admin(who.userId) || r.owner_user_id !== who.userId || !access || access.owner_user_id !== who.userId) throw new McpError('not_yours');
-  if (accesses.sameComputer(who.ip, accesses.peer(access.peer_id))) throw new McpError('same_computer');
+  const wrong = accesses.wrongPlace(who.ip, access); if (wrong) throw new McpError(wrong);
   if (r.state !== 'open') throw closed(r);
   if (typeof digest !== 'string' || digest !== r.digest || !store.intact(r, store.steps(id))) throw new McpError('digest');
   if (fromItself(r, who.ip)) throw new McpError('own_device');

@@ -390,6 +390,8 @@ function whyNot(t, who) {
   if (t.state !== 'trial' || (left(t) <= 0 && !held(t))) return 'over';
   if (t.user_id !== who.userId) return 'not_yours';
   if (claudeAt(who.ip)) return 'same_computer';
+  // what Claude changed from the server itself (services/mcp/onServer.js); given back it is from anywhere
+  if (t.source === 'claude' && require('./mcp/accesses').serverAt(who.ip)) return 'over_vpn';
   const { vpn, fetch, apps, takes, gateway } = placeOf(t);
   if (gateway) {
     const all = gateways(t);

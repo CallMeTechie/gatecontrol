@@ -35,6 +35,11 @@ function access(a, on) {
   try { return require('../notify/hub').emitMcp(on ? 'mcp_access_on' : 'mcp_access_off', { userId: a.owner_user_id, accessId: a.id }); } catch (e) { logger.warn({ err: e.message }, 'mcp: person not told'); return null; }
 }
 
+/** It works on the server itself: how its requests are confirmed from now on. */
+function onServer(a) {
+  try { return require('../notify/hub').emitMcp('mcp_access_server', { userId: a.owner_user_id, accessId: a.id }); } catch (e) { logger.warn({ err: e.message }, 'mcp: person not told'); return null; }
+}
+
 /** Access for a while: on, still on (n changes so far), ended. */
 function full(what, g, n = 0) {
   try { return require('../notify/hub').emitMcp(`mcp_full_${what}`, { userId: g.user_id, grantId: g.id, n }); } catch (e) { logger.warn({ err: e.message }, 'mcp: person not told'); return null; }
@@ -109,4 +114,4 @@ function requestOfNotice(notificationId) {
   return require('./store').isRequestId(id) ? id : null;
 }
 
-module.exports = { REJECT, END, full, withdrawFull, grantOfNotice, keyOf, log, access, factor, factorStays, factorOfNotice, waiting, ended, withdraw, isWaiting, requestOfNotice };
+module.exports = { REJECT, END, full, withdrawFull, grantOfNotice, keyOf, log, access, onServer, factor, factorStays, factorOfNotice, waiting, ended, withdraw, isWaiting, requestOfNotice };

@@ -981,7 +981,8 @@ sie an `https://<Server>:443` weiter, nicht an Port 3000.
   über das VPN.
 - **Port 3000** ist nur auf dem Server selbst offen, etwa für eine
   Überwachung mit `/health`. Zeigt dein Tunnel noch dorthin, läuft er weiter.
-  Fehlversuche beim Anmelden zählen dort aber für alle zusammen.
+  Fehlversuche beim Anmelden zählen dort aber für alle zusammen, und den Namen
+  aus `X-Forwarded-Host` beachtet GateControl dort nicht mehr.
 - Die Verwaltung des Webservers ist nur im Container erreichbar.
 
 ### Zwischenspeicher: „Ordner nicht beschreibbar“

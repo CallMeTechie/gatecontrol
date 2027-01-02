@@ -119,11 +119,13 @@ function back(d, t, params) {
 function view(id, who) {
   const { t } = ticket(id, who.userId);
   const key = db().prepare('SELECT name FROM admin_passkeys WHERE id = ?').get(t.passkeyId);
-  return { person: accesses.admin(who.userId).name, client: new URL(CLIENT).hostname, back: new URL(CALLBACK).hostname, days: accesses.CLOUD_MS / 86400000, passkey: key ? key.name : null, sections: cloud.NAMES, expiresAt: requests.iso(t.at + TICKET_MS) };
+  return { person: accesses.admin(who.userId).name, client: new URL(CLIENT).hostname, back: new URL(CALLBACK).hostname, days: accesses.CLOUD_MS / 86400000, passkey: key ? key.name : null, sections: cloud.NAMES, overVpn: accesses.cloudFrom(who.ip), expiresAt: requests.iso(t.at + TICKET_MS) };
 }
 /** Exactly this is confirmed: who asked, with what, what she lets it see, and whether it may propose changes there. Opening to the internet she allows later, by itself. */
 function wanted(id, body, who) {
   const { t, d } = ticket(id, who.userId);
+  const from = accesses.cloudFrom(who.ip);
+  if (from) throw new McpError('cloud_over_vpn', from);
   const sees = cloud.check(body && body.sees);
   const changes = body.changes === undefined ? false : body.changes;
   if (typeof changes !== 'boolean') throw new McpError('invalid', { field: 'changes' });

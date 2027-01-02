@@ -5466,6 +5466,14 @@ const migrations = [
     detect: () => false,
   },
   {
+    version: 202,
+    name: 'mcp_on_server',
+    // Claude Code on the computer GateControl runs on (services/mcp/onServer.js)
+    sql: `ALTER TABLE mcp_accesses ADD COLUMN on_server INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE mcp_accesses ADD COLUMN server_seen INTEGER;`,
+    detect: (db) => hasColumn(db, 'mcp_accesses', 'server_seen'),
+  },
+  {
     version: 201,
     name: 'plugin_media_areas_found',
     // Files GateControl does not know in the folder of an area on a storage target (services/plugins/mediaFound.js). Areas from before: 0,

@@ -807,7 +807,8 @@ them forward to `https://<server>:443`, not to port 3000.
   GateControl through the VPN for these.
 - **Port 3000** is open on the server itself only, for example for monitoring
   with `/health`. A tunnel that still points there goes on working. Failed
-  sign-ins count for everybody together on that way.
+  sign-ins count for everybody together on that way, and GateControl no longer
+  takes the name from `X-Forwarded-Host` there.
 - The administration of the web server can only be reached inside the
   container.
 
