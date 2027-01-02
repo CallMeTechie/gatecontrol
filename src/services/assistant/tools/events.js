@@ -28,7 +28,7 @@ const EVENTS = Object.freeze({
   dhcp_foreign: N, dhcp_twice: N, dhcp_down: N, dhcp_ok: N, dhcp_no_static: N, dhcp_invalid: N, dhcp_started: N, dhcp_stopped: N, dhcp_ha_takeover: N, dhcp_ha_back: N, dhcp_ha_trouble: N, dhcp_ha_ok: N, dhcp_ha_backup: N,
   home_choice: N, house_lte: N, house_normal: N, house_router: N, house_volume: N,
   route_down: D, route_up: D, route_created: D, route_deleted: D, circuit_breaker_open: D, circuit_breaker_closed: D,
-  peer_connected: P, peer_disconnected: P, peer_created: P, peer_deleted: P, peer_expired: P,
+  peer_connected: P, peer_disconnected: P, peer_created: P, peer_deleted: P, peer_expired: P, killswitch_freed: P,
   system_start: S, wg_restart: S, backup_restored: S, backup_reminder: S, autobackup_failed: S, autobackup_incomplete: S, offsite_backup_failed: S, offsite_backup_recovered: S, tls_renewal_failed: S, tls_expiring: S, tls_recovered: S, update_installed: S, update_rolled_back: S, update_failed: S,
   webserver_down: S, webserver_up: S, resource_alert: S, resource_recovered: S, storage_target_unreachable: S, storage_target_recovered: S, storage_files_missing: S, plugin_update_available: S, plugin_auto_updated: S, plugin_update_needs_approval: S,
   ai_budget_warning: S, ai_budget_reached: S, assistant_budget_warning: S, assistant_budget_reached: S, ai_local_unreachable: S,
