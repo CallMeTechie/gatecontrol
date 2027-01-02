@@ -95,14 +95,18 @@ s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0); s.bind(("::", 443)); s
 sleep 2
 IN ss -ltnpH 'sport = :443' | grep python || { echo "the other program did not get port 443"; false; }
 docker start gatecontrol >/dev/null
-for _ in $(seq 30); do docker logs --since 120s gatecontrol 2>&1 | grep -q 'port 443 is taken by another program' && break; sleep 1; done
-docker logs --since 120s gatecontrol 2>&1 | grep -m1 'port 443 is taken by another program'
+# how often the log says it; read to its end: a grep that stops early ends `docker logs` with an error
+says() { docker logs --since 120s gatecontrol 2>&1 | grep -c "$1" || true; }
+for _ in $(seq 30); do [ "$(says 'port 443 is taken by another program')" -gt 0 ] && break; sleep 1; done
+echo "the log says it: $(says 'port 443 is taken by another program')"
+[ "$(says "sudo ss -ltnp 'sport = :443'")" -gt 0 ] || { echo "the log does not say that port 443 is taken, or not how to look"; false; }
 [ "$(docker inspect -f '{{.State.Health.Status}}' gatecontrol)" != healthy ] || { echo "healthy without a web server"; false; }
 [ "$(page)" != 200 ] || { echo "a page, although another program has port 443"; false; }
 sleep 15 # longer than supervisord tried before
 IN ss -ltnpH 'sport = :443' | grep python >/dev/null || { echo "the other program is gone too early"; false; }
 [ "$(docker inspect -f '{{.State.Health.Status}} {{.RestartCount}}' gatecontrol)" != "healthy 0" ] || { echo "healthy without a web server"; false; }
-echo "tries: $(docker logs --since 120s gatecontrol 2>&1 | grep -c 'Caddy ended right after its start')"
+tries="$(says 'Caddy ended right after its start')"; echo "tries so far: $tries"
+[ "$tries" -ge 4 ] || { echo "it did not go on trying"; false; }
 wait
 for _ in $(seq 60); do [ "$(page)" = 200 ] && [ "$(docker inspect -f '{{.State.Health.Status}}' gatecontrol)" = healthy ] && break; sleep 1; done
 check "port free again" 000
