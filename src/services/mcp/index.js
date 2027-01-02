@@ -51,7 +51,14 @@ function lookView(r) {
   const g = r.state === 'done' ? grants.view(r.access_id).personal.find((x) => x.kind === kind) : null;
   return { forAWhile: { kind, minutes: [...grants.MINUTES], until: g ? g.endsAt : null } };
 }
-/** Every administrator sees every request; texts are { key, params }, a secret is not in them. */
+/** Lines of a step only its person may read (`private` of the entry): everybody else learns what kind of thing stood there. */
+const privateOf = (s) => (require('./functions').get(s.function) || {}).private || null;
+function textsFor(s, own) {
+  const t = store.parse(s.texts);
+  const hidden = own || !t ? null : privateOf(s);
+  return hidden ? { ...t, lines: t.lines.map((l) => (Object.hasOwn(hidden, l.key) ? { ...l, params: { word: hidden[l.key] } } : l)) } : t;
+}
+/** Every administrator sees every request; texts are { key, params }, a secret is not in them, and what is private only for its person. */
 function view(r, who) {
   const access = store.access(r.access_id);
   const own = r.owner_user_id != null && r.owner_user_id === who.userId;
@@ -59,7 +66,9 @@ function view(r, who) {
   const itself = r.state === 'open' && requests.fromItself(r, who.ip);
   const busy = requests.waitsForTrial(r);
   return {
-    id: r.id, state: r.state, code: r.code, digest: r.digest, stage: r.stage, reason: r.reason,
+    id: r.id, state: r.state, code: r.code, stage: r.stage,
+    // the sentence of Claude may name what is private, and the digest would prove a guess
+    ...(!own && store.steps(r.id).some(privateOf) ? { digest: null, reason: null } : { digest: r.digest, reason: r.reason }),
     access: access ? { id: access.id, cloud: accesses.isCloud(access), ...(accesses.isCloud(access) ? { passkey: require('./cloudDoor').keyName(access), person: (accesses.admin(access.owner_user_id) || {}).name || null } : {}), account: access.account, peerId: access.peer_id, computer: (accesses.peer(access.peer_id) || {}).name || null } : null, byPerson: r.by_person === 1,
     createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), startedAt: iso(r.started_at), endedAt: iso(r.ended_at),
     decision: r.decided_at ? { by: r.decided_name, via: r.via, method: r.method, at: iso(r.decided_at) } : null,
@@ -70,7 +79,7 @@ function view(r, who) {
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
     undoOf: r.undo_of || null, replacedBy: r.replaced_by || null, braked: r.stage === 'ask' && !r.by_person && !!(access && access.brake_at), undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !wrong && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
     ...trialView(r, who), ...lookView(r),
-    steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts), ...factsOf(s) })),
+    steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: textsFor(s, own), ...factsOf(s) })),
   };
 }
 /** One request; behindSignIn: the person can ask for a login in front instead. */
@@ -132,7 +141,7 @@ function entry(r, who) {
   const back = store.undoOf(r.id);
   return {
     at: iso(r.ended_at || r.created_at), kind: 'request', id: r.id, state: r.state, via: r.via, by: r.decided_name, mine: r.decided_by != null && r.decided_by === who.userId, back: !!r.undo_of,
-    did: store.steps(r.id).map((s) => { const t = store.parse(s.texts) || { lines: [] };
+    did: store.steps(r.id).map((s) => { const t = textsFor(s, r.owner_user_id != null && r.owner_user_id === who.userId) || { lines: [] };
       // „changed“ only when it was; before that what it is about
       return s.state === 'done' && t.did ? { done: true, ...came(s, t) } : { done: false, did: t.title, sum: t.lines[0] && t.lines[0].params.value ? { key: 'mcp.ui.plain', params: { value: t.lines[0].params.value } } : null };
     }),

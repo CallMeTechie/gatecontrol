@@ -156,6 +156,12 @@ Hast du mehrere Gateways zu Hause, gilt der Filter für alle. Sind sie verschied
 eingestellt, ändert Claude nichts. Wähle dann zuerst selbst im Reiter „DNS-Filter“ eines der
 Gateways, welcher Filter gilt. Diese Wahl kann Claude dir nicht abnehmen.
 
+#### Eine gesperrte Seite kurz erlauben
+
+Claude kann eine Seite für eine Stunde auf einem deiner eigenen VPN-Geräte erlauben. Du
+bestätigst das jedes Mal. Als gefährlich gemeldete Seiten bleiben gesperrt. Andere
+Administratoren sehen dabei nur „eine Seite“ und das Gerät. Ablehnen können sie trotzdem.
+
 #### Fernseher
 
 Ein Haushaltsgerät gehört niemandem. Mails, Chats und Notizen der Person sind dort nicht mehr

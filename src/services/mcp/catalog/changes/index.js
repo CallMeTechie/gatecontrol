@@ -36,6 +36,7 @@
 //   unseen(error)            it did not work, and state() cannot show what it left behind (error null: nobody knows why):
 //                            true → „bitte nachsehen“ instead of „as before“
 //   facts(result)            → lines like those of plan(): what it found out, for the page of the request once it is done
+//   private                  { 'mcp.line.x': 'mcp.word.y' }: lines only the person of the request reads; for everybody else the word stands there
 //   outcome(result)          → { did?, sum? } other words for the log, when less came of it than `did` says
 //   right                    a kind of what is personal (../../personal.js) the person has to have allowed when it is laid out
 //                            („home“: it would say who is at home). Until then every call answers the same (clean)
