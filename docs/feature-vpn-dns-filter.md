@@ -157,7 +157,8 @@ config pull (`features.dns.grants`, `danger`, `recent`).
   seen, what the device only claims, whose it was, and from the real rules which
   profile holds then and which times fall away. The answer carries a digest of
   that; when anything of it changed, it is asked again. What runs on the
-  device ends.
+  device ends. A router or repeater given to a person means every device behind
+  it; the page says so, and louder when name or maker look like one.
 - **For somebody else** only administrators and parents for their children of the
   same family, checked by the host as well.
 - **Recently blocked:** only for the person proven to be on the device, and nothing

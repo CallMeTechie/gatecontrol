@@ -117,8 +117,10 @@ describe('which device: the word of the gateway', () => {
     const late = await hp.begin(ctx);
     clock += 60_000;
     assert.equal(proof.accept(gw, { ...said, hash: hash(late.nonce) }), false);
-    // a newer number of the same token replaces the one before
+    // a newer number of the same token replaces the one before, at the gateway as well
+    calls = [];
     const [a, b] = [await hp.begin(ctx), await hp.begin(ctx)];
+    assert.deepEqual(calls.at(-1)[2], { hash: hash(b.nonce), drop: hash(a.nonce) });
     assert.equal(proof.accept(gw, { ...said, hash: hash(a.nonce) }), false);
     assert.equal(proof.accept(gw, { ...said, hash: hash(b.nonce) }), true);
     // somebody else with the same address, and the same person with another token
@@ -249,7 +251,8 @@ describe('grants', () => {
   });
 
   it('for somebody else by the number of the device (a parent\'s answer), never an administrator\'s; the log names no page', async () => {
-    const g = await open(anna, 'mia', {}, null);
+    await assert.rejects(open(anna, 'mia', { userId: anna }, null), code('ERR_NOT_FOUND'), 'meant for somebody else');
+    const g = await open(anna, 'mia', { userId: mia }, null);
     assert.equal(g.userId, mia);
     await assert.rejects(open(anna, 'boss', {}, null), code('ERR_NOT_FOUND'));
     await assert.rejects(open(mia, 'anna', {}, null), code('ERR_NOT_FOUND'), 'a child for a parent');
@@ -311,6 +314,15 @@ describe('„Um Zuordnung bitten“', () => {
     assert.deepEqual(hp.answer({ id: p.id, allow: true, digest: p.digest }, { actor: actorOf(admin) }, minor), { allowed: true, userId: anna });
     assert.deepEqual(await hp.where(req(anna, 'free')), { state: 'ready', device: { id: dev.free, name: 'free-handy' } });
     assert.throws(() => hp.answer({ id: p.id, allow: true, digest: p.digest }, { actor: actorOf(admin) }, minor), code('ERR_NOT_FOUND'));
+  });
+
+  it('a router or repeater is named as one', async () => {
+    for (const [hostname, vendor, is] of [['fritz-repeater', null, true], ['gast', 'TP-Link Technologies', true], ['wohnzimmer-AP', null, true], ['handy', 'Beispiel Mobil', false], ['laptop-kaputt', null, false]]) {
+      db.prepare('DELETE FROM home_device_requests').run();
+      db.prepare('UPDATE netwatch_devices SET hostname = ?, vendor = ? WHERE id = ?').run(hostname, vendor, dev.free);
+      await ask(anna, 'free');
+      assert.equal(first().maybeRouter, is, hostname);
+    }
   });
 
   it('the device of a child: whose it is, which times fall away, and what runs on it ends', async () => {

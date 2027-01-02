@@ -208,6 +208,8 @@ async function grant(t, { actor, pluginId = null, request = null, automated = fa
   const domain = pages().domainOf(t.domain);
   needOn();
   const first = await target(t.homeDevice, actor, request);
+  // whom it was meant for (a child's question answered later): not whoever has the device by now
+  if (t.userId !== undefined && first.user.id !== t.userId) throw fail('ERR_NOT_FOUND', 'unknown device');
   const q = await ask(domain, first);
   // everything from here on in one go: what was looked up while the gateway was asked may be different by now
   needOn();
@@ -312,6 +314,8 @@ async function withdraw({ actor, request: ctx }) {
   return db().prepare("DELETE FROM home_device_requests WHERE id = ? AND state = 'open'").run(open.id).changes;
 }
 
+// A router or a repeater stands for everything behind it. Only a hint: the name is what the device says, the maker comes from its MAC
+const ROUTER_RE = /router|repeater|fritz|speedport|mesh|extender|powerline|access.?point|(?:^|[^a-z])ap(?:[^a-z]|$)|\bavm\b|tp-?link|netgear|ubiquiti|unifi|mikrotik|d-?link|zyxel|tenda|linksys|devolo|aruba|eero|\borbi\b|\bdeco\b/i;
 const rules = (p) => ({ id: p.id, name: p.name, lists: p.lists, safeSearch: p.safeSearch, schedules: p.schedules, allow: p.allow, deny: p.deny });
 /**
  * What an administrator sees before deciding, from the rules that hold right now: what the gateway has seen, what the
@@ -336,6 +340,8 @@ function preview(r, isMinor) {
     id: r.id, at: iso(r.created_at), person: { id: u.id, name: nameOf(u), kind: kind(u.id) },
     seen: { home: dns().gatewayName(r.peer_id), mac: r.mac, since: dev ? iso(Math.min(...dev.rows.map((x) => x.first_seen))) : null, owner: was ? { id: was.id, name: was.name, kind: kind(was.id) } : null, guest: !!(dev && dev.guest) },
     claimed: { name: dev ? dev.rows[0].hostname : null, vendor: dev ? dev.rows[0].vendor : null },
+    // given to a person, a router or repeater means every device behind it: always said, louder when it looks like one
+    maybeRouter: !!dev && dev.rows.some((x) => ROUTER_RE.test(`${x.hostname || ''} ${x.vendor || ''} ${x.name || ''}`)),
     filter: { on: s.enabled, before: rules(before), after: rules(after), same: before.id === after.id },
     // times that hold now and would not any more: { days, from, to, what: 'all' | category }
     freed: s.enabled ? freed : [],

@@ -69,12 +69,13 @@ async function begin(ctx) {
   const a = asked.get(ctx.tokenId);
   if (a) { a.n += 1; if (a.n > LIMITS.perToken) throw new ProofError('too_many'); } else asked.set(ctx.tokenId, { n: 1, until: now + LIMITS.windowMs });
   // one at a time for a token: the one before does not count any more
-  for (const [h, p] of pending) if (p.tokenId === ctx.tokenId) pending.delete(h);
+  let drop = null;
+  for (const [h, p] of pending) if (p.tokenId === ctx.tokenId) { pending.delete(h); if (p.at === Number(peerId)) drop = h; }
   if (pending.size >= LIMITS.pending) throw new ProofError('unavailable');
   const nonce = crypto.randomBytes(32).toString('base64url');
   const hash = sha256(nonce);
   pending.set(hash, { tokenId: ctx.tokenId, userId: ctx.userId, home: homeOf(peerId), at: Number(peerId), local: require('./homeNetwork').parseLocal(ctx.local).map(String), until: now + LIMITS.askMs });
-  const r = await require('./gateways').mgmtCall(peerId, '/api/home-proof/open', { hash });
+  const r = await require('./gateways').mgmtCall(peerId, '/api/home-proof/open', { hash, ...(drop ? { drop } : {}) });
   const b = r && r.status === 200 && r.body && typeof r.body === 'object' ? r.body : null;
   const urls = b && Array.isArray(b.urls) ? b.urls.filter((u) => typeof u === 'string' && URL_RE.test(u)).slice(0, 8) : [];
   if (!urls.length || !HASH_RE.test(String(b.tlsSha256))) {
