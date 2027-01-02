@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.423.1] — 2027-01-02
+
+### Fixes
+- Rückfrage vor dem Verlassen gilt nur für das Dokument, das gerade im Rahmen ist (#832)
+
+---
+
 ## [1.423.0] — 2027-01-02
 
 ### Features
