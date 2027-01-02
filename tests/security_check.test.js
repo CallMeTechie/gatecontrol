@@ -69,7 +69,7 @@ test('GET /security/check: shape, ids in order, summary counts', async () => {
   assert.equal(r.body.ok, true);
   assert.match(r.body.generated_at, /^\d{4}-\d{2}-\d{2}T/);
   assert.deepEqual(r.body.checks.map((c) => c.id),
-    ['admin_2fa', 'require_2fa', 'hsts', 'caa', 'waf_coverage', 'waf_ready', 'public_unprotected', 'backup_offsite', 'tls_min', 'auto_update', 'child_vpn']);
+    ['admin_2fa', 'require_2fa', 'hsts', 'caa', 'waf_coverage', 'waf_ready', 'public_unprotected', 'backup_offsite', 'tls_min', 'auto_update', 'local_services', 'child_vpn']);
   for (const c of r.body.checks) {
     assert.ok(['critical', 'warning', 'info'].includes(c.severity), c.id);
     assert.ok(['pass', 'fail', 'na'].includes(c.status), c.id);

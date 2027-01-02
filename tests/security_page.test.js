@@ -303,7 +303,7 @@ describe('i18n: security.* + license_hint.* block', () => {
     for (const id of S.CHECK_IDS) {
       ['title', 'pass', 'fail', 'na'].forEach((s) => keys.add(`security.check.${id}.${s}`));
     }
-    ['security.check.auto_update.fail_failed', 'security.check.backup_offsite.fail_none', 'security.check.unknown_pass', 'security.check.unknown_fail', 'security.check.unknown_na'].forEach((k) => keys.add(k));
+    ['security.check.auto_update.fail_failed', 'security.check.backup_offsite.fail_none', 'security.check.local_services.fail_off', 'security.check.unknown_pass', 'security.check.unknown_fail', 'security.check.unknown_na'].forEach((k) => keys.add(k));
     S.FIX_LABELS.forEach((id) => keys.add('security.fix.' + id));
     S.CONFIRM_IDS.forEach((id) => keys.add('security.confirm.' + id));
     S.SEVERITIES.forEach((s) => keys.add('security.group_' + s));

@@ -182,6 +182,9 @@ plugin, the event `vpn_dns` for the admin UI. The dashboard shows a red notice
 ("DNS-Schutz ausgefallen – Geräte laufen ungefiltert") or an amber one while
 the protection is suspended for all devices (`GET
 /api/v1/system/dns/protection`, `POST …/resume`).
+`POST /api/v1/system/dns/pages` and `DELETE …/:id` open one page for an hour on a
+device of the calling administrator (also for Claude Code,
+`docs/feature-mcp.md`); never a dangerous or always blocked one.
 
 ## Pi-hole (removed in 1.268.0)
 

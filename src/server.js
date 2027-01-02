@@ -210,6 +210,8 @@ async function start() {
     // Layer-4 connection guard: reads the layer4 connection log and bans a
     // source IP that exceeds an entry's rate (docs/feature-next-package.md
     // §S1.3). No-op while no entry has a limit. Best-effort.
+    try { require('./services/localServices').start(); } // only GateControl itself reaches guacd and the virus scanner
+    catch (err) { logger.warn({ err: err.message }, 'local services not protected'); }
     try { require('./services/l4ConnGuard').start(); }
     catch (err) { logger.warn({ err: err.message }, 'layer4 connection guard start failed'); }
 
@@ -547,6 +549,7 @@ const shutdown = createShutdownHandler({
     () => require('./services/botBlockerCounter').stop(),
     () => require('./services/waf').stop(),
     () => require('./services/l4ConnGuard').stop(),
+    () => require('./services/localServices').stop(),
     () => require('./services/ipBlock').stop(),
     () => require('./services/scan').stop(),
     () => require('./services/updateNotify').stop(),

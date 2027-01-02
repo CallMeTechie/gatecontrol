@@ -182,6 +182,16 @@ jobs:
           git fetch -q --depth 1 origin 573402507bef54572664da2c4a2cf7a3683780be
           bash tests/live/container-update.sh gatecontrol:security-scan 573402507bef54572664da2c4a2cf7a3683780be
 
+      # Only GateControl itself reaches guacd and the virus scanner (docs/feature-local-services.md): the rules in a network of
+      # their own, with the iptables of the image, IPv4 and IPv6.
+      - name: Rules for the local services
+        run: |
+          docker build -q -t gc:local-services - >/dev/null <<'EOF'
+          FROM gatecontrol:security-scan
+          RUN apk add --no-cache bash setpriv iproute2 python3
+          EOF
+          docker run --rm --privileged --pid host --network none -e GC_TEST_IPV6=required --entrypoint bash -v "$PWD/tests:/app/tests:ro" gc:local-services /app/tests/live/local-services.sh
+
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

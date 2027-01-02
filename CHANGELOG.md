@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.426.0] — 2027-01-02
+
+### Features
+- eine gesperrte Seite eine Stunde erlauben, nach Rückfrage (#835)
+
+---
+
+## [1.425.0] — 2027-01-02
+
+### Features
+- Meldung annehmen, dass der Kill-Switch am PC aufgehoben wurde (#834)
+
+---
+
 ## [1.424.0] — 2027-01-02
 
 ### Features

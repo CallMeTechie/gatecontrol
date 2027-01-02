@@ -95,6 +95,8 @@ echo "» MASQUERADE rule active: ${GC_WG_SUBNET} → ${GC_NET_INTERFACE}"
 # killed. Start from a clean slate; the server sets them again once the
 # filter really filters. A no-op when there are none.
 sh /app/scripts/vpndns-firewall-clear.sh || true
+# ... and those that keep other accounts of the server from guacd and the virus scanner (src/services/localServices.js)
+sh /app/scripts/local-services-clear.sh || true
 
 # ─── Ensure data directory ───────────────────────────
 mkdir -p /data/caddy /data/wireguard /data/branding

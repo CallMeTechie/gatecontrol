@@ -16,7 +16,7 @@
 
   // ─── Pure helpers ──────────────────────────────────────────────────────
   const SEVERITIES = ['critical', 'warning', 'info'];
-  const CHECK_IDS = ['admin_2fa', 'require_2fa', 'hsts', 'caa', 'waf_coverage', 'waf_ready', 'public_unprotected', 'backup_offsite', 'tls_min', 'auto_update', 'child_vpn'];
+  const CHECK_IDS = ['admin_2fa', 'require_2fa', 'hsts', 'caa', 'waf_coverage', 'waf_ready', 'public_unprotected', 'backup_offsite', 'tls_min', 'auto_update', 'local_services', 'child_vpn'];
   // Checks that report 'na' without a licence feature → licence hint.
   const CHECK_FEATURE = { waf_coverage: 'waf', waf_ready: 'waf', backup_offsite: 'scheduled_backups' };
   const STATUS_ORDER = { fail: 0, na: 1, pass: 2 };
@@ -74,6 +74,7 @@
     if (s === 'fail' && id === 'backup_offsite' && !(Array.isArray(c.items) && c.items.length)) desc = base + 'fail_none';
     // Uploads fine, restore never (or long ago) tested — an info finding, not an error.
     if (s === 'fail' && id === 'backup_offsite' && c.verify_stale) desc = base + 'fail_verify';
+    if (s === 'fail' && id === 'local_services' && c.off) desc = base + 'fail_off';
     return { title: base + 'title', desc };
   }
   function relPath(v) {
