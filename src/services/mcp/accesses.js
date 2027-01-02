@@ -86,16 +86,18 @@ function addCloud(userId, { passkeyId, areas = {}, sees = [] }, now = Date.now()
   if (!licensed()) throw new McpError('license');
   if (!getDb().prepare('SELECT 1 FROM admin_passkeys WHERE id = ? AND user_id = ?').get(passkeyId, userId)) throw new McpError('invalid', { field: 'passkey' });
   const before = store.accesses().filter((a) => isCloud(a) && a.owner_user_id === userId);
-  const id = store.addCloud({ ownerId: userId, personBasis: personBasis(userId), passkeyId, expiresAt: now + CLOUD_MS, areas: cloudPlan(Object.fromEntries(Object.keys(stage.AREAS).map((x) => [x, 'off'])), areas), sees: cloud.check(sees) }, now);
+  const id = store.addCloud({ ownerId: userId, personBasis: personBasis(userId), passkeyId, expiresAt: now + CLOUD_MS, areas: cloudPlan(stage.cloudAreas({}, []), areas, cloud.check(sees)), sees: cloud.check(sees) }, now);
   for (const a of before) require('./requests').cancel('off', a.id);
   return id;
 }
 /** The sections it may look things up in; for a computer „read“ of its areas says it. */
 const seesOf = (a) => (isCloud(a) ? cloud.read(a.sees) : []);
-/** Areas somebody sent for such an access: what it cannot have is refused, not quietly left out. */
-function cloudPlan(base, given) {
-  const next = stage.mergeAreas(base, given);
-  if (store.canonical(stage.cloudAreas(next)) !== store.canonical(next)) throw new McpError('invalid', { field: 'areas' });
+/** Areas somebody sent for such an access: what it cannot have is refused, not quietly left out. What goes with a section it may not see any more goes. */
+function cloudPlan(base, given, sees) {
+  if (!given || typeof given !== 'object' || Array.isArray(given)) throw new McpError('invalid', { field: 'areas' });
+  const next = { ...stage.cloudAreas(base, sees), ...given };
+  if (given.web === 'off' && given.outward === undefined) next.outward = 'off';
+  if (store.canonical(stage.cloudAreas(next, sees)) !== store.canonical(next)) throw new McpError('invalid', { field: 'areas' });
   return next;
 }
 
@@ -124,7 +126,7 @@ function added(a) {
     .map((x) => [x, require('./functions').loosened(x).filter((f) => !(Array.isArray(known[x]) && known[x].includes(f))).map((f) => f.split('@')[0])]).filter(([, l]) => l.length));
 }
 /** The areas of an access as they count. */
-const areasOf = (a) => (isCloud(a) ? stage.cloudAreas(stage.readAreas(a.areas)) : { ...stage.readAreas(a.areas), ...Object.fromEntries(renewed(a).map((x) => [x, 'ask'])) });
+const areasOf = (a) => (isCloud(a) ? stage.readCloud(a.areas, seesOf(a)) : { ...stage.readAreas(a.areas), ...Object.fromEntries(renewed(a).map((x) => [x, 'ask'])) });
 
 /** Deciding from the computer Claude works on would let Claude decide: a browser there is not enough of a person. */
 function sameComputer(ip, p) {
@@ -161,7 +163,7 @@ function plan(id, body, userId) {
   if (isCloud(a) && b.webDomain !== undefined) throw new McpError('invalid', { field: 'webDomain' });
   if (isCloud(a) && b.enabled === true && !was.enabled) throw new McpError('invalid', { field: 'enabled' });
   if (b.enabled !== undefined && typeof b.enabled !== 'boolean') throw new McpError('invalid', { field: 'enabled' });
-  const next = { enabled: b.enabled === undefined ? was.enabled : b.enabled, areas: b.areas === undefined ? was.areas : (isCloud(a) ? cloudPlan : stage.mergeAreas)(was.areas, b.areas), webDomain: b.webDomain === undefined ? was.webDomain : require('./web').domainFor(b.webDomain) };
+  const next = { enabled: b.enabled === undefined ? was.enabled : b.enabled, areas: isCloud(a) ? cloudPlan(was.areas, b.areas === undefined ? {} : b.areas, sees.sees) : b.areas === undefined ? was.areas : stage.mergeAreas(was.areas, b.areas), webDomain: b.webDomain === undefined ? was.webDomain : require('./web').domainFor(b.webDomain) };
   const asks = (next.enabled && !was.enabled) || stage.looser(was.areas, next.areas) || (next.webDomain !== was.webDomain && next.webDomain !== null);
   const more = isCloud(a) && sees.sees.some((s) => !was.sees.includes(s));
   // it lost what it stands on and is about to go off: loosening it must not give it a new basis

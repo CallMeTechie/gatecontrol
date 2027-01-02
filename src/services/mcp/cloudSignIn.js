@@ -16,6 +16,7 @@ const accesses = require('./accesses');
 const requests = require('./requests');
 const notices = require('./notices');
 const cloud = require('./cloud');
+const stage = require('./stage');
 const { McpError } = require('./errors');
 
 const CLIENT = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
@@ -120,21 +121,24 @@ function view(id, who) {
   const key = db().prepare('SELECT name FROM admin_passkeys WHERE id = ?').get(t.passkeyId);
   return { person: accesses.admin(who.userId).name, client: new URL(CLIENT).hostname, back: new URL(CALLBACK).hostname, days: accesses.CLOUD_MS / 86400000, passkey: key ? key.name : null, sections: cloud.NAMES, expiresAt: requests.iso(t.at + TICKET_MS) };
 }
-/** Exactly this is confirmed: who asked, with what, and what she lets it see. */
+/** Exactly this is confirmed: who asked, with what, what she lets it see, and whether it may propose changes there. Opening to the internet she allows later, by itself. */
 function wanted(id, body, who) {
   const { t, d } = ticket(id, who.userId);
   const sees = cloud.check(body && body.sees);
-  return { t, d, sees, purpose: `mcp:cloud:connect:${store.sha(store.canonical({ id, path: t.path, challenge: t.challenge, state: t.state, sees }))}` };
+  const changes = body.changes === undefined ? false : body.changes;
+  if (typeof changes !== 'boolean') throw new McpError('invalid', { field: 'changes' });
+  const areas = changes ? Object.fromEntries(Object.entries(stage.SEEN).filter(([a, s]) => a !== 'outward' && sees.includes(s)).map(([a]) => [a, 'ask'])) : {};
+  return { t, d, sees, areas, purpose: `mcp:cloud:connect:${store.sha(store.canonical({ id, path: t.path, challenge: t.challenge, state: t.state, sees, areas }))}` };
 }
 async function begin(id, body, who) { const w = wanted(id, body, who); return requests.begin(who, w.purpose, w.t.passkeyId); }
 async function agree(id, body, who) {
   await requests.confirmed(who, wanted(id, body, who).purpose, body.confirmation);
-  const { t, d, sees } = wanted(id, body, who); // it may be over meanwhile
+  const { t, d, sees, areas } = wanted(id, body, who); // it may be over meanwhile
   const code = secret('gco');
   db().transaction(() => {
     db().prepare('DELETE FROM mcp_cloud_codes WHERE user_id = ? AND access_id IS NULL').run(t.userId);
-    db().prepare('INSERT INTO mcp_cloud_codes (hash, user_id, path, passkey_id, person_basis, sees, challenge, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(store.sha(code), t.userId, t.path, t.passkeyId, accesses._personBasis(t.userId), JSON.stringify(sees), t.challenge, Date.now());
+    db().prepare('INSERT INTO mcp_cloud_codes (hash, user_id, path, passkey_id, person_basis, sees, areas, challenge, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(store.sha(code), t.userId, t.path, t.passkeyId, accesses._personBasis(t.userId), JSON.stringify(sees), JSON.stringify(areas), t.challenge, Date.now());
     db().prepare('UPDATE mcp_cloud_links SET until = 0 WHERE user_id = ?').run(t.userId);
   })();
   forget(t.userId);
@@ -187,7 +191,7 @@ function exchange(b, d, now) {
   const sees = cloud.read(c.sees);
   let id;
   const out = db().transaction(() => {
-    id = accesses.addCloud(c.user_id, { passkeyId: c.passkey_id, sees }, now);
+    id = accesses.addCloud(c.user_id, { passkeyId: c.passkey_id, sees, areas: store.parse(c.areas) || {} }, now);
     db().prepare('UPDATE mcp_accesses SET cloud_path = ? WHERE id = ?').run(c.path, id);
     db().prepare('UPDATE mcp_cloud_codes SET access_id = ? WHERE hash = ?').run(id, c.hash);
     return pair(id, null, secret('gco'), now);

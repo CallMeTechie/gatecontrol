@@ -575,10 +575,10 @@ module.exports = (ctx) => {
         const cloud = (await world({ claude: { cloud: true } })).ids;
         await page.goto(`${B}/settings/mcp/connect/${cloud.ticket}`);
         step('claude: cloud: who asks, where it goes back to, as whom', await has('claude.ai') && await has('Kim Beispiel') && await has('30 Tage') && await has('geht an Anthropic'));
-        step('claude: cloud: only the state is allowed to begin with', (await page.$$eval('.clc-switch', (l) => l.map((x) => x.checked).join())) === 'true,false,false,false,false');
+        step('claude: cloud: only the state is allowed to begin with', (await page.$$eval('.clc-switch', (l) => l.map((x) => x.checked).join())) === 'true,false,false,false,false,false');
         await pics('90-cloud-zustimmung');
         await page.route('https://claude.ai/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>Claude</p>' }));
-        await page.click('label[for="clc-see-home"]');
+        for (const x of ['see-home', 'see-addresses', 'changes']) await page.click(`label[for="clc-${x}"]`);
         await page.click('.clc-askbuttons .btn-primary');
         await page.waitForURL('https://claude.ai/api/mcp/auth_callback?**', { timeout: 20000 });
         const code = new URL(page.url()).searchParams.get('code');
@@ -590,11 +590,27 @@ module.exports = (ctx) => {
         await page.waitForSelector('#clc-body .clc-seg');
         step('claude: cloud: who is connected, until when, and with which passkey', await has('Kim Beispiel (du)') && await has('gilt bis') && await has('bestätigt mit'));
         const sees = () => page.$$eval('#clc-body .clc-seg button:first-child', (l) => l.map((x) => x.getAttribute('aria-pressed')).join());
-        step('claude: cloud: what she chose', (await sees()) === 'true,false,false,true,false', await sees());
+        step('claude: cloud: what she chose', (await sees()) === 'true,true,false,true,false,true,false,false,true', await sees());
         await pics('95-cloud-verbunden');
+        await page.click('#clc-body .clc-seg[aria-label="Ins Internet öffnen"] button:first-child');
+        await page.click('#gcc-ok');
+        await page.waitForSelector('#clc-body .clc-seg[aria-label="Ins Internet öffnen"] button:first-child[aria-pressed="true"]');
+        step('claude: cloud: opening to the internet only after her passkey, and not without what it may see', await page.isDisabled('#clc-body .clc-seg[aria-label="Geräte und Gateways"] >> nth=1 >> button:first-child'));
+
+        // ── a request from there ──
+        const wish = (await world({ claude: { cloudAsk: true } })).ids.request;
+        await page.goto(`${B}/settings/mcp/requests/${wish}`);
+        await page.waitForSelector('.clc-askbuttons .btn-primary');
+        step('claude: cloud: the request says where it came from and which passkey counts', await has('Aus einer Cloud-Sitzung oder der Claude-App') && await has('Dafür gilt nur der Passkey') && await has('Angefragt über den Zugang von Kim Beispiel'));
+        await pics('97-cloud-anfrage');
+        await page.click('.clc-askbuttons .btn-primary');
+        await page.waitForSelector('#clc-body .clc-dot.green');
+        step('claude: cloud: confirmed and done', await has('Zum Protokoll') || await has('Protokoll'));
+        await page.goto(`${B}/settings/mcp/cloud`);
+        await page.waitForSelector('#clc-body .clc-seg');
         await page.click('#clc-body .clc-seg[aria-label="Zustand und Störungen"] button:last-child');
         await page.waitForFunction(() => document.querySelector('#clc-body .clc-seg button:first-child').getAttribute('aria-pressed') === 'false');
-        step('claude: cloud: less goes at once', (await sees()) === 'false,false,false,true,false', await sees());
+        step('claude: cloud: less goes at once', (await sees()).startsWith('false,true,false,true,false,'), await sees());
         await page.click('#clc-body .clc-tolog');
         step('claude: cloud: its log', await has('Nachgesehen') && await has('Zugang angelegt'));
         await pics('96-cloud-protokoll');
