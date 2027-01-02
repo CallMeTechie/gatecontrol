@@ -122,6 +122,12 @@ The core adds:
 * **Host keys** — pinned per target: the first connection asks the person to confirm the fingerprint, a
   different key blocks and lands in the activity log (`remote_host_key_changed`). `gc.remote.hostKeys.*` for the
   plugin (pin a key the Linux agent reported, reset after a planned change).
+* **Key exchange** — what ssh2 offers by default, in its order. On Node ≥ 24.7 (the image) that starts with the
+  post-quantum `mlkem768x25519-sha256`; a device that does not know it (OpenSSH before 9.9, dropbear before 2025) gets
+  the same classical method as before, and so does everything on Node 22. The type of the host key does not depend on
+  it, a pinned key stays valid. The log has one line per connection (`ssh: key exchange` with `kex`, `hostKey`,
+  `cipher`, `postQuantum`), without address or name. When the device renews the keys of an open connection, the host key
+  has to be the one accepted at its start (`connectSsh` in `term.js`; `tests/remote_ssh_kex.test.js`).
 * **Keys** — `gc.remote.vault.generate` makes an ed25519 pair in the core; the plugin shows the public key for
   `authorized_keys`, the private one never leaves the vault.
 * **Native apps** — `POST /api/v1/client/remote/term-token` turns a ticket into a WebSocket token for an app
@@ -262,8 +268,9 @@ package `gatecontrol-agent`), redeems the code and shares SSH for one account. E
   (TLS, it joins this server's VPN), and only from here the script can vouch for the package independently of the place
   the package comes from.
 * **Trust.** TLS to GateControl → the script → `version` and `sums` in it (the SHA-256 of that release's `SHA256SUMS`)
-  → `SHA256SUMS` → the package. A package or a `SHA256SUMS` exchanged at GitHub does not install. A signature with a key
-  kept at GitHub would add nothing to that; the apt archive of the agent stays the way for a signature later.
+  → `SHA256SUMS` → the package. A package or a `SHA256SUMS` exchanged at GitHub does not install. Updates the agent
+  does itself are checked with GitHub's attestation instead (gatecontrol-linux-agent, docs/RELEASE.md). Whoever controls this server
+  controls what the line does at the moment somebody pastes it, never what `gatecontrol-agent update` installs.
 * **A new release of the agent** reaches the script with `node scripts/bump-linux-agent.js X.Y.Z` (a `fix:` pull
   request, the workflow „Agent script“ runs with it). Until then new computers get the pinned release; an installed
   newer one is never replaced by an older one.
@@ -286,6 +293,10 @@ package `gatecontrol-agent`), redeems the code and shares SSH for one account. E
   `--open` it does not know: with them the script asks for a code as before. Without a terminal and without a code it ends with an error.
   An older agent is updated, and the script says so; one that claims to be new enough but has no console ends it with a sentence that
   names both versions.
+* **Connected already, without a code:** the same line only brings the agent up to date (`update_connected`): no question, no code, the
+  sign-in and the shares stay. Only when the computer is connected to exactly this GateControl. An older agent gets the pinned release;
+  one that is as new as the script and knows `gatecontrol-agent update` looks for a newer release itself (signed, checked by the agent).
+  `agent()` gives plugins the pinned version and this line (`gc.remote.enrollment.agent`, version 17).
 * **Complete or not at all:** the file is one `{ … }` block, a download that breaks off is a syntax error.
 * **Not root:** with `sudo` it loads itself again and continues there; without, it says so („su -“).
 * **Again and again:** a used or wrong code on a computer that is signed in ends with an error, the sign-in and the shares

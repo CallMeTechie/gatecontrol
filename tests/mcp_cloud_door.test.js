@@ -115,15 +115,49 @@ describe('who is connected', () => {
     assert.equal(range.fromClaude(sender({ socket: { gcDoor: 'port' }, ip: CLAUDE, headers: { 'x-forwarded-for': CLAUDE, 'x-gc-sender': CLAUDE } })), false);
     assert.equal(range.fromClaude(sender({ socket: { gcDoor: 'caddy' }, ip: '127.0.0.1', headers: { 'x-gc-sender': CLAUDE } })), true);
   });
-  it('what goes wrong under its name shuts out nobody', async () => {
+  it('what somebody does wrong under its name shuts out nobody else who uses Claude; what an administrator blocked stays blocked', async () => {
     const block = require('../src/services/ipBlock');
-    const line = (host) => JSON.stringify({ status: 404, request: { client_ip: CLAUDE, host, uri: '/.env' } });
+    const points = (ip) => w.db.prepare('SELECT COUNT(*) AS n FROM ip_block_failures WHERE ip = ?').get(ip).n;
+    const clean = () => { for (const t of ['ip_blocks', 'ip_block_failures', 'ip_block_strikes']) w.db.prepare(`DELETE FROM ${t}`).run(); block._resetForTest({}); };
+    clean();
     await open(kim, { passkey: keyOf(kim), domain: NAME });
-    const count = () => w.db.prepare('SELECT COUNT(*) AS n FROM ip_block_failures WHERE ip = ?').get(CLAUDE).n;
-    const was = count();
-    block.noteAccessLines([line(NAME), line(`${NAME}:443`)]);
-    assert.equal(count(), was);
+    const { path } = signIn.linkOf(kim.id);
+    const ask = (p, ip = CLAUDE) => supertest(w.app).get(p).set('Host', NAME).set('X-GC-Cloud', '1').set('X-Forwarded-For', ip);
+    const there = () => ask(`/.well-known/oauth-protected-resource/mcp/${path}`);
+    try {
+      for (let i = 0; i < 150; i += 1) assert.equal((await ask(`/mcp/wrong-${i}`)).status, 404);
+      assert.equal((await ask('/.env')).status, 404);
+      const line = (ip, uri) => JSON.stringify({ status: 404, request: { client_ip: ip, remote_ip: ip, host: NAME, uri } });
+      block.noteAccessLines(Array.from({ length: 150 }, (_, i) => line(CLAUDE, `/.env${i}`)));
+      assert.deepEqual([points(CLAUDE), block.check(CLAUDE)], [0, null]);
+      block.noteAccessLines(Array.from({ length: 5 }, () => line('185.220.100.9', '/.env')));
+      assert.ok(points('185.220.100.9') > 0, 'of everybody else it counts as anywhere');
+      // shut out for something elsewhere: not here, and nowhere else either
+      for (let i = 0; i < 30; i += 1) block.noteFailure(CLAUDE, 'login');
+      assert.equal(block.check(CLAUDE).by, 'ban');
+      await there().expect(200);
+      assert.equal((await supertest(w.app).get('/login').set('X-Forwarded-For', CLAUDE)).status, 403);
+      assert.equal((await supertest(w.app).get('/login').set('Host', NAME).set('X-Forwarded-For', CLAUDE)).status, 403, 'without the word of the web server it is nobody special');
+      clean();
+      block.banManual({ ip: '160.79.104.0/21', hours: 1 });
+      await there().expect(403);
+    } finally { clean(); }
   });
+  it('says nothing about the app in an answer that there is nothing', async () => {
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    for (const ip of [CLAUDE, '203.0.113.9']) assert.deepEqual(Object.keys((await supertest(w.app).get('/login').set('Host', NAME).set('X-GC-Cloud', '1').set('X-Forwarded-For', ip).expect(404)).headers).filter((h) => !['date', 'connection', 'keep-alive', 'content-length', 'transfer-encoding'].includes(h)), [], ip);
+  });
+  it('the web server leaves it to the app who of Claude is blocked there, and only there', async () => {
+    const block = require('../src/services/ipBlock');
+    block._resetForTest({ engine: true });
+    const was = JSON.stringify(block.caddyRoute());
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    const r = block.caddyRoute();
+    block._resetForTest({});
+    assert.ok(!was.includes(NAME));
+    assert.deepEqual(r.match[0].not.at(-1), { host: [NAME], remote_ip: { ranges: range.RANGES } });
+  });
+
 });
 
 describe('the name', () => {

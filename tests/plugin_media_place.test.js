@@ -96,6 +96,7 @@ async function full(fn) {
   H.db().prepare("UPDATE plugin_media SET bytes = 900000000000000, missing_since = '2026-01-01' WHERE id = ?").run(big);
   try {
     H.db().prepare("UPDATE plugin_media SET accessed_at = '2000-01-01T00:00:00.000Z'").run();
+    await require('../src/services/plugins/mediaCheck').run(); // before that no copy leaves
     for (let i = 0; i < 3; i++) await areas.tick();
     H.db().prepare('UPDATE plugin_media SET bytes = ? WHERE id = ?').run(areas.cacheLimit() - ROOM, big);
     return await fn();
@@ -355,6 +356,30 @@ describe('it breaks off somewhere between', () => {
     mount(true);
     await areas.tick(); due(); await areas.tick();
     assert.deepEqual([fs.existsSync(path.join(C.real, k)), fs.existsSync(path.join(C.real, parked)), waiting()], [true, false, 0]);
+  });
+  it('it cannot be given its name back at once: the scan does not take the file for missing, and it is looked after again in the next run', async () => {
+    areas._blindForTest(true);
+    const a = await fresh('name-weg');
+    const t = second();
+    const old = second();
+    const id = await file(a, 'bild.txt');
+    await put(a, { targetId: t, form: 'files' }).expect(200);
+    await work(a);
+    fs.rmSync(require('../src/services/plugins/media').fileOf(PID, id));
+    H.db().prepare('UPDATE plugin_media SET local = 0 WHERE id = ?').run(id);
+    H.db().prepare('INSERT INTO plugin_media_gone (target_id, remote_key, attempts) VALUES (?, ?, 8)').run(old, key(id));
+    const real = await targets.driverOf(targets.rowOf(old));
+    let once = true;
+    areas._setDriverForTest(async (x) => (x === old ? { ...real, move: async (from, to) => { if (once && from.includes('/gone-')) { once = false; throw new targets.StorageError('unreachable', 'for a moment'); } return real.move(from, to); } } : targets.driverOf(targets.rowOf(x))));
+    await areas.tick();
+    assert.equal(everywhere(id).there, false);
+    for (let i = 0; i < 3; i++) await areas.scanArea(PID, a);
+    assert.deepEqual([paths(a), row(id).missing_since], [['bild.txt'], null]);
+    areas._setDriverForTest(null); areas._resetHealthForTest();
+    await areas.tick();
+    assert.equal(everywhere(id).there, true, 'the next run, without a wait');
+    due(); await work(a);
+    assert.deepEqual([everywhere(id).there, paths(a), waiting()], [true, ['bild.txt'], 0]);
   });
   it('another disk is mounted there during the run: it ends at once', async () => {
     const way = path.join(tmp, 'mitten');

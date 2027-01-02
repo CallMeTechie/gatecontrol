@@ -88,7 +88,8 @@ Code: `services/mcp/cloudDoor.js`, Seite `/settings/mcp/cloud` (`cloudPage` in `
 - **Webserver** (`site`): ein Eintrag nur, solange es an ist. Er lässt die Wege aus `PATHS` durch, nur über https und nur von den Adressen aus `cloudRange.js` (`remote_ip`). Alles andere ist 404. Übernimmt der Webserver ihn nicht, bleibt es aus (`web_server`).
 - **Absender**: Node prüft dieselben Adressen noch einmal (Teil 3).
 - **Merkmal**: Der Webserver sagt mit jedem Aufruf unter diesem Namen `X-GC-Cloud` und setzt den Host fest. Auf allen anderen Wegen nimmt er es weg, am Port verschwindet es auch (`utils/doors.js`). Node gibt nur damit Antwort, und alles andere, worin der Name in irgendeiner Schreibweise steht, bekommt 404. So ist GateControl selbst unter diesem Namen nie da, auch nicht in dem Moment, in dem es ausgeschaltet wird.
-- **IP-Sperre**: Fehler unter diesem Namen zählen dort nicht, sonst sperrte einer alle anderen mit aus. Die Grenzen stehen in `mcpCloudLimiter`.
+- **IP-Sperre**: Die Adressen von Claude teilen sich alle, die Claude benutzen. Unter diesem Namen zählen dort deshalb weder 404 noch 429, und eine Sperre von selbst oder aus einer Liste gilt hier nicht (`claude()` in `ipBlock.js`). Was ein Administrator von Hand sperrt, gilt auch hier. An allen anderen Namen und für alle anderen Adressen bleibt die Sperre, wie sie ist. Die Grenzen stehen in `mcpCloudLimiter`.
+- **Köpfe**: Antworten unter diesem Namen tragen nichts von dem, was die übrige Anwendung mitschickt.
 - **Ausschalten** kann jeder Administrator ohne Bestätigung. Es gilt für alle und sofort: Schlüssel weg, Zugänge aus, Fenster zu. Danach folgt der Webserver.
 - **API**: `GET /cloud`, `POST /cloud/name`, `POST /cloud/open/confirm`, `POST /cloud/open`, `DELETE /cloud/open`, `DELETE /cloud`. Die Adresse einer Person sieht nur sie selbst, und nur, solange das Fenster offen ist.
 

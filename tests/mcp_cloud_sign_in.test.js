@@ -375,7 +375,7 @@ describe('its name', () => {
     const most = 15000; // what node takes of a header at all is 16 KB
     for (const h of ['.'.repeat(most), `${HOST}${'.'.repeat(most)}x`, `x${HOST.repeat(most / HOST.length)}x`, 'claude.'.repeat(most / 7), `${'0'.repeat(most)}:`, ':'.repeat(most)]) {
       const from = process.hrtime.bigint();
-      for (let i = 0; i < 20; i += 1) handler({ headers: { host: h, 'x-forwarded-host': h }, socket: {}, ip: null, url: '/' }, { set() {}, status() { return this; }, end() {} }, () => {});
+      for (let i = 0; i < 20; i += 1) handler({ headers: { host: h, 'x-forwarded-host': h }, socket: {}, ip: null, url: '/' }, { set() {}, getHeaderNames: () => [], status() { return this; }, end() {} }, () => {});
       const ms = Number(process.hrtime.bigint() - from) / 1e6;
       assert.ok(ms < 500, `${h.slice(0, 20)}… ${ms} ms`);
     }
