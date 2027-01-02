@@ -53,16 +53,23 @@ describe('the list', () => {
     for (const id of ['routes.set_sign_in', 'routes.remove_sign_in', 'routes.allow_devices', 'routes.add_times', 'routes.new_defaults', 'routes.refusal', 'routes.accept_risk', 'routes.end_guest_link', 'routes.create', 'routes.close', 'home.pair_zigbee', 'home.remove_zigbee',
       'home.plan_channel', 'home.cancel_channel', 'home.dns_page', 'home.dns_page_end', 'home.open_for_alexa', 'home.connect_smarthome', 'home.scan', 'home.find_printers', 'home.forget_sensor', 'home.tv_rule', 'home.tv_to_household', 'home.profile_change', 'locations.change', 'gateways.locate', 'network.dns', 'server.update', 'backups.run', 'nothing.like_it']) assert.equal(cloud.mayChange(id), false, id);
   });
-  it('whatever it does can be taken back by it as well', () => {
+  it('deletes nothing, and takes nothing of Zigbee, the DNS filter or any other protection', () => {
+    const mine = Object.values(cloud.CHANGES).flat();
+    for (const id of mine) { assert.ok(!catalog.get(id).deletes && !/delete|remove|dissolve|forget/.test(id), id); assert.ok(!/zigbee|lampe|sensor|werbefilter: |wächter|anmeldung|zugriff/i.test(catalog.get(id).de), `${id} ${catalog.get(id).de}`); }
+    for (const id of ['routes.delete', 'hosts.delete', 'pools.dissolve', 'home.switch', 'home.dns_switch', 'home.dns_settings', 'home.dns_standard', 'home.dns_exceptions', 'home.wlan_guard_switch', 'home.reconnect_zigbee', 'home.channel_job']) assert.ok(!mine.includes(id) && cloud.CLOSED.includes(id), id);
+  });
+  it('whatever it changes it can take back as well, but not what it made: that would be deleting', () => {
     const dir = path.join(__dirname, '../src/services/mcp/catalog/changes');
     const src = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+    const made = new Set();
     for (const id of Object.values(cloud.CHANGES).flat()) {
       const at = src.indexOf(`'${id}': {`);
       if (at < 0) continue;
       const end = src.slice(at + 1).search(/\n {2}'[a-z_]+\.[a-z_]+':/);
       const mine = src.slice(at, end < 0 ? undefined : at + 1 + end);
-      for (const m of mine.matchAll(/undo: [^\n]*?function: '([a-z_.]+)'/g)) assert.ok(cloud.mayChange(m[1]), `${id} → ${m[1]}`);
+      for (const m of mine.matchAll(/undo: [^\n]*?function: '([a-z_.]+)'/g)) if (!cloud.mayChange(m[1])) made.add(m[1]);
     }
+    assert.deepEqual([...made].filter((id) => !['routes.delete', 'hosts.delete', 'pools.dissolve'].includes(id)), []);
   });
   it('Claude finds and describes only these', async () => {
     const a = connect();
@@ -129,6 +136,17 @@ describe('a change', () => {
     assert.equal((await w.approve(kim, r)).status, 202);
     assert.equal((await w.rest(r.id)).state, 'done');
     assert.equal(w.db.prepare('SELECT description FROM routes WHERE id = ?').get(id).description, 'neu');
+  });
+  it('what it made only she takes back', async () => {
+    const a = connect({ web: 'ask' });
+    const r = await change(a, 'routes.add', { address: 'neu.example.com', device: pc, port: 8080, visible: 'vpn' });
+    await w.approve(kim, r);
+    assert.equal((await w.rest(r.id)).state, 'done', JSON.stringify(store.steps(r.id).map((x) => x.code)));
+    assert.equal(await code(() => w.requests.undo(a.id, r.id)), 'refused');
+    const back = (await kim.post(`${B}/requests/${r.id}/undo`).expect(201)).body.request;
+    await w.approve(kim, back);
+    assert.equal((await w.rest(back.id)).state, 'done');
+    assert.equal(w.db.prepare("SELECT COUNT(*) AS n FROM routes WHERE domain = 'neu.example.com'").get().n, 0);
   });
   it('that opens to the internet needs that area as well, also when it is the way back', async () => {
     const id = route('offen.example.com');

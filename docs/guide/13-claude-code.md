@@ -322,15 +322,18 @@ Nothing at first. On the page you set each area to **“Ask”** or **“Off”*
 
 | Area | What belongs to it |
 |---|---|
-| Change web addresses | make them in the VPN, rename, lead elsewhere, switch off, delete |
+| Change web addresses | make them in the VPN, rename, lead elsewhere, switch on and off |
 | Open to the internet | everything that anybody can reach afterwards |
-| Devices and gateways | names, tags, updates of gateways, pools |
-| Home network | DNS filter, address assignment, backup line, Wi-Fi guard |
+| Devices and gateways | names, tags, switch on and off, updates of gateways, pools |
+| Home network | address assignment, house failover, backup line, cache |
 
 - Claude asks **every time**. “Alone” and “access for a while” do not exist here.
 - Only the passkey you chose when you set it up counts. A code from the 2FA app is not enough.
 - Claude can only change what it may see as well.
-- Who gets in, people, the server, backups and your smart home stay out of it.
+- Claude cannot **delete** anything here. What it made you take back yourself in the log with
+  **“Undo”**.
+- These stay out of it: who gets in, protection and the DNS filter, people, Zigbee and smart home,
+  the server and backups.
 
 The page of the request says at the top that it came over the internet. Confirm it only if you are
 working on that with Claude yourself right now.

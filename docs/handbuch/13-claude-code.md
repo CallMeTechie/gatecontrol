@@ -330,15 +330,18 @@ Am Anfang nichts. Auf der Seite stellst du jeden Bereich auf **„Fragen“** od
 
 | Bereich | Was dazugehört |
 |---|---|
-| Webadressen ändern | im VPN anlegen, umbenennen, woanders hinführen, ausschalten, löschen |
+| Webadressen ändern | im VPN anlegen, umbenennen, woanders hinführen, ein- und ausschalten |
 | Ins Internet öffnen | alles, was danach jeder erreichen kann |
-| Geräte und Gateways | Namen, Tags, Updates von Gateways, Verbünde |
-| Heimnetz | Werbefilter, Adressvergabe, Notleitung, WLAN-Wächter |
+| Geräte und Gateways | Namen, Tags, ein- und ausschalten, Updates von Gateways, Verbünde |
+| Heimnetz | Adressvergabe, Haus-Failover, Notleitung, Zwischenspeicher |
 
 - Claude fragt **jedes Mal**. „Allein“ und „Zugriff auf Zeit“ gibt es hier nicht.
 - Es gilt nur der Passkey, den du beim Einrichten gewählt hast. Ein Code aus der 2FA-App genügt nicht.
 - Ändern kann Claude nur, was es auch sehen darf.
-- Wer hineinkommt, Personen, Server, Sicherungen und dein Smart Home bleiben außen vor.
+- **Löschen** kann Claude hier nichts. Was es angelegt hat, nimmst du selbst im Protokoll mit
+  **„Rückgängig“** zurück.
+- Außen vor bleiben: wer hineinkommt, Schutz und Werbefilter, Personen, Zigbee und Smart Home,
+  der Server und Sicherungen.
 
 Auf der Seite der Anfrage steht oben, dass sie über das Internet kam. Bestätige sie nur, wenn du
 gerade selbst mit Claude daran arbeitest.

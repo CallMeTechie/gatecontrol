@@ -97,7 +97,8 @@ Code: `services/mcp/cloudDoor.js`, Seite `/settings/mcp/cloud` (`cloudPage` in `
 
 Jede Änderung fragt, mit dem festgelegten Passkey (Teil 1). Dazu kommt:
 
-- **Von Hand aufgezählt** (`cloud.CHANGES`, Teil 1). Draußen bleiben mit Absicht: wer hineinkommt und die Anmeldung davor, Schutz, Personen und ihre Geräte zu Hause, Standorte, Sensoren, Lampen, Fernseher, Anlernen und Entfernen im Smart Home, Server, Sicherungen und alles für den eigenen Rechner.
+- **Von Hand aufgezählt** (`cloud.CHANGES`, Teil 1). Draußen bleiben mit Absicht: Löschen, wer hineinkommt und die Anmeldung davor, Schutz samt Werbefilter und WLAN-Wächter, Personen und ihre Geräte zu Hause, Standorte, alles zu Zigbee, Sensoren, Lampen und Fernseher, Server, Sicherungen und alles für den eigenen Rechner.
+- **Zurücknehmen:** Was Claude geändert hat, kann es mit `gc_undo` zurücknehmen, wieder mit Bestätigung. Was es angelegt hat, nicht, denn das wäre Löschen. Das macht die Person im Protokoll.
 - **Vier Bereiche.** `web` gibt es nur hier: Webadressen ändern, ohne sie zu öffnen. Was ins Internet öffnet, ist `outward` und braucht `web` dazu. Das entscheidet die Wirkung im Einzelfall, auch beim Zurücknehmen.
 - **Nur, wo Claude auch sehen darf** (`stage.SEEN`). Geht ein Abschnitt weg, geht sein Bereich mit und kommt nicht von selbst wieder.
 - **Zustimmungsseite:** ein Schalter „Änderungen vorschlagen“, am Anfang aus. Er gilt für die gewählten Abschnitte, nie für `outward`.
