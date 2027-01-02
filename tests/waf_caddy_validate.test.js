@@ -61,6 +61,7 @@ test('generated config with WAF handlers passes `caddy validate`', { skip: CADDY
   assert.ok(cfg.apps.http.servers.srv0.errors, 'block page error route present');
   // Keep every file the config opens inside the temp dir.
   cfg.logging.logs.access.writer.filename = path.join(tmp, 'caddy', 'access.log');
+  if (cfg.logging.logs.own) cfg.logging.logs.own.writer.filename = cfg.logging.logs.access.writer.filename;
   const file = path.join(tmp, 'caddy.json');
   fs.writeFileSync(file, JSON.stringify(cfg));
   const res = spawnSync(CADDY, ['validate', '--config', file], {
