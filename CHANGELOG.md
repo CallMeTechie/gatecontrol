@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.423.0] — 2027-01-02
+
+### Features
+- eine gesperrte Seite auf Zeit erlauben, für ein VPN-Gerät (Server) (#824)
+
+---
+
 ## [1.422.0] — 2027-01-02
 
 ### Features
