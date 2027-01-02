@@ -111,6 +111,7 @@ const LIST_SOURCES = {
 
 const scan = require('./ipBlockScan');
 const pass = require('./ipBlockPass');
+const { RANGES: CLAUDE, fromClaude, isClaude } = require('./mcp/cloudRange');
 
 class IpBlockError extends Error {
   constructor(code, message, status = 400, field = null) { super(message || code); this.code = code; this.statusCode = status; this.field = field; }
@@ -572,7 +573,7 @@ function caddyRoute() {
   if (!engineAvailable()) return null;
   return {
     '@id': 'gc_ip_block',
-    match: [{ gc_ipblock: { file: blockFile() }, not: [{ path: ['/.well-known/acme-challenge/*'] }, ...ownDevices()] }],
+    match: [{ gc_ipblock: { file: blockFile() }, not: [{ path: ['/.well-known/acme-challenge/*'] }, ...ownDevices(), ...claudeDoor()] }],
     handle: [{
       handler: 'subroute',
       routes: [{
@@ -601,6 +602,12 @@ function ownDevices() {
     const host = new URL(config.app.baseUrl).hostname.toLowerCase();
     return host ? [{ host: [host], path: pass.PATHS.slice() }] : [];
   } catch { return []; }
+}
+
+/** … and Claude in the cloud, under the name of its own, while that is on: claude() decides there. */
+function claudeDoor() {
+  const name = require('./mcp/cloudDoor').name();
+  return name ? [{ host: [name], remote_ip: { ranges: CLAUDE.slice() } }] : [];
 }
 
 /** Bans as CIDR ranges for the layer-4 listeners (lists stay HTTP-only). */
@@ -983,6 +990,7 @@ async function refreshLists({ only = null, force = false } = {}) {
 function noteAccessLines(lines, at = now()) {
   const cfg = getConfig();
   let blocked = 0;
+  const cloud = require('./mcp/cloudDoor').name();
   for (const line of lines) {
     let e;
     try { e = JSON.parse(line); } catch { continue; }
@@ -992,6 +1000,7 @@ function noteAccessLines(lines, at = now()) {
     const head = e.resp_headers || {};
     if (head['X-Gc-Block']) { blocked++; continue; }
     if (!ip || !cfg.enabled) continue;
+    if (cloud && String(req.host || '').split(':')[0].toLowerCase() === cloud && fromClaude(req.remote_ip)) continue; // see claude()
     if (status === 404 && cfg.sources.scan) {
       if (!head['X-Gc-App']) countScan(ip, (canon, o) => scan.foreign404(canon, req.host, req.uri, o), cfg, at); // (the app counts its own)
     } else if (status === 429 && cfg.sources.rate_limit) {
@@ -1132,6 +1141,9 @@ function view() {
 function middleware(req, res, next) {
   let hit = null;
   try { hit = check(req.ip); } catch { hit = null; }
+  const c = claude(req);
+  if (c === 'pass') return next();
+  if (c === 'blocked') hit = { by: 'ban' };
   if (!hit) {
     res.setHeader('X-Gc-App', '1'); // for the access log: this answer is the app's own
     if (typeof res.once === 'function') res.once('finish', () => { if (res.statusCode === 404) noteOwn404(req, res); });
@@ -1145,6 +1157,20 @@ function middleware(req, res, next) {
     return res.status(API_BLOCKED.status).type('application/json').send(API_BLOCKED.body);
   }
   return res.status(403).type('text/plain').send('Forbidden — this address is blocked. / Gesperrt — diese Adresse ist gesperrt.\n');
+}
+
+/**
+ * Claude in the cloud, under the name of its own: everybody who uses Claude comes from the same few addresses. What one of them does
+ * wrong is not counted and shuts out nobody there, neither here nor by the list of the WAF (wafBans.js), neither does a block list;
+ * its keys and limits protect it (routes/mcpCloud.js). Only what an administrator blocked by hand counts, in either list.
+ * → null: not such a request, 'pass' or 'blocked'
+ */
+function claude(req) {
+  if (!isClaude(req)) return null;
+  const byHand = new PrefixSet();
+  for (const ip of [...activeBans().filter((b) => b.manual).map((b) => b.ip), ...require('./wafBans').manualBanIps()]) byHand.add(parseAddress(ip));
+  const a = processAddr(req.ip);
+  return a && byHand.has(a) ? 'blocked' : 'pass';
 }
 
 /** May this WebSocket open? From a blocked address only the one of an own device (tunnel/upgrade.js). */
@@ -1211,6 +1237,6 @@ module.exports = {
   getConfig, setConfig, getNever, addNever, removeNever, exceptions,
   noteFailure, banManual, unban, listBans, check, isExempt, exportBackup, restoreBackup,
   refreshLists, parseList, parseListAsync, noteAccessLines, noteSuspiciousRequest, noteOwn404, mayUpgrade, sweep, stats, view,
-  caddyRoute, l4Ranges, blockFile, fileContent, writeNow, engineAvailable,
+  caddyRoute, claudeDoor, l4Ranges, blockFile, fileContent, writeNow, engineAvailable,
   middleware, start, stop, rebuild, PrefixSet, _resetForTest, _state,
 };

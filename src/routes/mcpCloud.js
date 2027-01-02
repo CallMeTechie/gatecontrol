@@ -9,13 +9,15 @@ const { mcpCloudLimiter, mcpCloudTokenLimiter } = require('../middleware/rateLim
 const signIn = require('../services/mcp/cloudSignIn');
 const protocol = require('../services/mcp/protocol');
 const store = require('../services/mcp/store');
-const { fromClaude } = require('../services/mcp/cloudRange');
-const { sender } = require('../utils/doors');
+const { isClaude } = require('../services/mcp/cloudRange');
+const { CLOUD } = require('../utils/doors');
 const logger = require('../utils/logger');
 const config = require('../../config/default');
 
 const router = express.Router({ caseSensitive: true, strict: true });
-const nothing = (res) => res.status(404).end();
+/** Without what the rest of the app says about itself in every answer. */
+const bare = (res) => { for (const h of res.getHeaderNames()) res.removeHeader(h); return res; };
+const nothing = (res) => bare(res).status(404).end();
 const manages = () => String(config.app.baseUrl).replace(/\/+$/, '');
 
 // issuer and resource are the same address: what is issued there is good for nothing else
@@ -97,11 +99,13 @@ function named(sent, name) {
   return false;
 }
 /**
- * Under its own name only, and then nothing behind it is reached any more, also while everything is stopped. Only who is really
- * connected from one of the addresses of Claude gets an answer: one barrier more, the keys are what protects.
+ * What the web server says came in under the name of its own (doors.js CLOUD) is for this router and nothing else, also while it
+ * is off or stopped; and only from one of the addresses of Claude: one barrier more, the keys are what protects. Nothing of
+ * GateControl is ever found under that name, however it is spelled.
  */
 module.exports = (req, res, next) => {
   const name = signIn.domain();
-  if (!name || ![req.headers.host, req.headers['x-forwarded-host']].some((h) => named(h, name))) return next();
-  return fromClaude(sender(req)) ? router(req, res, next) : nothing(res);
+  if (req.headers[CLOUD.toLowerCase()] === undefined) return name && [req.headers.host, req.headers['x-forwarded-host']].some((h) => named(h, name)) ? nothing(res) : next();
+  bare(res);
+  return name && isClaude(req) ? router(req, res, next) : nothing(res);
 };

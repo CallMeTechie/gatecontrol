@@ -15,6 +15,19 @@
   <div class="clc-body" id="clc-body" aria-busy="true"><p class="clc-muted">{{ t('common.loading') }}</p></div>
   <p class="st-sr" id="clc-live" aria-live="polite"></p>
 </div>
+{% elif claudeCloud %}
+<div class="clc" id="clc" data-cloud="1">
+  <a class="clc-back" href="/settings/mcp"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>{{ t('st.nav.mcp') }}</a>
+  <header class="clc-head">
+    <span class="clc-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4.500 4.500 0 0 1-.5-9 6 6 0 0 1 11.500 1.500A3.800 3.800 0 0 1 17.500 18z"/></svg></span>
+    <div>
+      <h2 class="clc-name">{{ t('st.mcp.cloud') }}</h2>
+      <p class="clc-sub">{{ t('st.mcp.cloud_desc') }}</p>
+    </div>
+  </header>
+  <div class="clc-body" id="clc-body" aria-busy="true"><p class="clc-muted">{{ t('common.loading') }}</p></div>
+  <p class="st-sr" id="clc-live" aria-live="polite"></p>
+</div>
 {% elif claudePeer %}
 <div class="clc" id="clc" data-peer-id="{{ claudePeer.id }}" data-peer-name="{{ claudePeer.name }}">
   <a class="clc-back" href="/settings/mcp"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>{{ t('st.nav.mcp') }}</a>

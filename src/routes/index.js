@@ -774,12 +774,12 @@ router.get('/users/:id/devices/:peerId', apiLimiter, requireAuth, (req, res) => 
 // settings. It leads to confirmations, so no page may show it inside itself.
 const MCP_HOME = '/settings/mcp';
 const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.', 'mcp.ask.', 'mcp.line.', 'mcp.word.', 'mcp.warn.', 'mcp.did.', 'mcp.fn.', 'mcp.cloud.'];
-function claudePage(req, res, { peer = null, request = null, time = null, connect = null }) {
+function claudePage(req, res, { peer = null, request = null, time = null, connect = null, cloud = false }) {
   const csp = res.getHeader('Content-Security-Policy');
   if (typeof csp === 'string') res.setHeader('Content-Security-Policy', csp.replace(/frame-ancestors [^;]*/, "frame-ancestors 'none'"));
   res.setHeader('X-Frame-Options', 'DENY');
   return res.render(`${res.locals.theme}/pages/claude-code.njk`, {
-    title: `${res.locals.t('nav.settings')} / ${res.locals.t('st.nav.mcp')}`, activeNav: 'settings', claudePeer: peer, claudeRequest: request, claudeTimePage: time, claudeConnect: connect,
+    title: `${res.locals.t('nav.settings')} / ${res.locals.t('st.nav.mcp')}`, activeNav: 'settings', claudePeer: peer, claudeRequest: request, claudeTimePage: time, claudeConnect: connect, claudeCloud: cloud,
     claudeI18n: JSON.stringify(stringsWithPrefix(req.language || res.locals.language, CLAUDE_I18N_PREFIXES)).replace(/</g, '\\u003c'),
   });
 }
@@ -789,6 +789,9 @@ router.get(`${MCP_HOME}/computers/:id`, apiLimiter, requireAuth, (req, res) => {
   const peer = id && require('../services/mcp/accesses').peer(id);
   return peer ? claudePage(req, res, { peer: { id: peer.id, name: peer.name } }) : res.redirect(MCP_HOME);
 });
+
+/** Claude in the cloud: switching it on, who is connected, what it may see (docs/feature-mcp-cloud.md „Eingang“). */
+router.get(`${MCP_HOME}/cloud`, apiLimiter, requireAuth, (req, res) => (adminOrRedirect(req, res) ? claudePage(req, res, { cloud: true }) : undefined));
 
 /** One request of Claude Code: what it wants to change, to confirm or to refuse. The page says itself when there is none. */
 router.get(`${MCP_HOME}/requests/:request`, apiLimiter, requireAuth, (req, res) => {

@@ -1078,6 +1078,8 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   // expiry notices, even with GC_CADDY_EMAIL set.
   let gcHost = '';
   try { gcHost = new URL(config.app.baseUrl || '').hostname.toLowerCase(); } catch { /* unset/invalid baseUrl */ }
+  let cloudHost = '';
+  try { cloudHost = require('./mcp/cloudDoor').name() || ''; } catch (err) { logger.warn({ err: err.message }, 'mcp cloud: name unavailable'); }
   const forceInternal = portal.public ? [] : [portal.compatHost || homeHost];
   // TLS guard: hosts paused by the preflight or the attempt cap get no ACME
   // subject and land in automatic_https.skip below (no request, no redirect).
@@ -1095,7 +1097,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   const l4TlsDomains = [...new Set(l4Routes
     .filter(r => r.enabled && r.l4_tls_mode === 'terminate' && r.domain)
     .map(r => String(r.domain).toLowerCase()))];
-  const tlsDomains = [...new Set([...Object.keys(caddyRoutes), ...aliasSubjects, ...portalHosts, ...vpnOnlyHosts, gcHost, ...l4TlsDomains].filter(Boolean))]
+  const tlsDomains = [...new Set([...Object.keys(caddyRoutes), ...aliasSubjects, ...portalHosts, ...vpnOnlyHosts, gcHost, cloudHost, ...l4TlsDomains].filter(Boolean))]
     .filter(d => !pausedSet.has(String(d).toLowerCase()));
   // Names below the zone of the device names (internal routes, home./server.<zone>)
   // never ask Let's Encrypt themselves: the wildcard covers them
@@ -1152,6 +1154,9 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
       };
     }
   } catch (err) { logger.warn({ err: err.message }, 'caddy config: adding management-UI vhost failed'); }
+
+  // Claude in the cloud (docs/feature-mcp-cloud.md „Eingang“): a name of its own with a handful of paths, only while it is switched on
+  if (cloudHost && !caddyRoutes[cloudHost]) caddyRoutes[cloudHost] = require('./mcp/cloudDoor').site(appProxy({}, { set: require('./mcp/cloudDoor').says(cloudHost), port: config.app.port }));
 
   // The management under server.<zone> / gc-server.<zone> (wildcard of the
   // VPN zone): these names exist only in the VPN — a request from anywhere
@@ -1388,7 +1393,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   // Scanner ban (docs/feature-release-b.md §3): right after the redirect and
   // the mTLS guards, before any host route; null (absent) without bans.
   let wafBanRoute = null;
-  try { wafBanRoute = require('./wafBans').banRoute({ gcHost }); } catch (err) { logger.warn({ err: err.message }, 'waf: ban route unavailable'); }
+  try { wafBanRoute = require('./wafBans').banRoute({ gcHost, claude: require('./ipBlock').claudeDoor() }); } catch (err) { logger.warn({ err: err.message }, 'waf: ban route unavailable'); }
   if (wafBanRoute) serverRoutes.splice((redirectRoute ? 1 : 0) + mtlsGuards.length, 0, wafBanRoute);
   // IP block (services/ipBlock.js): the very first route — before the
   // redirect, the WAF, every host, the portal and the login. The matcher
