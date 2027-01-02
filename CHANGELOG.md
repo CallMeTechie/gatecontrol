@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.423.2] — 2027-01-02
+
+### Fixes
+- Webserver startet von selbst, sobald sein Port wieder frei ist (#827)
+
+---
+
 ## [1.423.1] — 2027-01-02
 
 ### Fixes
