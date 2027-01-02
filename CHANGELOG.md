@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.418.0] — 2027-01-02
+
+### Features
+- Rückfrage, wenn auf dem Speicherziel schon Dateien liegen (#816)
+
+---
+
 ## [1.417.0] — 2027-01-02
 
 ### Features
