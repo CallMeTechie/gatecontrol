@@ -382,8 +382,14 @@ function adaptResponse(buf, { id, question, ttlOffsets = [], ageSec = 0 }) {
   return out;
 }
 
+/** TTLs einer fertigen Antwort auf höchstens `max` Sekunden senken (ändert `buf`). */
+function capTtl(buf, max) {
+  const meta = parseResponse(buf);
+  for (const off of (meta ? meta.ttlOffsets : [])) if (buf.readUInt32BE(off) > max) buf.writeUInt32BE(max, off);
+  return buf;
+}
 
 module.exports = {
   TYPE, RCODE, CLASS_IN, EDNS_UDP, EDE_BLOCKED, typeName,
-  readName, parseQuery, buildQuery, buildResponse, parseResponse, adaptResponse, encodeName, questionFor, optRecord, ecsOption, ipv4Rdata,
+  readName, parseQuery, buildQuery, buildResponse, parseResponse, adaptResponse, capTtl, encodeName, questionFor, optRecord, ecsOption, ipv4Rdata,
 };

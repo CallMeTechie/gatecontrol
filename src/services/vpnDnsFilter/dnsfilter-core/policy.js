@@ -8,20 +8,25 @@
 // Peer-Kennung). Neben `macs` wird deshalb gleichbedeutend `clients` gelesen.
 //
 // Reihenfolge:
+//   0. eigene Zonen (`zones`, Standard: keine)                             → eigener Resolver oder „gibt es nicht“,
+//      nie Router, nie Upstream, nie gefiltert – auch wenn die Zone unter ein lokales Suffix fällt (gc.internal)
 //   1. lokale Namen (fritz.box, *.local, Rückwärtszonen privater Netze …) → Router, nie gefiltert
 //   2. alwaysAllow (Server-Host u. ä.)                                     → erlaubt
 //   3. Profil-allow                                                        → erlaubt (auch in Pause/Zeit)
 //   4. Pause der MAC                                                       → gesperrt
-//   5. Profil-deny                                                         → gesperrt
+//   5. Profil-deny (außer Freigabe auf Zeit mit `overDeny`)                → gesperrt
 //   6. aktive Zeiten (außer Verlängerung der MAC; allowAlways der Zeit)    → gesperrt
-//   7. Listen des Profils (Adblock-Ausnahmen einer Liste heben deren Sperre auf)
-//   8. sonst erlaubt (ggf. mit sicherer Suche)
+//   7. Freigabe auf Zeit (`grants`, grants.js; nicht für Namen auf Listen
+//      aus `danger`, außer mit `overDanger`)                               → erlaubt
+//   8. Listen des Profils (Adblock-Ausnahmen einer Liste heben deren Sperre auf)
+//   9. sonst erlaubt (ggf. mit sicherer Suche)
 // Ortszeit = Prozess-Zeitzone (TZ bzw. features.timezone).
 
-const { PatternSet, suffixes, hash53 } = require('./domainSet');
+const { PatternSet, suffixes, hash53, cleanDomain } = require('./domainSet');
 const { safeSearchTarget } = require('./safeSearch');
 
 const CANARY = 'use-application-dns.net'; // Firefox: kein eigenes DoH, wenn hier NXDOMAIN kommt
+const GRANT_TTL = 60; // Antworten einer Freigabe gelten im Gerät nicht lange über ihr Ende hinaus
 const LOCAL_SUFFIXES = ['local', 'lan', 'home', 'home.arpa', 'internal', 'localdomain', 'localhost', 'fritz.box', 'speedport.ip', 'box.lan'];
 const PRIVATE_REVERSE = [
   '10.in-addr.arpa', '168.192.in-addr.arpa', '254.169.in-addr.arpa',
@@ -58,10 +63,19 @@ class Policy {
    * @param lists Map(listId → CompactList) (geladene Listen)
    * @param extraAllow zusätzliche immer erlaubte Muster (Server-Host)
    * @param localSuffixes zusätzliche lokale Suffixe (Suchdomänen aus resolv.conf)
+   * @param zones eigene Zonen { names: [zone], forward }: Namen darin gehen an den
+   *   eigenen Resolver des Aufrufers (`upstream.zone`, forward = true) oder bekommen
+   *   NXDOMAIN (forward = false). Ohne Angabe gibt es keine – alles wie zuvor.
+   * @param grants laufende Freigaben auf Zeit (Grants); ohne Angabe gibt es keine
    */
-  constructor(cfg, { lists = new Map(), extraAllow = [], localSuffixes = [] } = {}) {
+  constructor(cfg, { lists = new Map(), extraAllow = [], localSuffixes = [], zones = null, grants = null } = {}) {
     this.cfg = cfg;
     this.lists = lists;
+    this.grants = grants;
+    // Listen mit gefährlichen Seiten; nicht angegeben = unbekannt, nur [] heißt „es gibt keine“
+    this.danger = Array.isArray(cfg.danger) ? cfg.danger : null;
+    const zoneNames = zones && Array.isArray(zones.names) ? zones.names.map((z) => cleanDomain(z)).filter(Boolean) : [];
+    this.zones = zoneNames.length ? { set: new PatternSet(zoneNames), forward: zones.forward === true } : null;
     this.alwaysAllow = new PatternSet([...cfg.alwaysAllow, ...extraAllow]);
     this.local = new PatternSet([...LOCAL_SUFFIXES, ...PRIVATE_REVERSE, ...localSuffixes].filter(Boolean).map((s) => s.replace(/^\./, '')));
     // cleanDomain verlangt einen Punkt – einzelne Labels (local, lan …) direkt eintragen
@@ -88,6 +102,11 @@ class Policy {
     return (mac && this.byMac.get(mac)) || this.defaultProfile;
   }
 
+  /** Liegt der Name in einer eigenen Zone (die Zone selbst oder darunter)? */
+  inZone(name) {
+    return !!this.zones && this.zones.set.matches(name);
+  }
+
   isLocal(name) {
     return name === '' || !name.includes('.') || this.local.matches(name);
   }
@@ -103,13 +122,33 @@ class Policy {
   }
 
   /**
-   * → { profileId, action: 'allow'|'block', reason, list?, category?, safeSearch?, local?, nxdomain? }
+   * Steht der Name auf einer Liste aus `danger` – auch wenn das Profil sie nicht nutzt?
+   * null: nicht zu sagen (`danger` fehlt, oder eine davon ist nicht geladen und keine andere trifft).
+   */
+  dangerous(name) {
+    if (!this.danger) return null;
+    if (!this.danger.length) return false;
+    const h = suffixes(name).map(hash53);
+    let unknown = false;
+    for (const id of this.danger) {
+      const l = this.lists.get(id);
+      if (!l) unknown = true;
+      else if (l.matchHashes(h)) return true;
+    }
+    return unknown ? null : false;
+  }
+
+  /**
+   * → { profileId, action: 'allow'|'block', reason, list?, category?, safeSearch?, local?, nxdomain?, zone?, maxTtl? }
+   *   maxTtl: Antwort höchstens so viele Sekunden gültig (Freigabe auf Zeit)
+   *   zone: 'forward' (eigener Resolver) | 'nxdomain' (selbst beantworten)
    */
   decide(name, mac, now = Date.now()) {
     const profile = this.profileFor(mac);
     const profileId = profile ? profile.id : null;
     const res = (action, reason, extra) => ({ profileId, action, reason, ...extra });
     if (name === CANARY) return res('block', 'canary', { nxdomain: true });
+    if (this.inZone(name)) return res('allow', 'zone', { zone: this.zones.forward ? 'forward' : 'nxdomain' });
     if (this.isLocal(name)) return res('allow', 'local', { local: true });
     if (this.alwaysAllow.matches(name)) return res('allow', 'always_allow');
     const safe = profile && profile.safeSearch ? safeSearchTarget(name) : null;
@@ -117,7 +156,12 @@ class Policy {
     if (profile && profile.allowSet.matches(name)) return allow('profile_allow');
     if (this.pausedUntil(mac, now)) return res('block', 'paused');
     if (!profile) return res('allow', 'no_profile');
-    if (profile.denySet.matches(name)) return res('block', 'profile_deny');
+    const grant = this.grants ? this.grants.find(name, mac, now) : null;
+    const denied = profile.denySet.matches(name);
+    // Wie lange die Freigabe diesen Namen noch öffnet: gegen `deny` und gegen Gefahr braucht sie das Recht dazu. Nicht
+    // zu prüfen zählt wie gefährlich. 0 = sie öffnet ihn nicht, dann gilt alles wie ohne sie.
+    const openMs = grant ? Math.min(grant.leftMs, denied ? grant.denyMs : Infinity, this.dangerous(name) === false ? Infinity : grant.dangerMs) : 0;
+    if (denied && openMs <= 0) return res('block', 'profile_deny');
     if (profile.schedules.length && !this.extendedUntil(mac, now)) {
       const date = new Date(now);
       for (const s of profile.schedules) {
@@ -129,6 +173,7 @@ class Policy {
         }
       }
     }
+    if (openMs > 0) return res('allow', 'grant', { maxTtl: Math.min(GRANT_TTL, Math.ceil(openMs / 1000)), ...(safe ? { safeSearch: safe } : {}) });
     if (profile.lists.length) {
       let h = null;
       for (const id of profile.lists) {

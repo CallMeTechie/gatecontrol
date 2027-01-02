@@ -5544,6 +5544,28 @@ const migrations = [
     detect: (db) => hasColumn(db, 'mcp_accesses', 'cloud_path') && ['mcp_cloud', 'mcp_cloud_links', 'mcp_cloud_codes', 'mcp_cloud_tokens'].every((t) => tableExists(db, t)),
   },
   {
+    version: 203,
+    name: 'dns_grants',
+    // „Diese Seite eine Stunde erlauben“ (services/vpnDnsPages.js): one domain opened for one device for a while. Only what runs:
+    // a row is removed when it ends. user_id is the person of the device when it was opened — another person's device, no grant.
+    sql: `
+      CREATE TABLE IF NOT EXISTS dns_grants (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        peer_id     INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+        user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        domain      TEXT NOT NULL,
+        from_at     INTEGER NOT NULL,
+        until_at    INTEGER NOT NULL,
+        over_deny   INTEGER NOT NULL DEFAULT 0,
+        over_danger INTEGER NOT NULL DEFAULT 0,
+        by_user_id  INTEGER,
+        by_name     TEXT,
+        plugin_id   TEXT,
+        UNIQUE (peer_id, domain)
+      );`,
+    detect: (db) => tableExists(db, 'dns_grants'),
+  },
+  {
     version: 204,
     name: 'plugin_media_gone_parked',
     // the name an old copy has while it is looked whether the file is at its new place (services/plugins/mediaAreas.js removeOld)
