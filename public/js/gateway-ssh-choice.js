@@ -17,6 +17,8 @@
   let I = {};
   try { I = JSON.parse((document.getElementById('gwiz-i18n') || {}).textContent || '{}') || {}; } catch (e) { I = {}; }
   const T = (k, p) => { let s = (window.GC && window.GC.t && window.GC.t[k]) || I[k] || k; Object.keys(p || {}).forEach((x) => { s = s.split('{{' + x + '}}').join(String(p[x])); }); return s; };
+  // a code without a text of its own (a refused or ended sign-in) gets the general one
+  const why = (e) => { const k = 'gwp.ssh.err.' + (e.code || 'generic'); const x = T(k); return x === k ? T('gwp.ssh.err.generic') : x; };
   const csrf = () => (window.GC && window.GC.csrfToken) || '';
   let status = null;
   const applied = new Set();
@@ -58,7 +60,7 @@
   $('gwz-sshc-generate').addEventListener('click', () => {
     const b = $('gwz-sshc-generate');
     b.disabled = true;
-    api('POST', '/api/v1/gateway-ssh/key', {}).then((j) => { status = j.ssh; b.disabled = false; render(); }, (e) => { b.disabled = false; err(T('gwp.ssh.err.' + (e.code || 'generic'))); });
+    api('POST', '/api/v1/gateway-ssh/key', {}).then((j) => { status = j.ssh; b.disabled = false; render(); }, (e) => { b.disabled = false; err(why(e)); });
   });
   // an own key typed into the textarea (also when the assistant opens again with one): that choice
   $('gwz-ssh').addEventListener('input', () => { if ($('gwz-ssh').value.trim()) { $('gwz-sshc-own').checked = true; render(); } });
@@ -70,7 +72,7 @@
     applied.add(String(id));
     api('PUT', '/api/v1/gateways/' + encodeURIComponent(String(id)) + '/ssh', { enabled: true }).catch((e) => {
       applied.delete(String(id));
-      err(T('gwp.ssh.wiz.apply_failed') + ' ' + T('gwp.ssh.err.' + (e.code || 'generic')));
+      err(T('gwp.ssh.wiz.apply_failed') + ' ' + why(e));
     });
   });
 

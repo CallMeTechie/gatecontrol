@@ -46,7 +46,7 @@ describe('access to the endpoints of /api/v1', () => {
     assert.ok(all.length > 700, `${all.length} endpoints`);
     for (const e of all) {
       const s = spell(now, e);
-      assert.equal(s.nobody, '401 Unauthorized', e);
+      assert.equal(s.nobody, '401 unauthorized / Unauthorized', e);
       if (s['session:member'] === 'in') assert.match(e, /^\w+ \/(?:ping|me|profile|settings\/(?:profile|password|language))(?:\/|$)/);
     }
     const refused = all.filter((e) => spell(now, e)['session:admin'] === 'in' && spell(now, e)['token:full-access'] !== 'in');
