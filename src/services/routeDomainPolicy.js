@@ -38,6 +38,9 @@ function checkDomainPolicy(domain, { currentDomain = null, routeType = 'http', s
     if (new Set(require('./vpnCert').managementHosts()).has(host)) return { error: 'domain_collision' };
   } catch { /* services unavailable */ }
 
+  // the name of its own for Claude in the cloud, while that is on (services/mcp/cloudDoor.js)
+  if (host === require('./mcp/cloudDoor').name()) return { error: 'domain_collision' };
+
   // The zone of the device names ("Namen im VPN", services/vpnNames.js)
   // belongs to the devices: the server answers it by itself. A route in it
   // only while its wildcard certificate is in use (services/vpnCert.js) —

@@ -347,6 +347,14 @@ function assertUniqueHost(db, domainId, subdomain, excludeId) {
   }
 }
 
+/** Is this name a host or a further name of one? */
+function usesName(fqdn) {
+  return getDb().prepare('SELECT b.subdomain, b.domain, b.aliases, d.domain AS zone FROM service_bundles b LEFT JOIN domains d ON d.id = b.domain_id').all().some((b) => {
+    const own = b.subdomain && b.zone ? fqdnOf(b.subdomain, normalizeHost(b.zone)) : normalizeHost(b.domain || '');
+    return !!own && (own === fqdn || aliasFqdns(own, parseAliases(b.aliases)).includes(fqdn));
+  });
+}
+
 function assertDomainFree(db, args) {
   try {
     require('./routes').assertDomainAvailable(db, args);
@@ -910,6 +918,7 @@ module.exports = {
   effectiveTarget,
   membersOf: (hostId) => membersOf(getDb(), hostId),
   checkCreate,
+  usesName,
   // mutations
   create,
   update: inTurn(routesOfHost, update),

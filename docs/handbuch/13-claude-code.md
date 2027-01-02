@@ -288,6 +288,56 @@ Agent). Du bekommst eine Mitteilung und schaltest ihn danach wieder ein.
 Entfernst du einen Zugang, bleiben seine Webadressen. Das Fenster zeigt dir,
 welche das sind. Mit **„Mit schließen“** verschwinden sie gleich mit.
 
+## In der Claude-App und in Cloud-Sitzungen
+
+Claude kann auch ohne deinen Rechner in GateControl nachsehen: von claude.ai, vom Handy und
+aus Cloud-Sitzungen. Das ist ein eigener Zugang aus dem Internet und nach dem Update **aus**.
+
+### Einschalten
+
+Du brauchst einen **Passkey**, der schon zählt. Ein Passwort oder eine 2FA-App genügt hier
+nicht. Hast du noch keinen, führt dich die Seite hin.
+
+1. Öffne **Einstellungen → MCP-Zugang** und klicke bei „Claude über das Internet“ auf
+   **„Einrichten“**, dann auf **„Einschalten“**.
+   Das geht nicht von einem Rechner aus, auf dem Claude Code arbeitet. Nimm zum Beispiel dein Handy.
+2. Prüfe den vorgeschlagenen Namen, zum Beispiel `claude.example.com`. Hat deine Domain einen
+   Platzhalter-Eintrag (`*`), musst du nichts weiter tun. Sonst sagt dir die Seite, welchen
+   Eintrag du bei deinem DNS-Anbieter anlegst.
+3. Wähle den Passkey, mit dem du bestätigen willst. Nimm einen auf einem anderen Gerät als
+   dem, an dem du mit Claude arbeitest.
+4. Kopiere deine Adresse und öffne in Claude die Connectors. Klicke auf **„+ Hinzufügen“**,
+   dann auf **„Benutzerdefinierten Connector hinzufügen“**. Setze die Adresse ein, klicke auf
+   **„Weiter“** und dann auf **„Hinzufügen“**. Dafür hast du 30 Minuten.
+5. Claude öffnet eine Seite von GateControl. Wähle, was Claude sehen darf, und stimme mit dem
+   Passkey zu.
+
+> **Wichtig:** Stimme nur zu, wenn du gerade selbst in Claude auf „Verbinden“ gedrückt hast.
+> Gib deine Adresse nicht weiter.
+
+### Was Claude sieht
+
+Du erlaubst jeden Abschnitt einzeln: Zustand und Störungen, Webadressen, Geräte und Gateways,
+Heimnetz, Plugins. Abschalten wirkt sofort, Einschalten bestätigst du mit dem Passkey. Ändern
+kann Claude auf diesem Weg noch nichts.
+
+- Ob das Gerät einer Person gerade online ist, sieht Claude hier nie.
+- Störungen nennen die betroffene Webadresse nur, wenn du auch „Webadressen“ erlaubst.
+- Was Claude nachsieht, geht an Anthropic und steht danach in deinen Unterhaltungen.
+
+### Verlängern und beenden
+
+- Der Zugang gilt **30 Tage**. In der letzten Woche erscheint **„Verlängern“**. Zum Verlängern
+  entfernst du den Connector in Claude und fügst ihn neu hinzu.
+- **„Beenden“** nimmt einer Person den Zugang, **„Ausschalten“** allen. Jeder Administrator
+  kann beides. Danach verbindet ihr Claude neu. Den Connector in Claude entfernst du dort selbst.
+- Nach **„Alles stoppen“**, nach einer geänderten Anmeldung und nach dem Einspielen einer
+  Sicherung ist der Zugang ebenfalls zu Ende.
+
+> **Wichtig:** Willst du den Namen auf einen anderen Server umziehen oder die Domain abgeben,
+> klicke **vorher** auf „Ausschalten“. Sonst schickt Claude seine Schlüssel an den, der den Namen
+> danach hat.
+
 ## „Neuer Passkey für dein Konto“
 
 Diese Mitteilung bekommst du, wenn für dein Konto ein Passkey oder eine 2FA-App
@@ -322,7 +372,8 @@ Zwei Ausnahmen gibt es:
   oder Beschreibungen.
 - Jedes Programm im selben Konto des Rechners kann den Zugang mitbenutzen, und
   `root` auf diesem Rechner auch.
-- Es geht nur über das VPN. Aus dem Internet ist der Zugang nicht erreichbar.
+- Der Zugang eines Rechners geht nur über das VPN. Aus dem Internet erreichbar ist nur der
+  Zugang für die Claude-App, und nur, wenn du ihn einschaltest.
 - Nach 600 Abfragen in einer Stunde wartet Claude bis zur nächsten vollen Stunde.
 
 ## Fehlersuche
@@ -343,6 +394,14 @@ wieder arbeitet. Meldet es sich nicht mehr, geht es nach 15 Minuten trotzdem wei
 
 Das Gateway läuft seit über einer Stunde über die Notleitung oder meldet sich nicht mehr.
 Öffne die Änderung über das Dashboard. Funktioniert die neue Notleitung, drücke „Passt so“.
+
+#### Claude kann sich nicht über das Internet verbinden
+
+- Ist die halbe Stunde um? Klicke auf der Seite noch einmal auf „Claude verbinden“.
+- Steht in Claude eine alte Adresse? Entferne den Connector dort und füge ihn mit der
+  angezeigten Adresse neu hinzu.
+- Kommt „Diese Anfrage gibt es nicht mehr“? Starte das Verbinden in Claude noch einmal und
+  melde dich als die Person an, der die Adresse gehört.
 
 #### „Auf diesem Rechner arbeitet Claude“
 

@@ -23,8 +23,10 @@ const PROBE_SOCKET = inRun('probe.sock');
 
 const SENDER = 'X-GC-Sender';
 const PORTAL_PEER = 'X-GC-Portal-Peer-IP';
+// this request came in under the name of its own for Claude in the cloud, on one of its few paths (services/mcp/cloudDoor.js)
+const CLOUD = 'X-GC-Cloud';
 // what only the web server says
-const ITS_WORDS = [SENDER, PORTAL_PEER, 'X-GC-Tls-Group', 'X-Forwarded-Host', 'X-Forwarded-Method', 'X-Forwarded-Uri', 'X-Route-Domain'].map((h) => h.toLowerCase());
+const ITS_WORDS = [SENDER, PORTAL_PEER, CLOUD, 'X-GC-Tls-Group', 'X-Forwarded-Host', 'X-Forwarded-Method', 'X-Forwarded-Uri', 'X-Route-Domain'].map((h) => h.toLowerCase());
 
 const plain = (ip) => String(ip || '').replace(/^::ffff:(?=\d+\.)/i, '');
 const isLoopback = (ip) => /^127\./.test(ip) || ip === '::1';
@@ -99,4 +101,4 @@ function claimed(req) {
 /** Somebody on this very server, without a proxy in between that speaks for somebody else. */
 function fromHere(req) { return isLoopback(plain(claimed(req))) && (sender(req) === null || isLoopback(sender(req))); }
 
-module.exports = { RUN_DIR, APP_SOCKET, ADMIN_SOCKET, PROBE_SOCKET, SENDER, PORTAL_PEER, listen, sender, place, claimed, fromHere, isLoopback, _strip: strip, atPort: (req) => !!req.socket && req.socket.gcDoor === 'port' };
+module.exports = { RUN_DIR, APP_SOCKET, ADMIN_SOCKET, PROBE_SOCKET, SENDER, PORTAL_PEER, CLOUD, listen, sender, place, claimed, fromHere, isLoopback, _strip: strip, atPort: (req) => !!req.socket && req.socket.gcDoor === 'port' };

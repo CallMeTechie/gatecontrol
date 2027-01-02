@@ -412,6 +412,11 @@ function activeBanIps() {
   return getDb().prepare('SELECT ip FROM waf_bans WHERE expires_at IS NULL OR expires_at > ? ORDER BY ip').all(now).map((r) => r.ip);
 }
 
+/** Active bans an administrator made, as stored. */
+function manualBanIps() {
+  return getDb().prepare('SELECT ip FROM waf_bans WHERE manual = 1 AND (expires_at IS NULL OR expires_at > ?)').all(nowIso()).map((r) => r.ip);
+}
+
 /**
  * Active bans as CIDR ranges for a Caddy matcher (`client_ip` on the HTTP
  * side, `layer4.matchers.remote_ip` on the L4 side). [] = nothing banned, and
@@ -435,13 +440,14 @@ function banRanges() {
  * page, showing the client address as reference.
  * The L4 side uses the same list, see services/l4.buildL4Servers.
  */
-function banRoute({ gcHost } = {}) {
+function banRoute({ gcHost, claude = [] } = {}) {
   let ranges;
   try { ranges = banRanges(); } catch (err) { logger.warn({ err: err.message }, 'waf: ban list unavailable'); return null; }
   if (ranges.length === 0) return null;
   const not = [];
   const host = String(gcHost || '').trim().toLowerCase();
   if (host) not.push({ host: [host] });
+  not.push(...claude); // Claude in the cloud under the name of its own: ipBlock.js claude() decides there, by what was banned by hand
   not.push({ path: ['/.well-known/acme-challenge/*'] });
   const { renderBlockPage } = require('./waf');
   return {
@@ -679,6 +685,7 @@ module.exports = {
   removeBan: inTurn(() => ['waf'], removeBan),
   activeBanIps,
   banRanges,
+  manualBanIps,
   banRoute,
   autoBan,
   scheduleBanSync,
