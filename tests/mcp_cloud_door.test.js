@@ -15,6 +15,11 @@ const CLAUDE = '160.79.104.10';
 const range = require('../src/services/mcp/cloudRange');
 let w, kim, lisa, door, signIn, accesses, store, caddy, domains, dns, sync, keyOf;
 const config = () => JSON.stringify(caddy.buildCaddyConfig());
+/** Does this stand anywhere in there, as a value or a key of its own? x: an object or its JSON */
+function holds(x, what) {
+  const v = typeof x === 'string' ? JSON.parse(x) : x;
+  return (function walk(y) { return y === what || (!!y && typeof y === 'object' && (Object.keys(y).some((k) => k === what) || Object.values(y).some(walk))); }(v));
+}
 const on = () => w.db.prepare('SELECT domain, on_at FROM mcp_cloud').get();
 const open = (who, body) => who.confirmed('post', `${B}/cloud/open`, `${B}/cloud/open/confirm`, body);
 /** Somebody is connected already. */
@@ -53,7 +58,7 @@ beforeEach(() => {
 describe('the web server', () => {
   it('off: not a word of it; on and off again: exactly as before', async () => {
     const was = config();
-    assert.ok(!was.includes(range.RANGES[0]) && !was.includes(NAME));
+    assert.ok(!holds(was, range.RANGES[0]) && !holds(was, NAME));
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     assert.notEqual(config(), was);
     await kim.del(`${B}/cloud`).expect(200);
@@ -62,7 +67,7 @@ describe('the web server', () => {
   it('on: its own paths, over https, from the addresses of Claude; everything else is 404', async () => {
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     const c = JSON.parse(config());
-    const mine = Object.values(c.apps.http.servers).flatMap((s) => s.routes).filter((r) => JSON.stringify(r.match || '').includes(`"${NAME}"`));
+    const mine = Object.values(c.apps.http.servers).flatMap((s) => s.routes).filter((r) => holds(r.match || [], NAME));
     const routes = mine.flatMap((r) => (r.handle[0].handler === 'subroute' ? r.handle[0].routes.map((x) => ({ ...x, ends: true })) : [r]));
     const ways = routes.filter((r) => JSON.stringify(r).includes('reverse_proxy'));
     assert.equal(ways.length, 1);
@@ -82,19 +87,41 @@ describe('the web server', () => {
       Object.values(x).forEach(walk);
     }(c));
     assert.ok(others > 0);
-    assert.ok(JSON.stringify(c.apps.tls).includes(NAME), 'with a certificate');
+    assert.ok(holds(c.apps.tls, NAME), 'with a certificate');
   });
-  it('nobody else can take the name while it is on', async () => {
+  it('nobody else can take the name while it is on, and the other way round', async () => {
     const { checkDomainPolicy } = require('../src/services/routeDomainPolicy');
-    assert.notEqual(checkDomainPolicy(NAME, { skipBaseVerification: true }).error, 'domain_collision');
-    await open(kim, { passkey: keyOf(kim), domain: NAME });
-    assert.equal(checkDomainPolicy(NAME, { skipBaseVerification: true }).error, 'domain_collision');
+    const routes = require('../src/services/routes');
+    const portal = require('../src/services/portalConfig');
+    const db = w.db;
+    db.prepare("INSERT OR REPLACE INTO domains (domain, status) VALUES ('example.com', 'verified')").run();
+    const web = () => routes.assertDomainAvailable(db, { domain: 'Claude.example.com', routeType: 'http' });
+    const port = () => routes.assertDomainAvailable(db, { domain: NAME, routeType: 'l4', tlsMode: 'passthrough', listenPort: '8443' });
+    try {
+      assert.notEqual(checkDomainPolicy(NAME, { skipBaseVerification: true }).error, 'domain_collision');
+      for (const f of [web, port]) assert.doesNotThrow(f);
+      assert.equal((await portal.validatePortalHost('example.com', 'claude')).ok, true);
+      await open(kim, { passkey: keyOf(kim), domain: NAME });
+      assert.equal(checkDomainPolicy(NAME, { skipBaseVerification: true }).error, 'domain_collision');
+      for (const f of [web, port]) assert.throws(f, /already exists.*Claude/);
+      const r = await kim.put('/api/v1/settings/portal', { base_domain: 'example.com', prefix: 'claude' });
+      assert.deepEqual([r.status, /Claude/.test(r.body.error)], [400, true]);
+      await kim.del(`${B}/cloud`).expect(200);
+      assert.equal((await portal.validatePortalHost('example.com', 'claude')).ok, true, 'off: free again');
+      // the portal has it already
+      require('../src/services/settings').set('portal.base_domain', 'example.com');
+      require('../src/services/settings').set('portal.prefix', 'claude');
+      assert.equal((await door.check(NAME)).code, 'taken');
+    } finally {
+      for (const k of ['portal.base_domain', 'portal.prefix']) db.prepare('DELETE FROM settings WHERE key = ?').run(k);
+      db.prepare("DELETE FROM domains WHERE domain = 'example.com'").run();
+    }
   });
   it('is told at once, when it goes on and when it goes off; with another name there is nothing left of the one before', async () => {
     const OTHER = 'zugang.example.com';
     dns[OTHER] = { 4: [V4] };
     const told = []; // what the web server would load at that moment
-    sync = async () => { const c = config(); told.push([c.includes(NAME), c.includes(OTHER)]); return true; };
+    sync = async () => { const c = config(); told.push([holds(c, NAME), holds(c, OTHER)]); return true; };
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     await open(lisa, { passkey: keyOf(lisa) });
     assert.deepEqual(told, [[true, false]], 'once; whoever joins changes nothing there');
@@ -155,6 +182,24 @@ describe('who is connected', () => {
       await there().expect(403);
     } finally { clean(); }
   });
+  it('the list of the web firewall neither: what came into it by itself does not count there, what an administrator put in does', async () => {
+    const waf = require('../src/services/wafBans');
+    const clean = () => w.db.prepare('DELETE FROM waf_bans').run();
+    clean();
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    const there = () => supertest(w.app).get(`/.well-known/oauth-protected-resource/mcp/${signIn.linkOf(kim.id).path}`).set('Host', NAME).set('X-GC-Cloud', '1').set('X-Forwarded-For', CLAUDE);
+    const ban = (manual, ip = CLAUDE) => w.db.prepare("INSERT OR REPLACE INTO waf_bans (ip, reason, hits, first_seen, banned_at, expires_at, manual) VALUES (?, 'x', 1, '2026-01-01', '2026-01-01', '2999-01-01', ?)").run(ip, manual);
+    const rule = () => JSON.parse(config()).apps.http.servers.srv0.routes.find((r) => r['@id'] === 'gc_waf_bans');
+    try {
+      assert.ok(waf.autoBan({ ip: CLAUDE, reason: 'scan' }));
+      assert.deepEqual(rule().match[0].client_ip.ranges, [`${CLAUDE}/32`]);
+      assert.ok(rule().match[0].not.some((x) => JSON.stringify(x) === JSON.stringify({ host: [NAME], remote_ip: { ranges: range.RANGES } })), 'there, and only for these addresses, the app decides');
+      await there().expect(200);
+      for (const ip of [CLAUDE, '160.79.104.0/21']) { clean(); ban(1, ip); await there().expect(403); }
+      await kim.del(`${B}/cloud`).expect(200);
+      assert.ok(!holds(rule(), NAME), 'off: as it was');
+    } finally { clean(); }
+  });
   it('says nothing about the app in an answer that there is nothing', async () => {
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     for (const ip of [CLAUDE, '203.0.113.9']) assert.deepEqual(Object.keys((await supertest(w.app).get('/login').set('Host', NAME).set('X-GC-Cloud', '1').set('X-Forwarded-For', ip).expect(404)).headers).filter((h) => !['date', 'connection', 'keep-alive', 'content-length', 'transfer-encoding'].includes(h)), [], ip);
@@ -166,7 +211,7 @@ describe('who is connected', () => {
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     const r = block.caddyRoute();
     block._resetForTest({});
-    assert.ok(!was.includes(NAME));
+    assert.ok(!holds(was, NAME));
     assert.deepEqual(r.match[0].not.at(-1), { host: [NAME], remote_ip: { ranges: range.RANGES } });
   });
 
@@ -180,7 +225,7 @@ describe('the name', () => {
     dns = {};
     const r = await check(NAME);
     assert.deepEqual([r.ok, r.code], [false, 'no_records']);
-    assert.ok(r.text.includes(NAME) && r.text.includes('CNAME') && !r.text.includes('{{'));
+    assert.ok(r.text.split(' ').some((x) => x === NAME) && r.text.includes('CNAME') && !r.text.includes('{{'));
     dns = { [NAME]: { 4: ['198.51.100.1'] } };
     assert.equal((await check(NAME)).code, 'a_mismatch');
   });
@@ -243,6 +288,23 @@ describe('a person', () => {
     for (const [m, p] of [['get', '/cloud'], ['post', '/cloud/name'], ['post', '/cloud/open/confirm'], ['post', '/cloud/open'], ['delete', '/cloud']]) assert.ok([401, 403].includes((await supertest(w.app)[m](B + p).set('Authorization', `Bearer ${t.token || t.rawToken}`).send({})).status), p);
     for (const p of ['/cloud/open', '/cloud']) assert.equal((await supertest(w.app).delete(B + p)).status, 401);
   });
+  it('not from a computer on which Claude works: the page says so, and the server refuses it at every step', async () => {
+    const box = w.peer('werkstatt', '10.8.0.50');
+    await w.access(kim, box);
+    const from = '10.8.0.50';
+    const body = { passkey: keyOf(kim), domain: NAME };
+    try {
+      assert.equal((await kim.get(`${B}/cloud`, from)).body.elsewhere, true);
+      assert.equal((await kim.get(`${B}/cloud`)).body.elsewhere, false);
+      assert.equal((await kim.post(`${B}/cloud/open/confirm`, body, from)).body.code, 'same_computer');
+      const c = (await kim.post(`${B}/cloud/open/confirm`, body).expect(200)).body;
+      assert.equal((await kim.post(`${B}/cloud/open`, { ...body, confirmation: { passkey: kim.key.get(c.passkeyOptions) } }, from)).body.code, 'same_computer');
+      assert.equal(on(), undefined);
+      await open(kim, body);
+      assert.equal((await kim.confirmed('post', `${B}/cloud/open`, `${B}/cloud/open/confirm`, { passkey: keyOf(kim) }, from)).status, 201, 'on already, only her own window: her passkey is enough');
+      await kim.del(`${B}/cloud`, {}, from).expect(200);
+    } finally { w.db.prepare('DELETE FROM mcp_accesses WHERE peer_id = ?').run(box); }
+  });
   it('changes her mind: the window closes; connected, the address stays', async () => {
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     assert.equal((await kim.del(`${B}/cloud/open`).expect(200)).body.waiting, null);
@@ -270,7 +332,7 @@ describe('a person', () => {
     await open(kim, { passkey: keyOf(kim), domain: NAME });
     signIn.clear();
     assert.equal(door.name(), null);
-    assert.ok(!config().includes(NAME));
+    assert.ok(!holds(config(), NAME));
   });
   it('the page is there for administrators, and cannot be put into another one', async () => {
     const r = await kim.get('/settings/mcp/cloud').expect(200);

@@ -1141,7 +1141,9 @@ function view() {
 function middleware(req, res, next) {
   let hit = null;
   try { hit = check(req.ip); } catch { hit = null; }
-  if (claude(req, hit)) return next();
+  const c = claude(req);
+  if (c === 'pass') return next();
+  if (c === 'blocked') hit = { by: 'ban' };
   if (!hit) {
     res.setHeader('X-Gc-App', '1'); // for the access log: this answer is the app's own
     if (typeof res.once === 'function') res.once('finish', () => { if (res.statusCode === 404) noteOwn404(req, res); });
@@ -1159,15 +1161,16 @@ function middleware(req, res, next) {
 
 /**
  * Claude in the cloud, under the name of its own: everybody who uses Claude comes from the same few addresses. What one of them does
- * wrong is not counted and shuts out nobody there, neither does a list; its keys and limits protect it (routes/mcpCloud.js). Only
- * what an administrator blocked by hand counts.
+ * wrong is not counted and shuts out nobody there, neither here nor by the list of the WAF (wafBans.js), neither does a block list;
+ * its keys and limits protect it (routes/mcpCloud.js). Only what an administrator blocked by hand counts, in either list.
+ * → null: not such a request, 'pass' or 'blocked'
  */
-function claude(req, hit) {
-  if (!isClaude(req)) return false;
-  if (!hit || hit.by !== 'ban') return true;
+function claude(req) {
+  if (!isClaude(req)) return null;
   const byHand = new PrefixSet();
-  for (const b of activeBans()) if (b.manual) byHand.add(parseAddress(b.ip));
-  return !byHand.has(processAddr(req.ip));
+  for (const ip of [...activeBans().filter((b) => b.manual).map((b) => b.ip), ...require('./wafBans').manualBanIps()]) byHand.add(parseAddress(ip));
+  const a = processAddr(req.ip);
+  return a && byHand.has(a) ? 'blocked' : 'pass';
 }
 
 /** May this WebSocket open? From a blocked address only the one of an own device (tunnel/upgrade.js). */
@@ -1234,6 +1237,6 @@ module.exports = {
   getConfig, setConfig, getNever, addNever, removeNever, exceptions,
   noteFailure, banManual, unban, listBans, check, isExempt, exportBackup, restoreBackup,
   refreshLists, parseList, parseListAsync, noteAccessLines, noteSuspiciousRequest, noteOwn404, mayUpgrade, sweep, stats, view,
-  caddyRoute, l4Ranges, blockFile, fileContent, writeNow, engineAvailable,
+  caddyRoute, claudeDoor, l4Ranges, blockFile, fileContent, writeNow, engineAvailable,
   middleware, start, stop, rebuild, PrefixSet, _resetForTest, _state,
 };

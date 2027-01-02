@@ -293,6 +293,7 @@ have none yet, the page leads you there.
 
 1. Open **Settings → MCP access**, click **“Set up”** next to “Claude over the internet”, then
    **“Switch on”**.
+   This does not work from a computer on which Claude Code works. Take your phone, for example.
 2. Check the suggested name, for example `claude.example.com`. If your domain has a wildcard
    entry (`*`), there is nothing else to do. Otherwise the page tells you which entry to add at
    your DNS provider.
@@ -342,6 +343,9 @@ working on that with Claude yourself right now.
   can do both. Afterwards you connect Claude again. Remove the connector in Claude yourself.
 - After **“Stop everything”**, after a changed sign-in and after a backup was restored the access
   is over as well.
+
+> **Important:** If you want to move the name to another server or give up the domain, click
+> “Switch off” **first**. Otherwise Claude sends its keys to whoever has the name afterwards.
 
 ## “New passkey for your account”
 

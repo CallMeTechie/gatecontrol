@@ -134,6 +134,9 @@ function sameComputer(ip, p) {
   return addresses(p).includes(plain);
 }
 
+/** Does somebody decide here from a computer on which Claude works? Then it could be Claude: nothing for the whole server from there. */
+const onItsComputer = (ip) => store.accesses().some((a) => sameComputer(ip, peer(a.peer_id)));
+
 const KEYS = { create: ['peerId', 'account', 'areas'], change: ['enabled', 'areas', 'webDomain', 'sees'] };
 /**
  * What the page asks for, checked and complete: exactly this is confirmed and then stored.
@@ -193,4 +196,4 @@ function view(a, userId) {
   };
 }
 
-module.exports = { isCloud, addCloud, seesOf, CLOUD_MS, _personBasis: personBasis, _computerBasis: computerBasis, stopped, setStopped, licensed, admin, peer, computers, problemOf, tooNew, areasOf, renewed, sameComputer, plan, purposeOf, save, view };
+module.exports = { isCloud, addCloud, seesOf, CLOUD_MS, _personBasis: personBasis, _computerBasis: computerBasis, stopped, setStopped, licensed, admin, peer, computers, problemOf, tooNew, areasOf, renewed, sameComputer, onItsComputer, plan, purposeOf, save, view };

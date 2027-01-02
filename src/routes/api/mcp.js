@@ -106,7 +106,7 @@ router.post('/requests/:id/behind-sign-in', mcpDecisionLimiter, answer(async (re
 router.post('/requests/:id/undo', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.undo(String(req.params.id), who(req)) }), 201));
 
 // The way in for Claude in the cloud (docs/feature-mcp-cloud.md „Eingang“): a person opens it with her passkey, every administrator can close it
-router.get('/cloud', answer((req) => cloudDoor.view(personId(req))));
+router.get('/cloud', answer((req) => cloudDoor.view(who(req))));
 router.post('/cloud/name', mcpDecisionLimiter, answer(async (req) => { const c = await cloudDoor.check(body(req).domain); return { name: { ...c, text: nameText(req, c.code, c.domain) } }; }));
 router.post('/cloud/open/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await cloudDoor.begin(body(req), who(req)))));
 router.post('/cloud/open', mcpDecisionLimiter, answer(async (req) => cloudDoor.open(body(req), taken(req)), 201));

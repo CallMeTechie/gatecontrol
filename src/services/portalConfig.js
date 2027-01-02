@@ -123,6 +123,7 @@ async function validatePortalHost(base, prefix) {
   if (!domains.isVerified(base)) return { ok: false, error: 'not_verified' };
   if (!validPrefix(prefix)) return { ok: false, error: 'invalid_prefix' };
   const host = prefix ? `${prefix}.${base}` : base;
+  if (host === require('./mcp/cloudDoor').name()) return { ok: false, error: 'claude' };
   if (collidesWithGateControl(host) || collidesWithRoute(host) || collidesWithPeer(host)) {
     return { ok: false, error: 'collision' };
   }

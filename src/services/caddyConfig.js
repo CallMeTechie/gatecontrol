@@ -1393,7 +1393,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   // Scanner ban (docs/feature-release-b.md §3): right after the redirect and
   // the mTLS guards, before any host route; null (absent) without bans.
   let wafBanRoute = null;
-  try { wafBanRoute = require('./wafBans').banRoute({ gcHost }); } catch (err) { logger.warn({ err: err.message }, 'waf: ban route unavailable'); }
+  try { wafBanRoute = require('./wafBans').banRoute({ gcHost, claude: require('./ipBlock').claudeDoor() }); } catch (err) { logger.warn({ err: err.message }, 'waf: ban route unavailable'); }
   if (wafBanRoute) serverRoutes.splice((redirectRoute ? 1 : 0) + mtlsGuards.length, 0, wafBanRoute);
   // IP block (services/ipBlock.js): the very first route — before the
   // redirect, the WAF, every host, the portal and the login. The matcher
