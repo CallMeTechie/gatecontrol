@@ -71,3 +71,22 @@ test('the admin part', () => {
   assert.deepEqual(got(auth.requireAdminSession, {}), [401, 'Unauthorized', 'unauthorized']);
   assert.deepEqual(got(auth.requireAdmin, { path: '/peers', session: { userId: 99999 } }), [403, 'Admin role required', 'admin_required']);
 });
+
+test('a page without a text for a code says the general one, never the key', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const nodes = {};
+  const node = (id) => (nodes[id] ||= { on: {}, classList: { toggle() {} }, addEventListener(t, f) { this.on[t] = f; }, querySelector: () => null, value: '', textContent: '', hidden: true });
+  const document = { getElementById: node, addEventListener() {} };
+  const window = { GC: { t: { 'gwp.ssh.err.generic': 'Das hat nicht geklappt.', 'gwp.ssh.err.no_key': 'Kein Schlüssel.' } } };
+  let code;
+  const fetch = async () => ({ ok: false, json: async () => ({ ok: false, error: 'Unauthorized', code }) });
+  node('gwiz-i18n').textContent = '{}';
+  new Function('document', 'window', 'fetch', fs.readFileSync(path.join(__dirname, '../public/js/gateway-ssh-choice.js'), 'utf8'))(document, window, fetch);
+  for (const [c, text] of [['unauthorized', 'Das hat nicht geklappt.'], [undefined, 'Das hat nicht geklappt.'], ['no_key', 'Kein Schlüssel.']]) {
+    code = c;
+    nodes['gwz-sshc-generate'].on.click();
+    await new Promise((r) => { setTimeout(r, 20); });
+    assert.equal(nodes['gwz-sshc-err'].textContent, text);
+  }
+});
