@@ -271,8 +271,8 @@ describe('manifest: permissions.vpnDns', () => {
   it('gc.vpnDns exists with the permission; installed but switched off, still nothing runs', async () => {
     const r = await agent.get(`/api/v1/plugins/${P}/api/has`).expect(200);
     assert.equal(r.body.vpnDns, true);
-    assert.equal(r.body.version, 5);
-    assert.deepEqual(r.body.methods, ['catalog', 'checkPage', 'clearLog', 'devices', 'endGrant', 'get', 'grant', 'grants', 'homes', 'lists', 'log', 'on', 'pause', 'pauses', 'recent', 'refreshLists',
+    assert.equal(r.body.version, 6);
+    assert.deepEqual(r.body.methods, ['catalog', 'checkPage', 'clearLog', 'devices', 'endGrant', 'get', 'grant', 'grants', 'home', 'homes', 'lists', 'log', 'on', 'pause', 'pauses', 'recent', 'refreshLists',
       'restart', 'resume', 'set', 'stats', 'status', 'test', 'version']);
     const st = await ok('status');
     assert.equal(st.available, true);

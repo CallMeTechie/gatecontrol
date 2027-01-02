@@ -1662,8 +1662,39 @@ function internetCall(plugin, op, args) {
 const VPN_DNS_READ = new Set(['status', 'catalog', 'get', 'devices', 'lists', 'stats', 'test', 'pauses', 'log', 'homes']);
 const VPN_DNS_ADMIN = new Set(['set', 'restart', 'clearLog', 'refreshLists']);
 const VPN_DNS_CODES = new Set(['ERR_INVALID', 'ERR_NOT_FOUND', 'ERR_FORBIDDEN', 'ERR_NOT_PERSON', 'ERR_UNAVAILABLE', 'ERR_LOG_OFF', 'ERR_NOT_FILTERING',
-  'ERR_PAGES_OFF', 'ERR_PAGE_SUFFIX', 'ERR_PAGE_DANGER', 'ERR_PAGE_DENIED', 'ERR_PAGE_LIMIT']);
+  'ERR_PAGES_OFF', 'ERR_PAGE_SUFFIX', 'ERR_PAGE_DANGER', 'ERR_PAGE_DENIED', 'ERR_PAGE_LIMIT', 'ERR_NOT_HOME', 'ERR_GATEWAY_OLD', 'ERR_LIMIT', 'ERR_CHANGED', 'ERR_NOT_ADMIN']);
 const VPN_DNS_PAGES = new Set(['grants', 'checkPage', 'recent', 'grant', 'endGrant']);
+// the same at home without the VPN (services/homePages.js): a person's own device only inside their own request
+const HOME_PAGES = new Set(['homeWhere', 'homeProve', 'homeGrants', 'homeCheckPage', 'homeRecent', 'homeGrant', 'homeEndGrant', 'homeRequest', 'homeWithdraw', 'homeRequests', 'homeAnswer']);
+async function homePagesCall(plugin, op, a) {
+  const hp = require('../homePages');
+  const ctx = require('./personContext');
+  const ids = (v) => (Array.isArray(v) ? new Set(v.filter((x) => Number.isSafeInteger(x)).slice(0, 500)) : new Set());
+  const minor = (list) => { const s = ids(list); return (id) => s.has(id); };
+  if (op === 'homeGrants') return hp.list(a.who && typeof a.who === 'object' ? a.who : {});
+  // the request itself, only while the person who made it is still in it
+  const ref = a.ref === undefined || a.ref === null ? null : require('./requestRefs').get(plugin.id, a.ref);
+  const request = ref && ref.userId != null && ctx.has(plugin.id, ref.userId) ? ref : null;
+  if (['homeWhere', 'homeProve', 'homeCheckPage', 'homeRecent'].includes(op)) {
+    need(request, 'ERR_NOT_IN_REQUEST', `${op}(…, req) only while answering that request (req.homeRef)`);
+    const u = db().prepare('SELECT id, username, display_name, role FROM users WHERE id = ? AND enabled = 1').get(request.userId);
+    need(u, 'ERR_NOT_PERSON', 'unknown or disabled person');
+    const actor = { id: u.id, name: u.display_name || u.username, role: u.role };
+    if (op === 'homeWhere') return hp.where(request);
+    if (op === 'homeProve') return hp.begin(request);
+    if (op === 'homeRecent') return hp.recent({ actor, request });
+    return hp.check(a.domain, { homeDevice: a.homeDevice, actor, request });
+  }
+  const act = vpnDnsActor(plugin, a);
+  if (op === 'homeRequests') { need(act.actor.role === 'admin', 'ERR_NOT_ADMIN', 'only an administrator'); return hp.requests(minor(a.minors)); }
+  const t = a.target && typeof a.target === 'object' ? a.target : {};
+  const mine = request && request.userId === act.actor.id ? request : null;
+  if (op === 'homeGrant') return hp.grant(t, { ...act, request: mine });
+  if (op === 'homeEndGrant') return hp.end(t, act);
+  if (op === 'homeAnswer') { need(!act.automated, 'ERR_NOT_PERSON', 'only inside a changing request of that administrator'); return hp.answer(t, act, minor(a.minors)); }
+  need(mine, 'ERR_NOT_IN_REQUEST', `${op}(req) only while answering that request (req.homeRef)`);
+  return op === 'homeRequest' ? hp.request({ actor: act.actor, request: mine }) : hp.withdraw({ actor: act.actor, request: mine });
+}
 
 /** { pluginId, actor: { id, name, role }, automated } of a changing gc.vpnDns call. */
 function vpnDnsActor(plugin, args) {
@@ -1688,9 +1719,10 @@ async function vpnDnsCall(plugin, op, args) {
   const vd = require('../vpnDns');
   const a = args && typeof args === 'object' ? args : {};
   const pages = require('../vpnDnsPages');
-  need(!VPN_DNS_PAGES.has(op) || plugin.manifest.permissions.vpnDnsPages === true, 'ERR_VPN_DNS_DENIED', 'this plugin has no vpnDnsPages permission');
+  need(!(VPN_DNS_PAGES.has(op) || HOME_PAGES.has(op)) || plugin.manifest.permissions.vpnDnsPages === true, 'ERR_VPN_DNS_DENIED', 'this plugin has no vpnDnsPages permission');
   const who = a.who && typeof a.who === 'object' ? a.who : {};
   try {
+    if (HOME_PAGES.has(op)) return await homePagesCall(plugin, op, a);
     if (op === 'grants') return pages.list(who);
     if (op === 'checkPage') return await pages.check(a.domain, who);
     // only for the person of the device, and only while that person is asking
@@ -2974,6 +3006,8 @@ async function handle(plugin, api, args, ctx) {
     case 'vpnDns.refreshLists': case 'vpnDns.stats': case 'vpnDns.test': case 'vpnDns.pauses': case 'vpnDns.pause': case 'vpnDns.resume':
     case 'vpnDns.restart': case 'vpnDns.log': case 'vpnDns.clearLog': case 'vpnDns.homes':
     case 'vpnDns.grants': case 'vpnDns.checkPage': case 'vpnDns.recent': case 'vpnDns.grant': case 'vpnDns.endGrant':
+    case 'vpnDns.homeWhere': case 'vpnDns.homeProve': case 'vpnDns.homeGrants': case 'vpnDns.homeCheckPage': case 'vpnDns.homeRecent': case 'vpnDns.homeGrant':
+    case 'vpnDns.homeEndGrant': case 'vpnDns.homeRequest': case 'vpnDns.homeWithdraw': case 'vpnDns.homeRequests': case 'vpnDns.homeAnswer':
       return vpnDnsCall(plugin, api.slice('vpnDns.'.length), args);
     // messenger bridges (permissions.bridges, services/bridges)
     case 'bridges.status': case 'bridges.configure': case 'bridges.login.flows': case 'bridges.login.start': case 'bridges.login.step':

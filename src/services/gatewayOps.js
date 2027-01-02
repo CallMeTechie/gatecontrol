@@ -78,7 +78,7 @@ function start() {
   reconcileHomes();
   every(5 * MINUTE, () => withTask('home.reconcile', reconcileHomes));
   every(MINUTE, () => withTask('netwatch.notices', () => require('./netwatch').flushPending()));
-  every(MINUTE, () => withTask('dns.down', () => { require('./homeDns').checkDown(); require('./homeInternet').cleanup(); }));
+  every(MINUTE, () => withTask('dns.down', () => { require('./homeDns').checkDown(); require('./homeInternet').cleanup(); require('./homePages').sweep(); }));
   every(MINUTE, () => withTask('print.housekeeping', () => require('./homePrint').housekeeping()));
   every(HOUR, () => withTask('print.files', () => require('./homePrint').sweepFiles()));
   every(HOUR, () => withTask('radio.sensors', () => require('./homeRadio').housekeeping()));

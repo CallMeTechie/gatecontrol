@@ -4086,6 +4086,21 @@ by an administrator (`ERR_PAGE_DENIED`); a device without a person or of an
 administrator as above; ten per device (`ERR_PAGE_LIMIT`). `ERR_PAGES_OFF`:
 switched off in the settings.
 
+**Single pages at home** (`gc.vpnDns.home`, version 6, the same permission): the
+same for a device of a home network, without the VPN. `req` is the request the
+plugin is answering right now; a person's own device only counts inside their
+own request (`ERR_NOT_IN_REQUEST`).
+
+| Call | |
+|---|---|
+| `home.where(req)` | `{ state, device? }`: `off`, `away`, `gateway_old`, `filter_off`, `prove` (ask the app to prove it), `behind_router`, `unassigned`, `requested`, `ready` with `{ id, name }` |
+| `home.prove(req)` | → `{ nonce, urls, tlsSha256, seconds }` for the app, which posts `{ nonce }` with `X-GateControl-Proof: 1` to one of `urls`, pinned to `tlsSha256`. `ERR_NOT_HOME`, `ERR_GATEWAY_OLD`, `ERR_LIMIT`, `ERR_UNAVAILABLE` |
+| `home.grant({ homeDevice, domain, minutes \| until, danger? }, req?, { actor }?)` / `home.endGrant({ id })` / `home.grants({ homeDevice \| userId }?)` | like the calls for VPN devices, same rules. The own device needs `req`; somebody else's only for an administrator or a parent of the same family |
+| `home.checkPage(domain, homeDevice, req)` / `home.recent(req)` | like above |
+| `home.request(req)` / `home.withdraw(req)` | "Um Zuordnung bitten" for the device the person is on → `{ id, fresh }`; `ERR_LIMIT` after three a day or a no |
+| `home.requests({ minors }, { actor }?)` | the open ones for an administrator: `{ id, at, person, seen, claimed, filter: { before, after, same }, freed, running, digest }`. Show `claimed` as what the device only says about itself. `minors`: the user ids the plugin takes as children |
+| `home.answer({ id, allow, digest }, { minors })` | inside a changing request of an administrator; `ERR_CHANGED`: show it again |
+
 "Parent" is not a host role: the family plugin mirrors the family as a person
 group of kind `family` with the roles `parent` / `child` — read it with
 `permissions.groups: "read"` (`gc.groups.list` / `members`).

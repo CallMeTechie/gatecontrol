@@ -5599,6 +5599,40 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_plugin_media_lost_user ON plugin_media_lost(user_id);`,
     detect: (db) => tableExists(db, 'plugin_media_lost'),
   },
+  {
+    version: 207,
+    name: 'home_pages',
+    // „Diese Seite eine Stunde erlauben“ at home without the VPN (services/homePages.js). home_page_grants: one domain opened for
+    // one device of a home network, only what runs. home_device_requests: "this device is mine", until an administrator decides.
+    sql: `
+      CREATE TABLE IF NOT EXISTS home_page_grants (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        peer_id     INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+        mac         TEXT NOT NULL,
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        domain      TEXT NOT NULL,
+        from_at     INTEGER NOT NULL,
+        until_at    INTEGER NOT NULL,
+        over_deny   INTEGER NOT NULL DEFAULT 0,
+        over_danger INTEGER NOT NULL DEFAULT 0,
+        by_user_id  INTEGER,
+        by_name     TEXT,
+        plugin_id   TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_home_page_grants_mac ON home_page_grants(mac);
+      CREATE TABLE IF NOT EXISTS home_device_requests (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        peer_id     INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+        mac         TEXT NOT NULL,
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        state       TEXT NOT NULL DEFAULT 'open',
+        created_at  INTEGER NOT NULL,
+        decided_at  INTEGER,
+        decided_by  INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_home_device_requests_state ON home_device_requests(state, mac);`,
+    detect: (db) => tableExists(db, 'home_page_grants') && tableExists(db, 'home_device_requests'),
+  },
 ];
 
 module.exports = { migrations };

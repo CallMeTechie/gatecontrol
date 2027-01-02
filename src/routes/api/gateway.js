@@ -424,6 +424,12 @@ router.post('/dns', express.json({ limit: '256kb' }), phase3a((peerId, body) => 
   return {};
 }));
 
+/** POST /api/v1/gateway/home-proof — { hash, mac, ip }: from which device an app's number came (services/homeProof.js) */
+router.post('/home-proof', express.json({ limit: '1kb' }), (req, res) => {
+  const ok = require('../../services/homeProof').accept(req.gateway.peer_id, req.body);
+  res.status(ok ? 200 : 404).json({ ok });
+});
+
 /** GET /api/v1/gateway/cache/want — the stock this gateway should keep (ETag) */
 router.get('/cache/want', async (req, res) => {
   try {

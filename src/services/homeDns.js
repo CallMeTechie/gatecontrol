@@ -595,7 +595,18 @@ function configPayload(peerId, now = Date.now()) {
     // „Haus-Failover“ (services/homeFailover.js): the selected devices get no AAAA answers ("nur IPv4") from the DNS
     // filters of the gateways holding the router address — only there, so no other gateway's hash changes
     ...ipv4Only(peerId),
+    // single pages opened for a device for a while, without the VPN (services/homePages.js)
+    ...singlePages(peerId, now, lists),
   };
+}
+
+function singlePages(peerId, now, lists) {
+  try {
+    const c = require('./homePages').configFor(peerId, now);
+    // the dangerous ones have to be there to stay blocked, whatever the profiles use
+    for (const id of c.danger || []) { const l = catalog.LISTS.find((x) => x.id === id); if (l && !lists[id]) lists[id] = { url: l.url, format: l.format, sha256: null }; }
+    return c;
+  } catch (e) { logger.warn({ err: e.message, peerId }, 'single pages not added to the DNS filter'); return {}; }
 }
 
 function ipv4Only(peerId) {
