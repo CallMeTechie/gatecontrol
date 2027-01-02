@@ -129,6 +129,18 @@ describe('the web server', () => {
     await open(kim, { passkey: keyOf(kim), domain: OTHER });
     assert.deepEqual(told.slice(1), [[false, false], [false, true]]);
   });
+  it('its log holds nothing that lets somebody in: the name has the strict one while it is on (caddyOwnLogs.js)', async () => {
+    const { NAME: LOGGER } = require('../src/services/caddyOwnLogs');
+    const loggers = () => JSON.parse(config()).apps.http.servers.srv0.logs.logger_names || {};
+    const was = loggers();
+    assert.ok(!(NAME in was));
+    const told = [];
+    sync = async () => { told.push(loggers()[NAME] || null); return true; };
+    await open(kim, { passkey: keyOf(kim), domain: NAME });
+    await kim.del(`${B}/cloud`).expect(200);
+    assert.deepEqual(told, [[LOGGER], null], 'from the first moment, and not longer');
+    assert.deepEqual(loggers(), was);
+  });
   it('did not take it: it stays off', async () => {
     for (const fails of [async () => false, async () => { throw new Error('x'); }]) {
       let n = 0;
