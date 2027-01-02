@@ -881,7 +881,7 @@
       const self = !!(a.owner && a.owner.self);
       const name = a.owner ? (self ? P('you', { name: a.owner.name }) : a.owner.name) : '–';
       const sub = works(a) ? [a.lastUsedAt ? T('mcp.ui.last', { ago: ago(a.lastUsedAt) }) : null, P('until', { day: day(a.expiresAt) }), a.passkey ? P('with', { name: a.passkey }) : null].filter(Boolean).join(' · ') : P(`is.${a.problem || 'off'}`);
-      const again = self && !c.stopped && !c.waiting && c.licensed && ready().length && (!works(a) || Date.parse(a.expiresAt) - Date.now() < 7 * 86400000);
+      const again = self && !c.elsewhere && !c.stopped && !c.waiting && c.licensed && ready().length && (!works(a) || Date.parse(a.expiresAt) - Date.now() < 7 * 86400000);
       return two(h(name, works(a) ? 'green' : 'grey'), sub, again ? button(P(works(a) ? 'longer' : 'again'), null, openDialog, 'btn-primary') : null,
         button(T('mcp.ui.log'), 'log', () => { window.location.hash = `log-${a.id}`; }, 'clc-tolog'), button(P('end'), null, () => end(a), 'clc-red'));
     }
@@ -928,10 +928,11 @@
       if (!c.licensed) { const hint = el('div', { class: 'clc-card' }); hint.append(window.GCLicenseHint ? window.GCLicenseHint.render('api_tokens', { title: T('mcp.ui.license') }) : el('p', { text: T('mcp.ui.license') })); out.push(hint); }
       if (state.stopped) out.push(stopped(look));
       const can = c.licensed && !c.stopped;
-      const go = can && ready().length && !c.waiting && !a ? button(P(c.on ? 'connect' : 'turn_on'), null, openDialog, 'btn-primary') : null;
+      const go = can && ready().length && !c.waiting && !a && !c.elsewhere ? button(P(c.on ? 'connect' : 'turn_on'), null, openDialog, 'btn-primary') : null;
       out.push(card(two(h(P(c.on ? 'on' : 'off'), c.on ? 'green' : 'grey'), c.on ? P(!n ? 'on_none' : n === 1 ? 'on_one' : 'on_many', { n }) : P('off_sub'), go, c.on ? button(P('off_do'), null, turnOff, 'clc-red') : null),
         a || c.waiting ? null : el('dl', { class: 'clc-facts' }, ['look', 'never', 'to'].map((k) => el('div', {}, [el('dt', { text: P(`about.${k}`) }), el('dd', { text: P(`about.${k}_what`) })])))));
       if (can && !c.waiting && !ready().length) out.push(keyless());
+      else if (can && c.elsewhere) out.push(note(P('elsewhere')));
       if (c.waiting) out.push(waiting());
       if (c.accesses.length) out.push(card(h(P('people')), ...c.accesses.map(person)));
       if (a && works(a)) out.push(sections(a), note(T('mcp.cloud.never')));

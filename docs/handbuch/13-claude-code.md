@@ -300,6 +300,7 @@ nicht. Hast du noch keinen, führt dich die Seite hin.
 
 1. Öffne **Einstellungen → MCP-Zugang** und klicke bei „Claude über das Internet“ auf
    **„Einrichten“**, dann auf **„Einschalten“**.
+   Das geht nicht von einem Rechner aus, auf dem Claude Code arbeitet. Nimm zum Beispiel dein Handy.
 2. Prüfe den vorgeschlagenen Namen, zum Beispiel `claude.example.com`. Hat deine Domain einen
    Platzhalter-Eintrag (`*`), musst du nichts weiter tun. Sonst sagt dir die Seite, welchen
    Eintrag du bei deinem DNS-Anbieter anlegst.
@@ -332,6 +333,10 @@ kann Claude auf diesem Weg noch nichts.
   kann beides. Danach verbindet ihr Claude neu. Den Connector in Claude entfernst du dort selbst.
 - Nach **„Alles stoppen“**, nach einer geänderten Anmeldung und nach dem Einspielen einer
   Sicherung ist der Zugang ebenfalls zu Ende.
+
+> **Wichtig:** Willst du den Namen auf einen anderen Server umziehen oder die Domain abgeben,
+> klicke **vorher** auf „Ausschalten“. Sonst schickt Claude seine Schlüssel an den, der den Namen
+> danach hat.
 
 ## „Neuer Passkey für dein Konto“
 

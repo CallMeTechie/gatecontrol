@@ -1520,7 +1520,7 @@
   "error.routes.relocate_lan_host_invalid": "Invalid LAN target address.",
   "error.routes.relocate_lan_port_invalid": "Invalid LAN target port.",
   "error.routes.public_domain_use_verified": "Public domains must be picked from the verified list — verify it under Settings → General → Domains",
-  "error.routes.domain_collision": "This host collides with an address of GateControl (management, portal or device area)",
+  "error.routes.domain_collision": "This host collides with an address of GateControl (management, portal, device area or access for Claude)",
   "error.routes.device_zone": "This address lies in the zone of the device names (Settings › VPN & network › Names in the VPN). Routes exist there only while the “certificate for the names” is valid.",
   "error.routes.device_zone_level": "Below the VPN zone only one level is possible, for example nas-web.vpn.example.com – the certificate for the names covers no deeper names.",
   "error.routes.device_name": "A VPN device already has this name. Choose another address or rename the device.",
@@ -19130,5 +19130,7 @@
   "mcp.cloud.page.about.never_what": "personal things, people and their sign-in, protection, access for a while",
   "mcp.cloud.page.about.to": "Goes to",
   "mcp.cloud.page.about.to_what": "Anthropic: everything Claude looks up here",
-  "mcp.cloud.page.on_none": "Nobody is connected yet."
+  "mcp.cloud.page.on_none": "Nobody is connected yet.",
+  "mcp.cloud.page.elsewhere": "Claude Code works on this computer. You can switch it on only from another device, for example on your phone.",
+  "settings.portal.host_claude": "Claude is connected over the internet under this name. Take another one, or switch that access off first under “MCP access”."
 }

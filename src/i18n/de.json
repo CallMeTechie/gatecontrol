@@ -1520,7 +1520,7 @@
   "error.routes.relocate_lan_host_invalid": "Ungültige LAN-Ziel-Adresse.",
   "error.routes.relocate_lan_port_invalid": "Ungültiger LAN-Ziel-Port.",
   "error.routes.public_domain_use_verified": "Öffentliche Domains bitte aus der verifizierten Liste wählen — unter Einstellungen → Allgemein → Domains verifizieren",
-  "error.routes.domain_collision": "Dieser Host kollidiert mit einer Adresse von GateControl (Verwaltung, Portal oder Geräte-Bereich)",
+  "error.routes.domain_collision": "Dieser Host kollidiert mit einer Adresse von GateControl (Verwaltung, Portal, Geräte-Bereich oder Zugang für Claude)",
   "error.routes.device_zone": "Diese Adresse liegt im Bereich der Gerätenamen (Einstellungen › VPN & Netzwerk › Namen im VPN). Routen gibt es dort nur, solange das „Zertifikat für die Namen“ gültig ist.",
   "error.routes.device_zone_level": "Unter der VPN-Zone geht nur eine Ebene, zum Beispiel nas-web.vpn.example.com – das Zertifikat für die Namen deckt keine tieferen Namen ab.",
   "error.routes.device_name": "Diesen Namen hat schon ein VPN-Gerät. Wähle eine andere Adresse oder benenne das Gerät um.",
@@ -19130,5 +19130,7 @@
   "mcp.cloud.page.about.never_what": "Persönliches, Personen und ihre Anmeldung, Schutz, Zugriff auf Zeit",
   "mcp.cloud.page.about.to": "Geht an",
   "mcp.cloud.page.about.to_what": "Anthropic: alles, was Claude hier nachsieht",
-  "mcp.cloud.page.on_none": "Noch niemand ist verbunden."
+  "mcp.cloud.page.on_none": "Noch niemand ist verbunden.",
+  "mcp.cloud.page.elsewhere": "Auf diesem Rechner arbeitet Claude Code. Einschalten geht nur von einem anderen Gerät aus, zum Beispiel am Handy.",
+  "settings.portal.host_claude": "Unter diesem Namen ist Claude über das Internet verbunden. Nimm einen anderen, oder schalte den Zugang zuerst unter „MCP-Zugang“ aus."
 }

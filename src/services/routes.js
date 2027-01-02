@@ -125,6 +125,8 @@ function notifyGateways(peerIds) {
 //     identical SNI matchers on one port (cross-port SNI reuse is fine,
 //     and tls_mode='none' rows carry the domain purely as a label).
 function assertDomainAvailable(db, { domain, routeType, tlsMode, listenPort, excludeId = null }) {
+  // also of a port forward: it would take the name away from the web server
+  if (domain && String(domain).trim().toLowerCase() === require('./mcp/cloudDoor').name()) throw new Error('This domain already exists: it is the address of the access for Claude over the internet');
   const rows = db.prepare(
     'SELECT id, route_type, l4_tls_mode, l4_listen_port FROM routes WHERE domain = ? AND id != ?'
   ).all(domain, excludeId == null ? -1 : excludeId);

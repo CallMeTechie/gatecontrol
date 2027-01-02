@@ -78,11 +78,11 @@ const accessOf = (userId) => store.accesses().find((a) => accesses.isCloud(a) &&
 const keyName = (a) => { const p = require('../adminPasskeys').list(a.owner_user_id).find((x) => x.id === a.passkey_id); return p ? p.name : null; };
 
 /** For the page. Whoever looks sees her own address only, and only while it waits. */
-function view(userId, now = Date.now()) {
+function view({ userId, ip = null }, now = Date.now()) {
   const on = name();
   const link = on ? signIn.linkOf(userId) : null;
   return {
-    licensed: accesses.licensed(), stopped: !!accesses.stopped(), on: !!on, domain: on || suggestion(), passkeys: passkeys(userId), sections: require('./cloud').NAMES,
+    licensed: accesses.licensed(), stopped: !!accesses.stopped(), on: !!on, elsewhere: !on && accesses.onItsComputer(ip), domain: on || suggestion(), passkeys: passkeys(userId), sections: require('./cloud').NAMES,
     waiting: link && link.until > now ? { address: `https://${on}/mcp/${link.path}`, until: new Date(link.until).toISOString(), secondsLeft: Math.ceil((link.until - now) / 1000) } : null,
     accesses: store.accesses().filter(accesses.isCloud).map((a) => ({ ...accesses.view(a, userId), passkey: keyName(a) })).sort((a, b) => Number(!!(b.owner && b.owner.self)) - Number(!!(a.owner && a.owner.self))),
   };
@@ -100,6 +100,8 @@ function wanted(body, who) {
   if (!key) throw new McpError('invalid', { field: 'passkey' });
   if (key.from !== null) throw new McpError('factor_new', { from: key.from, older: false });
   const on = name();
+  // a door into the whole server: as „Wieder erlauben“
+  if (!on && accesses.onItsComputer(who.ip)) throw new McpError('same_computer');
   const domain = on || clean(b.domain);
   if (!domain) throw new McpError('name', { reason: 'invalid' });
   return { domain, passkey: key.id, turnsOn: !on, purpose: `mcp:cloud:open:${store.sha(store.canonical({ domain, passkey: key.id, turnsOn: !on }))}` };
@@ -118,7 +120,7 @@ async function open(body, who) {
     if (w.turnsOn) await turnOn(w.domain, who);
     signIn.open(who.userId, w.passkey);
     notices.log('mcp_cloud_opened', 'Claude in the cloud may be connected for half an hour', { userId: who.userId, method: 'passkey' }, { ip: who.ip, severity: 'warning' });
-    return view(who.userId);
+    return view(who);
   });
 }
 async function turnOn(domain, who) {
@@ -137,7 +139,7 @@ async function turnOn(domain, who) {
 /** She does not want to connect after all. */
 function cancel(who) {
   if (accessOf(who.userId)) signIn.shut(who.userId); else signIn.close(who.userId);
-  return view(who.userId);
+  return view(who);
 }
 
 /** Every administrator, from anywhere, without a confirmation: for everybody, at once. The web server follows. */
@@ -150,7 +152,7 @@ async function off(who) {
     notices.log('mcp_cloud_off', 'The way in for Claude in the cloud is switched off', { userId: who.userId }, { ip: who.ip, severity: 'warning' });
     await inTurn(() => require('../caddySync').syncUntilDone('Claude in the cloud: switched off'));
   }
-  return view(who.userId);
+  return view(who);
 }
 
 // ─── The web server ───

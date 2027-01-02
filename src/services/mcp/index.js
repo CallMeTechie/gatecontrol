@@ -327,7 +327,7 @@ function stopAll(who) {
 /** Not from a computer with an access: Claude could sit in the browser there. */
 function resumable(who) {
   if (!accesses.stopped()) throw new McpError('not_stopped');
-  if (store.accesses().some((a) => accesses.sameComputer(who.ip, accesses.peer(a.peer_id)))) throw new McpError('same_computer');
+  if (accesses.onItsComputer(who.ip)) throw new McpError('same_computer');
 }
 async function beginResume(who) { resumable(who); return requests.begin(who, RESUME); }
 async function resume(body, who) {
