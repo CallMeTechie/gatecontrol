@@ -80,7 +80,7 @@ function authenticate(req) {
 function refusal({ token, service }, req) {
   if (service === null) return null;
   // as the caller wrote it: another spelling of an allowed path is none of them
-  if (token.peer_id == null || !allowed(req.method, String(req.originalUrl).split('?')[0])) return { ok: false, error: 'Token does not have permission for this resource' };
+  if (token.peer_id == null || !allowed(req.method, String(req.originalUrl).split('?')[0])) return { ok: false, error: 'Token does not have permission for this resource', code: 'scope_required' };
   return boundElsewhere(token, req.headers['x-machine-fingerprint']) ? { ok: false, error: 'Token is bound to a different machine', code: 'binding' } : null;
 }
 

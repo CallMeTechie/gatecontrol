@@ -30,7 +30,8 @@ const USABLE = Object.freeze({ read: ['alone', 'off'], vpn_own: ['alone', 'ask',
  * What an access without a computer may be set to (docs/feature-mcp-cloud.md): every change is asked, nothing runs for a
  * while without asking, and what is not named here does not exist for it, whatever is stored. Reading comes with its sections.
  */
-const CLOUD = Object.freeze({ outward: ASK_ONLY, devices: ASK_ONLY, home: ASK_ONLY });
+const CLOUD = Object.freeze({ web: ASK_ONLY, outward: ASK_ONLY, devices: ASK_ONLY, home: ASK_ONLY });
+// `web` exists only there: web addresses apart from opening one to the internet, which stays `outward`
 const EFFECTS = Object.freeze(['read', 'vpn_own', 'change', 'outward', 'hard', 'identity', 'personal', 'unknown']);
 // whatever the area says: these need a person, also with access for a while
 const NEVER_ALONE = Object.freeze(['identity', 'personal', 'unknown']);
@@ -64,11 +65,24 @@ function readAreas(json) {
   return Object.fromEntries(Object.entries(AREAS).map(([a, [modes]]) => [a, ok && Object.hasOwn(v, a) && modes.includes(v[a]) ? v[a] : 'off']));
 }
 
-/** The areas of an access without a computer: anything it cannot have is off, „alone“ is asked. */
-const cloudAreas = (areas) => Object.fromEntries(Object.keys(AREAS).map((a) => [a, !Object.hasOwn(CLOUD, a) || !['alone', 'ask'].includes(areas[a]) ? 'off' : 'ask']));
+/**
+ * The areas of an access without a computer, as they count: anything it cannot have is off, „alone“ is asked. It changes only what
+ * it may look up as well (sees, cloud.js), and it opens to the internet only when it may change web addresses at all.
+ */
+const SEEN = Object.freeze({ web: 'addresses', outward: 'addresses', devices: 'devices', home: 'home' });
+function cloudAreas(areas, sees) {
+  const on = (a) => Object.hasOwn(CLOUD, a) && ['alone', 'ask'].includes(areas[a]) && sees.includes(SEEN[a]) && (a !== 'outward' || on('web'));
+  return Object.fromEntries([...Object.keys(AREAS), 'web'].map((a) => [a, on(a) ? 'ask' : 'off']));
+}
+/** … as stored: what cannot be read is off. */
+function readCloud(json, sees) {
+  let v = null;
+  try { v = JSON.parse(json); } catch { v = null; }
+  return cloudAreas(v && typeof v === 'object' && !Array.isArray(v) ? v : {}, sees);
+}
 
 /** Does `after` allow more than `before` anywhere? */
-const looser = (before, after) => Object.keys(AREAS).some((a) => RANK[after[a]] < RANK[before[a]]);
+const looser = (before, after) => Object.keys(after).some((a) => RANK[after[a]] < RANK[before[a]]);
 
 /**
  * One call. fn: { effect, area?, always?, timed?, deletes?, locked? } — null for a function nobody has classified. A changing
@@ -81,7 +95,7 @@ function stageOf(fn, areas, full = false) {
   const effect = fn && EFFECTS.includes(fn.effect) ? fn.effect : 'unknown';
   // 'change' and 'hard' belong to the area of the entry; without a known one nobody has classified it
   const area = AREA_OF[effect] || (fn && Object.hasOwn(AREAS, fn.area) && fn.area !== 'read' ? fn.area : null);
-  const mode = area ? areas[area] : 'ask';
+  const mode = area ? areas[area === 'outward' && effect !== 'outward' && Object.hasOwn(areas, 'web') ? 'web' : area] : 'ask';
   if (mode !== 'alone' && mode !== 'ask') return 'refuse';
   if (NEVER_ALONE.includes(effect) || !area || ['people', 'personal'].includes(area)) return 'ask';
   if (effect === 'read') return !fn.always && (mode === 'alone' || full) ? 'alone' : 'ask';
@@ -102,4 +116,4 @@ function stageOfAll(fns, areas, full = false) {
 /** How much a step weighs on the page of a confirmation. */
 const severity = (effect) => ['read', 'vpn_own', 'change', 'hard', 'outward', 'personal', 'identity', 'unknown'].indexOf(effect);
 
-module.exports = { CLOUD, cloudAreas, USABLE, severity, AREAS, MODES, EFFECTS, NEVER_ALONE, defaults, mergeAreas, readAreas, looser, stageOf, stageOfAll };
+module.exports = { CLOUD, SEEN, cloudAreas, readCloud, USABLE, severity, AREAS, MODES, EFFECTS, NEVER_ALONE, defaults, mergeAreas, readAreas, looser, stageOf, stageOfAll };

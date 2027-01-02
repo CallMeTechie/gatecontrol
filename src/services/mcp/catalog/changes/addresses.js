@@ -393,11 +393,12 @@ module.exports = {
     state({ address }) {
       if (!known(address)) throw new McpError('not_found', { field: 'address' });
       const s = require('../../../tlsGuard').statusFor([address])[0];
-      return { state: s ? s.state : null };
+      return { state: s ? s.state : null, open: openAt(address) };
     },
     plan({ address }, now) {
       if (!['failed', 'paused'].includes(now.state)) throw new McpError('no_change');
-      return { target: `certificate:${address}`, did: ['certificate_asked', { address: written(address) }], lines: [['address', written(address)]], warnings: ['certificate_few'] };
+      // it paused for want of one: with it the address answers again
+      return { target: `certificate:${address}`, effect: now.open ? 'outward' : 'change', did: ['certificate_asked', { address: written(address) }], lines: [['address', written(address)]], warnings: ['certificate_few'] };
     },
     call: ({ address }) => ({ params: { host: address } }),
     out: (b) => ({ state: b.status ? b.status.state : null }),
@@ -411,6 +412,14 @@ module.exports = {
   },
 };
 
+/** Does anything under this name stand on the internet: an address, a port forward, or the host it is a further name of? */
+function openAt(address) {
+  const zones = require('../../../domainZones');
+  const name = lower(address);
+  return getDb().prepare('SELECT r.id, r.domain, b.aliases FROM routes r LEFT JOIN service_bundles b ON b.id = r.bundle_id WHERE r.domain IS NOT NULL').all()
+    .filter((r) => lower(r.domain) === name || zones.aliasFqdns(lower(r.domain), zones.parseAliases(r.aliases)).map(lower).includes(name))
+    .some((r) => isPublic(routeState(r.id)));
+}
 /** Only names that are here: whoever may ask for any name could say something with it to whoever answers for it. */
 function known(address) {
   const zones = require('../../../domainZones');

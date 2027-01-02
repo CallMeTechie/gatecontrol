@@ -59,7 +59,7 @@ function rejectSession(req, res) {
   const fullUrl = req.originalUrl || (req.baseUrl + req.path);
   const respond = () => {
     if (fullUrl.startsWith('/api/')) {
-      return res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return res.status(401).json({ ok: false, error: 'Unauthorized', code: 'unauthorized' });
     }
     return res.redirect('/login');
   };
@@ -112,7 +112,7 @@ function requireAuth(req, res, next) {
         if (!users.isEnabled(tokenRecord.user_id)) {
           const device = require('../services/deviceAccess');
           if (device.isApp(req.baseUrl + req.path)) return device.refuse(res, 'account_disabled');
-          return res.status(403).json({ ok: false, error: 'User account is disabled' });
+          return res.status(403).json({ ok: false, error: 'User account is disabled', code: 'account_disabled' });
         }
       }
 
@@ -133,7 +133,7 @@ function requireAuth(req, res, next) {
       // Check scope for this request
       const fullPath = req.baseUrl + req.path;
       if (!getTokens().checkScope(effectiveScopes, fullPath, req.method)) {
-        return res.status(403).json({ ok: false, error: 'Token does not have permission for this resource' });
+        return res.status(403).json({ ok: false, error: 'Token does not have permission for this resource', code: 'scope_required' });
       }
 
       // The key of a VPN service: a few paths, only on the PC of the device
@@ -153,7 +153,7 @@ function requireAuth(req, res, next) {
       req.tokenDeviceRole = tokenRecord.device_role === 'household' ? 'household' : 'personal';
       return next();
     }
-    return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    return res.status(401).json({ ok: false, error: 'Unauthorized', code: 'unauthorized' });
   }
 
   return res.redirect('/login');
@@ -244,7 +244,7 @@ function isAdminSession(req) {
 
 function forbidden(req, res, key, fallback) {
   const msg = typeof req.t === 'function' ? req.t(key) : fallback;
-  return res.status(403).json({ ok: false, error: msg });
+  return res.status(403).json({ ok: false, error: msg, code: key.slice(key.lastIndexOf('.') + 1) }); // admin_required, session_required
 }
 
 /**
@@ -273,7 +273,7 @@ function requireAdminSession(req, res, next) {
   }
   if (actorId(req) === null) {
     const msg = typeof req.t === 'function' ? req.t('error.users.unauthorized') : 'Unauthorized';
-    return res.status(401).json({ ok: false, error: msg });
+    return res.status(401).json({ ok: false, error: msg, code: 'unauthorized' });
   }
   if (!isAdminSession(req)) {
     return forbidden(req, res, 'error.users.admin_required', 'Admin role required');

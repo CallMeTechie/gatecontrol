@@ -8,7 +8,7 @@ Claude in der Claude-App und in Cloud-Sitzungen benutzt den MCP-Zugang über das
 | 2 | „Nachsehen“ je Abschnitt (`services/mcp/cloud.js`, Migration 199) und eigene Werkzeuge | **vorhanden** |
 | 3 | Anmeldung (OAuth 2.1), Schlüssel, Zustimmungsseite (`cloudSignIn.js`, `routes/mcpCloud.js`, Migration 200), noch nicht erreichbar | **vorhanden** |
 | 4 | Eingang: eigener Name im Webserver, Einschalten, Seite `/settings/mcp/cloud` (`cloudDoor.js`) | **vorhanden** |
-| 5 | Ändern: festgelegter Passkey, Hinweis auf der Seite der Anfrage | geplant |
+| 5 | Ändern: Liste der Funktionen (`cloud.CHANGES`), vier Bereiche, Hinweis auf der Seite der Anfrage | **vorhanden** |
 
 ## Grundsätze
 
@@ -20,7 +20,7 @@ Claude in der Claude-App und in Cloud-Sitzungen benutzt den MCP-Zugang über das
 
 Ein Zugang gehört zu einer Person, nicht zu einem Rechner: `peer_id` ist leer, `kind` ist `cloud`. Je Person gibt es einen; ein neuer ersetzt den alten. Anlegen: `accesses.addCloud`, erst nachdem die Person mit genau diesem Passkey bestätigt hat.
 
-- **Bereiche** (`stage.CLOUD`): `outward`, `devices` und `home` stehen auf „Fragen“ oder „Aus“. Alle anderen sind aus. `accesses.areasOf` geht dafür immer durch `stage.cloudAreas`, auch wenn in der Tabelle etwas anderes steht. Wer einen anderen Wert schickt, bekommt `invalid`.
+- **Bereiche** (`stage.CLOUD`): `web`, `outward`, `devices` und `home` stehen auf „Fragen“ oder „Aus“. Alle anderen sind aus. `accesses.areasOf` geht dafür immer durch `stage.cloudAreas`, auch wenn in der Tabelle etwas anderes steht. Wer einen anderen Wert schickt, bekommt `invalid`.
 - **Nur, was eingetragen ist:** Nachsehen steht in `cloud.SECTIONS`, Ändern in `cloud.CHANGES`, Funktion für Funktion. Alles andere ist zu, auch jede neue. Geprüft wird beim Auflisten, beim Vorschlagen, bevor die Funktion etwas nachsieht, und vor jedem Schritt. Was bewusst draußen bleibt, steht in `cloud.CLOSED`. Ein Test schlägt fehl, solange eine Funktion in keiner der Listen steht.
 - **„Allein“ gibt es nicht**, auch nicht für gelockerte Funktionen.
 - **Kein Zugriff auf Zeit und nichts Persönliches**: `grants.start` lehnt ab, `grants.live` ist immer leer.
@@ -92,6 +92,18 @@ Code: `services/mcp/cloudDoor.js`, Seite `/settings/mcp/cloud` (`cloudPage` in `
 - **Köpfe**: Antworten unter diesem Namen tragen nichts von dem, was die übrige Anwendung mitschickt.
 - **Ausschalten** kann jeder Administrator ohne Bestätigung. Es gilt für alle und sofort: Schlüssel weg, Zugänge aus, Fenster zu. Danach folgt der Webserver.
 - **API**: `GET /cloud`, `POST /cloud/name`, `POST /cloud/open/confirm`, `POST /cloud/open`, `DELETE /cloud/open`, `DELETE /cloud`. Die Adresse einer Person sieht nur sie selbst, und nur, solange das Fenster offen ist.
+
+## Ändern (Teil 5)
+
+Jede Änderung fragt, mit dem festgelegten Passkey (Teil 1). Dazu kommt:
+
+- **Von Hand aufgezählt** (`cloud.CHANGES`, Teil 1). Draußen bleiben mit Absicht: Löschen, wer hineinkommt und die Anmeldung davor, Schutz samt Werbefilter und WLAN-Wächter, Personen und ihre Geräte zu Hause, Standorte, alles zu Zigbee, Sensoren, Lampen und Fernseher, Server, Sicherungen und alles für den eigenen Rechner.
+- **Zurücknehmen:** Was Claude geändert hat, kann es mit `gc_undo` zurücknehmen, wieder mit Bestätigung. Was es angelegt hat, nicht, denn das wäre Löschen. Das macht die Person im Protokoll.
+- **Vier Bereiche.** `web` gibt es nur hier: Webadressen ändern, ohne sie zu öffnen. Was ins Internet öffnet, ist `outward` und braucht `web` dazu. Das entscheidet die Wirkung im Einzelfall, auch beim Zurücknehmen.
+- **Auch über Umwege:** Führt eine offene Webadresse über einen Verbund, ein Gateway oder ein Gerät und ändert sich dort, wohin sie führt, ist das ebenfalls ein Öffnen (`opens` im Plan, `behind.openOf`): Es braucht `outward`, steht allein in der Anfrage, und die Seite nennt die Adressen. Nimmt eine Änderung im Einzelfall Schutz weg (`unprotects`), zum Beispiel am Werbefilter vorbei, gibt es sie hier nicht.
+- **Nur, wo Claude auch sehen darf** (`stage.SEEN`). Geht ein Abschnitt weg, geht sein Bereich mit und kommt nicht von selbst wieder.
+- **Zustimmungsseite:** ein Schalter „Änderungen vorschlagen“, am Anfang aus. Er gilt für die gewählten Abschnitte, nie für `outward`.
+- **Seite der Anfrage:** Sie sagt oben, dass die Anfrage über das Internet kam und dass GateControl das Gerät nicht kennt, und welcher Passkey gilt.
 
 ## Ende
 

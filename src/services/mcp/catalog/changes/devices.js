@@ -7,7 +7,7 @@ const { getDb } = require('../../../../db/connection');
 const config = require('../../../../../config/default');
 const { McpError } = require('../../errors');
 const names = require('../../names');
-const { behind } = require('./behind');
+const { behind, openOf, warnOpen } = require('./behind');
 const place = require('./place');
 const { validatePeerName } = require('../../../../utils/validate');
 
@@ -198,13 +198,15 @@ module.exports = {
       if (now.enabled === p.on) throw new McpError('no_change');
       const { routes, pools } = now.behind;
       const last = pools.filter((g) => !g.others.length);
+      const open = p.on ? openOf(routes) : [];
       return {
+        opens: open.length > 0,
         target: `peer:${p.id}`, did: [p.on ? 'device_on' : 'device_off', { device: now.name }],
         lines: [['device', { device: names.deviceOf(p.id), rest: now.address }], ['belongs_to', now.ownerName || { word: 'nobody' }],
           ...(p.on ? [['off_since', now.off.at ? { word: 'at', at: now.off.at } : { word: 'not_known' }], ['off_why', { word: `off_${now.off.why}`, ...(now.off.by ? { to: now.off.by } : { to: '–' }) }, ...(WARN_OFF[now.off.why] ? ['warn'] : [])]] : []),
           ...(routes.length ? [['behind', { word: routes.length === 1 ? 'addresses_1' : 'addresses_n', n: routes.length }, ...(p.on ? [] : ['warn'])]] : []),
           ...pools.map((g) => ['in_group', g.name, ...(!p.on && !g.others.length ? ['warn'] : [])])],
-        warnings: p.on ? [now.newKeys ? 'device_new_keys' : 'device_gets_in', ...(WARN_OFF[now.off.why] ? [WARN_OFF[now.off.why]] : [])] : [now.gateway ? 'gateway_goes' : 'device_goes', ...(now.gateway ? require('../../../gatewayGoesOn').goesOn(p.id).map((x) => `gateway_on_${x}`) : []), ...(now.claude ? ['claude_rests'] : []), ...(last.length ? ['group_empty'] : []), ...(now.owner === null && !now.gateway ? ['off_nobodys'] : [])],
+        warnings: p.on ? [...warnOpen(open), now.newKeys ? 'device_new_keys' : 'device_gets_in', ...(WARN_OFF[now.off.why] ? [WARN_OFF[now.off.why]] : [])] : [now.gateway ? 'gateway_goes' : 'device_goes', ...(now.gateway ? require('../../../gatewayGoesOn').goesOn(p.id).map((x) => `gateway_on_${x}`) : []), ...(now.claude ? ['claude_rests'] : []), ...(last.length ? ['group_empty'] : []), ...(now.owner === null && !now.gateway ? ['off_nobodys'] : [])],
         undo: { function: 'peers.switch', params: { id: p.id, on: now.enabled } },
       };
     },

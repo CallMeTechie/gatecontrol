@@ -6,6 +6,7 @@
 const { getDb } = require('../../../../db/connection');
 const { McpError } = require('../../errors');
 const names = require('../../names');
+const { openOf, warnOpen } = require('./behind');
 const { no, online } = require('./homekit');
 const served = require('./served');
 
@@ -36,6 +37,8 @@ const named = ({ name }) => ({ is: byName(name) });
 function need({ pool }) { const p = is(service().getPool(pool)); if (!p) throw new McpError('not_found', { field: 'pool' }); return p; }
 const uses = (p) => p.routes.length + p.rdp.length + p.domains.length;
 const line = (p) => ['group', p.name];
+/** What of it somebody on the internet reaches, remote desktops as well. */
+const openBehind = (p) => [...openOf(p.routes), ...p.rdp.map((id) => getDb().prepare("SELECT name FROM rdp_routes WHERE id = ? AND enabled = 1 AND access_mode <> 'internal'").get(id)).filter(Boolean).map((r) => r.name)];
 const used = (p, warn) => (uses(p) ? [['behind', { word: uses(p) === 1 ? 'addresses_1' : 'addresses_n', n: uses(p) }, ...(warn ? ['warn'] : [])]] : []);
 const device = (id) => ({ device: names.deviceOf(id) });
 
@@ -133,10 +136,13 @@ module.exports = {
       if (t.includes('mode') || t.includes('spread')) fits(next.mode, next.spread, now.mode);
       if (t.includes('name') && byName(p.name)) throw no('name', require('../../accesses').areasOf(ctx.access).read === 'off' ? 'not_possible' : 'taken');
       const off = t.includes('on') && !p.on;
+      // on again, led otherwise, or another sentence for visitors: whoever opens an address behind it meets that
+      const open = (t.includes('on') ? p.on : now.on) && ['on', 'mode', 'spread', 'message'].some((k) => t.includes(k)) ? openBehind(now) : [];
       return {
+        opens: open.length > 0,
         target: `pool:${now.name}`, claims: t.includes('name') ? [`pool:${p.name}`] : [], did: ['pool_set', { name: now.name }], ...(off ? { effect: 'hard' } : {}),
         lines: [line(now), ...t.map((k) => [`pool_${k}`, word[k](next[k] === undefined ? valueOf(now, k) : next[k]), ...(k === 'on' && off ? ['warn'] : [])]), ...(off || t.includes('mode') ? used(now, off) : [])],
-        warnings: [...(off ? ['pool_goes'] : []), ...(t.includes('mode') ? [`pool_to_${p.mode}`] : []), ...(t.includes('message') && p.message ? ['pool_message_seen'] : [])],
+        warnings: [...warnOpen(open), ...(off ? ['pool_goes'] : []), ...(t.includes('mode') ? [`pool_to_${p.mode}`] : []), ...(t.includes('message') && p.message ? ['pool_message_seen'] : [])],
         undo: { function: 'pools.settings', params: { pool: p.pool, ...Object.fromEntries(t.filter((k) => k !== 'spread' || now.spread).map((k) => [k, k === 'message' ? now.message || '' : valueOf(now, k)])) } },
       };
     },
@@ -157,10 +163,14 @@ module.exports = {
       if (!list.length && now.routes.length + now.rdp.length) throw no('gateways', 'in_use');
       const out = now.gateways.filter((id) => !list.includes(id));
       const joins = list.length > 1 && list.some((id) => !now.gateways.includes(id));
+      // one only less, in the same order: no other place than before
+      const less = now.gateways.filter((id) => list.includes(id)).join() === list.join();
+      const open = less ? [] : openBehind(now);
       return {
+        opens: open.length > 0,
         target: `pool:${now.name}`, did: ['pool_gateways', { name: now.name }],
         lines: [line(now), ...roles(list, now.mode), ...out.map((id) => ['pool_out', device(id), 'warn']), ...used(now, false)],
-        warnings: ['pool_now', ...(joins ? ['pool_one_home'] : []), ...(out.length ? ['pool_apart'] : []), ...(list.length < 2 ? ['pool_alone'] : [])],
+        warnings: ['pool_now', ...warnOpen(open), ...(joins ? ['pool_one_home'] : []), ...(out.length ? ['pool_apart'] : []), ...(list.length < 2 ? ['pool_alone'] : [])],
         undo: { function: 'pools.gateways', params: { pool: p.pool, gateways: now.gateways.join(',') } },
       };
     },

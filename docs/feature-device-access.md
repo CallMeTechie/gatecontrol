@@ -124,6 +124,36 @@ löscht oder sperrt es. Dann kommt 401, die Android-App löscht ihre Einrichtung
 
 Ein schon offener Push-Kanal bekommt `control: peer_state` wie heute und bleibt offen, liefert aber keine Nachrichten.
 
+## Ablehnungen: feste Codes
+
+Die Texte in `error` sind für Menschen und zum Teil übersetzt. Programme lesen `code`. Alte Apps lesen weiter `error`, darum
+bleiben Status und Text, wie sie sind, und ein neuer Code kommt nur dazu. Über den Zugang selbst entscheiden nur diese Codes.
+Ein 401 oder 403 ohne bekannten Code ist eine Störung: Die App behält ihre Einrichtung und fragt später wieder. Was eine
+einzelne Funktion absagt (`no_user`, `direct_not_allowed` …), steht bei ihr.
+
+| Status | `code` | wann |
+|---|---|---|
+| 401 | `unauthorized` | kein gültiger Zugang. Unbekannt, abgelaufen und widerrufen sehen gleich aus |
+| 401, 403 | `token_required` | der Aufruf braucht den Zugang einer App, keine Sitzung |
+| 403 | `account_disabled` | der Zugang stimmt, sein Konto ist aus (unter `/api/v1/client` stattdessen 503) |
+| 403 | `scope_required` | der Zugang darf das nicht |
+| 403 | `not_registered` | der Zugang hängt noch an keinem Gerät |
+| 403 | `wrong_peer` | er hängt an einem anderen Gerät als dem gefragten |
+| 403 | `already_registered` | beim Anmelden des Geräts: er hängt schon an einem anderen |
+| 403 | `fingerprint_required` | Gerätebindung: die Kennung des Rechners fehlt |
+| 400 | `fingerprint_invalid` | Gerätebindung: die Kennung hat nicht die richtige Form |
+| 403 | `binding` | Gerätebindung: der Zugang gehört zu einem anderen Rechner |
+| 403 | `admin_required`, `session_required` | Verwaltung: nur mit der Rolle Administrator, nur mit einer Anmeldung im Browser |
+
+Wer keinen gültigen Zugang mitschickt, erfährt nie mehr als `unauthorized` oder `token_required`, insbesondere nicht, ob es
+ein Konto gibt oder ob es gesperrt ist.
+
+Ältere Wege der App-Schnittstelle nennen den Code nur in `error` (`{ "ok": false, "error": "scope_required" }`). Apps nehmen
+`code`, und wenn es fehlt, `error`.
+
+Keine Ablehnung, sondern vorübergehend, mit `Retry-After`: 503 `device_disabled`, 503 `account_disabled` und 503
+`address_blocked` (IP-Sperre, `services/ipBlock.js`).
+
 ## Besondere Geräte
 
 - **Gateways** haben einen eigenen Zugang (`gateway_meta`), nicht `api_tokens`. Ausgeschaltet antwortet er schon heute 403

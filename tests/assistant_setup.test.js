@@ -189,8 +189,19 @@ describe('from the card to the address', () => {
 
   it('two clicks make one plan', async () => {
     const run = await open();
-    const [a, b] = await Promise.all([submit(run).then((r) => r), submit(run).then((r) => r)]);
-    assert.deepEqual([a.status, b.status].sort(), [201, 409]);
+    // the first one is still looking at the port when the second comes
+    const look = w.gateways.probeGatewayTarget;
+    let looking, go;
+    const first = new Promise((r) => { looking = r; });
+    const held = new Promise((r) => { go = r; });
+    w.gateways.probeGatewayTarget = async (...x) => { looking(); await held; return look(...x); };
+    try {
+      const a = submit(run).then((r) => r);
+      await first;
+      const b = await submit(run);
+      go();
+      assert.deepEqual([(await a).status, b.status], [201, 409]);
+    } finally { go(); w.gateways.probeGatewayTarget = look; }
     assert.equal(w.store.inState('open').length, 1);
   });
 

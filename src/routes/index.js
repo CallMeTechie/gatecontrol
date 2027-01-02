@@ -167,7 +167,7 @@ router.get('/metrics', async (req, res) => {
   }
 
   if (!authenticated) {
-    return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    return res.status(401).json({ ok: false, error: 'Unauthorized', code: 'unauthorized' });
   }
 
   try {
