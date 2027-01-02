@@ -195,6 +195,9 @@ async function start() {
     // the ACME e-mail check. Best-effort.
     try { require('./services/tlsGuard').start(); }
     catch (err) { logger.warn({ err: err.message }, 'TLS guard start failed'); }
+    // Is the web server there? After a minute without it the administrators hear of it
+    try { require('./services/webServer').start(); }
+    catch (err) { logger.warn({ err: err.message }, 'web server not watched'); }
     // Notices about certificates: every 5 minutes, once per disturbance
     try { require('./services/certAlerts').start(); }
     catch (err) { logger.warn({ err: err.message }, 'certificate notices not started'); }
@@ -525,6 +528,7 @@ const shutdown = createShutdownHandler({
     () => stopAutoBackup(),
     () => require('./utils/loopStall').stop(),
     () => require('./services/logProblems').stop(),
+    () => require('./services/webServer').stop(),
     () => require('./services/assistant').stop(),
     () => require('./services/mcp').halt(),
     () => require('./services/netTrial').stop(),

@@ -187,7 +187,7 @@ if [ -z "$GC_RUN_DIR" ]; then
   echo "ERROR: no folder for the sockets of Caddy and the app (/run, /dev/shm and /tmp refuse them) — not started" >&2
   exit 1
 fi
-rm -f "$GC_RUN_DIR"/*.sock
+rm -f "$GC_RUN_DIR"/*.sock "$GC_RUN_DIR/caddy-start"
 export GC_RUN_DIR
 export GC_CADDY_ADMIN_LISTEN="unix/$GC_RUN_DIR/caddy.sock|0600"
 echo "» Caddy and the app talk over $GC_RUN_DIR"
