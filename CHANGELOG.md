@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.424.0] — 2027-01-02
+
+### Features
+- Auf dem GateControl-Server bestätigt ein anderes Gerät im VPN (#833)
+
+---
+
 ## [1.423.2] — 2027-01-02
 
 ### Fixes
