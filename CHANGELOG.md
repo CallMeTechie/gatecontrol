@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.427.0] — 2027-01-02
+
+### Features
+- guacd und der Virenscanner auf dem Server gehören nur zu GateControl (#836)
+
+---
+
 ## [1.426.0] — 2027-01-02
 
 ### Features
