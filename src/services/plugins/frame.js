@@ -273,7 +273,7 @@ const BRIDGE_CLIENT = `(function(){
   // This script can be faster than the page around the frame: a message sent before plugin-bridge.js listens is lost.
   // Only gc-hello goes out at once; the rest waits for the first message of the bridge (it answers gc-hello and greets
   // the frames that were there before it with gc-theme), then it is sent, once and in order.
-  var waiting = [];
+  var waiting = [], unsavedNow = false;
   function send(msg){ try { window.parent.postMessage(msg, '*'); } catch (e) { /* no parent */ } }
   function post(msg){ if (waiting) waiting.push(msg); else send(msg); }
   window.addEventListener('message', function (e) {
@@ -532,6 +532,8 @@ const BRIDGE_CLIENT = `(function(){
     on: on,
     off: off,
     inbox: inbox,
+    // something typed here is not saved (true) / nothing any more (false): the page around the frame asks before somebody leaves it
+    unsaved: function (is) { var v = is === true; if (v !== unsavedNow) { unsavedNow = v; post({ type: 'gc-unsaved', is: v }); } },
     lang: document.documentElement.lang || 'de',
     // since 1.199.0: { height, width } — what the frame can take without the page scrolling (null until known)
     get viewport() { return viewport; },

@@ -5574,6 +5574,21 @@ process — TCP sockets, WebSockets and, since 1.216.0, IMAP sessions
   height or less). A kiosk
   device's portal has no footer and a short bottom margin, so a wall gets
   as much of the screen as possible.
+* **Not saved yet**: a sandboxed frame cannot ask before it is left —
+  browsers never show a question of its own `beforeunload`.
+  `GC.unsaved(true)` tells the page around it that something would be lost,
+  `GC.unsaved(false)` that nothing would be any more; while it is `true` the
+  browser asks when somebody closes, reloads or leaves the page (its own
+  words, nothing of the plugin, at most once for each attempt). Switching to
+  another tab of the portal asks nothing: the frame is only hidden and goes
+  on running; what it said still counts when the page is closed then. Signing
+  out and the end of a session never wait for an answer. A new document in
+  the frame starts with `false`. Say `true` only when something is really
+  stuck (saving failed or takes long), not with every key: the question can
+  cost the last request a page sends while it goes away — measured in
+  Chromium, it arrives when nobody is asked, and not when somebody closes the
+  page after the question. Older versions of GateControl do not have it:
+  `if (window.GC.unsaved) window.GC.unsaved(true)`.
 * Sandboxed frames have no `alert`/`confirm`/`prompt` (no `allow-modals`):
   plugins draw their own dialogs. The frame grows with its content and with
   an open dialog (visible `position: fixed` elements count with their full

@@ -33,6 +33,9 @@
 // center, the admin pages and frames without the attribute get
 // { available: false }.
 //
+// Something not saved (GC.unsaved): the sandboxed frame cannot ask before it is left; it says yes or no, and this page lets the
+// browser ask. Nothing of the plugin stands in the question.
+//
 // QR codes (GC.scanQr, frames with data-plugin-scanqr = plugin.json
 // `ui.scanQr` or `ui.camera`, since 1.196.0): the frame cannot use the camera
 // (opaque origin), so this page reads the code in its own dialog
@@ -255,6 +258,34 @@
     if (!document.querySelectorAll) return;
     document.querySelectorAll('dialog[open]').forEach((d) => { try { d.close(); } catch (_) { d.removeAttribute('open'); } });
   }
+
+  // GC.unsaved: frames in which something is not saved. Each sets and clears only its own mark; one that is gone or shows a new
+  // document has none. While there is a mark the browser asks before the page is left (its own words, once for each attempt, and
+  // „leave“ always works). A tab of the portal that is hidden goes on running: switching tabs asks nothing and loses nothing.
+  const unsaved = new Set();
+  let listening = false;
+  let leaving = 0; // until then somebody signs out or is signed out: that never waits for an answer
+  function askFirst(e) {
+    unsaved.forEach((f) => { if (!f.isConnected || !f.contentWindow) unsaved.delete(f); });
+    if (!unsaved.size || Date.now() < leaving) return;
+    e.preventDefault();
+    e.returnValue = ''; // browsers before 2024
+  }
+  function setUnsaved(frame, is) {
+    if (is) unsaved.add(frame); else unsaved.delete(frame);
+    // only while it is needed: a page with this listener is not kept for „back“
+    const need = unsaved.size > 0;
+    if (need === listening) return;
+    listening = need;
+    if (need) window.addEventListener('beforeunload', askFirst); else window.removeEventListener('beforeunload', askFirst);
+  }
+  const letGo = () => { leaving = Date.now() + 10000; };
+  window.addEventListener('gc:signing-out', letGo); // session-guard.js, portal.js
+  const SIGN_OUT = ['/logout', '/portal/switch', '/portal/identify', '/portal/kiosk/logout'];
+  window.addEventListener('submit', (e) => {
+    const f = e.target;
+    if (!e.defaultPrevented && f && typeof f.getAttribute === 'function' && SIGN_OUT.indexOf(f.getAttribute('action')) >= 0) letGo();
+  });
 
   function attach(frame) {
     if (!frame || frame.__gcBridge) return;
@@ -745,8 +776,10 @@
         frame.style.height = h + 'px';
         placeDim();
       } else if (m.type === 'gc-modal') setModal(m.open === true);
+      else if (m.type === 'gc-unsaved') setUnsaved(frame, m.is === true && frame.isConnected);
       else if (m.type === 'gc-hello') {
         // a new document in the frame (first load, reload): it subscribes again when it wants events
+        setUnsaved(frame, false);
         setSubscribed(false);
         setInbox(false);
         endScan();

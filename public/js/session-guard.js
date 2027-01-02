@@ -27,6 +27,7 @@
   function signedOut() {
     if (gone) return;
     gone = true;
+    try { window.dispatchEvent(new Event('gc:signing-out')); } catch (e) { /* old browsers */ } // no question of a plugin holds it up (plugin-bridge.js)
     window.location.href = '/login';
   }
   function probe() {
