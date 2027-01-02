@@ -205,8 +205,21 @@ describe('a change', () => {
     w.db.prepare("INSERT OR REPLACE INTO tls_status (host, state) VALUES ('zert.example.com', 'paused')").run();
     assert.equal(await code(() => change(connect({ web: 'ask' }), 'routes.certificate_retry', { address: 'zert.example.com' })), 'refused');
     assert.equal(await code(() => change(connect({ web: 'ask', outward: 'ask' }), 'routes.certificate_retry', { address: 'zert.example.com' })), null);
-    w.db.prepare('UPDATE routes SET external_enabled = 0 WHERE id = ?').run(id);
-    assert.equal(await code(() => change(connect({ web: 'ask' }), 'routes.certificate_retry', { address: 'zert.example.com' })), null);
+    const only = (address) => code(() => change(connect({ web: 'ask' }), 'routes.certificate_retry', { address }));
+    // a port in the VPN under the same name does not hide it
+    const inside = Number(w.db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, peer_id, target_kind, l4_protocol, l4_listen_port, l4_tls_mode) VALUES ('zert.example.com', '10.8.0.50', 22, 1, 0, 'l4', ?, 'peer', 'tcp', '8022', 'none')").run(pc).lastInsertRowid);
+    w.db.prepare('UPDATE routes SET id = id + 1000 WHERE id = ?').run(id);
+    assert.equal(await only('zert.example.com'), 'refused');
+    // … nor does a further name of the host, in both ways a host can have one
+    const host = Number(w.db.prepare("INSERT INTO service_bundles (name, domain, aliases, alias_mode) VALUES ('x', 'zert.example.com', '[\"auch\"]', 'redirect')").run().lastInsertRowid);
+    w.db.prepare('UPDATE routes SET bundle_id = ? WHERE id = ?').run(host, id + 1000);
+    w.db.prepare("INSERT OR REPLACE INTO tls_status (host, state) VALUES ('auch.zert.example.com', 'paused')").run();
+    for (const mode of ['redirect', 'serve']) { w.db.prepare('UPDATE service_bundles SET alias_mode = ? WHERE id = ?').run(mode, host); assert.ok(['refused', 'not_found'].includes(await only('auch.zert.example.com')), mode); }
+    assert.equal(await only('auch.zert.example.com'), 'refused');
+    w.db.prepare('UPDATE routes SET external_enabled = 0').run();
+    assert.equal(await only('zert.example.com'), null);
+    w.db.prepare('DELETE FROM routes WHERE id IN (?, ?)').run(inside, id + 1000);
+    w.db.prepare('DELETE FROM service_bundles WHERE id = ?').run(host);
   });
   it('nothing takes a home past the filter', async () => {
     assert.ok(!cloud.mayChange('home.dhcp_stop'));
