@@ -52,7 +52,8 @@ function over(g) {
 /** The grant when it counts at this moment, else null. */
 function live(accessId, kind) {
   const g = getDb().prepare('SELECT * FROM mcp_grants WHERE access_id = ? AND kind = ? AND ended_at IS NULL').get(accessId, kind);
-  if (!g) return null;
+  // without a computer there is nothing for a while, whatever is stored
+  if (!g || accesses.isCloud(store.access(accessId))) return null;
   const why = over(g);
   if (why) finish(g, why);
   return why ? null : g;
@@ -82,6 +83,7 @@ function start(access, kind, minutes, { backup = null, missing = [] } = {}) {
   if (!MINUTES.includes(minutes)) throw new McpError('invalid', { field: 'minutes' });
   const why = accesses.problemOf(access);
   if (why) throw new McpError(why === 'stopped' ? 'stopped' : 'no_access');
+  if (accesses.isCloud(access)) throw new McpError('no_access');
   if (live(access.id, kind)) throw new McpError('running');
   const now = clock.now();
   const id = Number(getDb().prepare('INSERT INTO mcp_grants (access_id, user_id, kind, minutes, started_at, ends_at, backup, backup_at, missing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')

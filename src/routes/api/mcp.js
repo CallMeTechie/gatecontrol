@@ -24,13 +24,14 @@ const { requireAdminSession, requirePerson } = require('../../middleware/auth');
 const { mcpDecisionLimiter } = require('../../middleware/rateLimit');
 const { personId } = require('../../utils/principal');
 const mcp = require('../../services/mcp');
+const cloudSignIn = require('../../services/mcp/cloudSignIn');
 const logger = require('../../utils/logger');
 
 const router = Router();
 router.use(requireAdminSession, requirePerson); // never the access for Claude Code (docs/feature-mcp.md „Gesperrt“)
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
-const STATUS = { invalid: 400, confirm_required: 403, confirm_failed: 403, confirm_locked: 429, not_yours: 403, same_computer: 403, own_device: 403, factor_new: 403, factor_blocked: 403, license: 403, not_found: 404 }; // everything else 409
+const STATUS = { invalid: 400, confirm_required: 403, confirm_failed: 403, confirm_locked: 429, not_yours: 403, same_computer: 403, own_device: 403, factor_new: 403, factor_blocked: 403, other_passkey: 403, license: 403, not_found: 404 }; // everything else 409
 const body = (req) => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 const who = (req) => ({ userId: personId(req), sid: req.sessionID, ip: require('../../utils/doors').sender(req) });
 const idOf = (req) => (/^\d{1,12}$/.test(String(req.params.id)) ? Number(req.params.id) : -1);
@@ -95,6 +96,12 @@ router.post('/requests/:id/reject', answer((req) => { mcp.reject(String(req.para
 
 router.post('/requests/:id/behind-sign-in', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.behindSignIn(String(req.params.id), who(req)) }), 201));
 router.post('/requests/:id/undo', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.undo(String(req.params.id), who(req)) }), 201));
+
+// Claude in the cloud wants to be let in (docs/feature-mcp-cloud.md „Anmeldung“): only the person whose address it is
+router.get('/cloud/connect/:ticket', answer((req) => ({ ask: cloudSignIn.view(String(req.params.ticket), who(req)) })));
+router.post('/cloud/connect/:ticket/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await cloudSignIn.begin(String(req.params.ticket), body(req), who(req)))));
+router.post('/cloud/connect/:ticket/agree', mcpDecisionLimiter, answer(async (req) => cloudSignIn.agree(String(req.params.ticket), body(req), taken(req))));
+router.post('/cloud/connect/:ticket/refuse', answer((req) => cloudSignIn.refuse(String(req.params.ticket), who(req))));
 
 router.post('/stop', answer((req) => { mcp.stopAll(who(req)); return mcp.overview(personId(req)); }));
 router.post('/resume/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginResume(who(req)))));
